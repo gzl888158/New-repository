@@ -1,0 +1,22 @@
+【r231 专项审计条件单分摊/撤单链路：心跳竞争、请求量≠实际量、既存单不刷新、部分平仓不缩量 — 修复+隔离验证】
+代码提交f02b96f；隔离分支r231-conditional-order-sizing已fast-forward main。
+一、实盘证据（r230 pid38144，18:13本地conditional_orders.json + OKX algo read-only）
+- 当前XRP long实际仓0.04张=4coins；本地/交易所4条reduceOnly条件单：SL7.000000000000001、TP2.0@.7797、TP3.5@.8066、TP3.0@.7855；exchange实际SL0.07张=7coins、TP0.02=2、TP0.03=3、TP0.03=3。合计本地15.5coins/exchange15coins，远超4coins。且本地TP0.8066=3.5与exchange实际3coins不符。
+二、根因（按16:01日志时间线）
+1) **心跳抢跑正常TP/SL挂单**：16:00:52 entry XRP7coins成交；16:01:01.291 heartbeat_check正好运行，sync后看有仓无TP/SL，于是补挂SL0.7501(7)与adaptive TP0.8066（`_calculate_tp_prices`两档50/50，随后adaptive override为单档仍50%=7*0.5=3.5coins）。同一窗口OrderExecutor post-fill `_place_conditional_orders`在16:01:01.516开始正常挂单：16:01:02 nearTP.7797 qty2；16:01:14 heartbeat完成额外TP.8066；16:01:15 staged TP mid.7855开始；16:01:21 placed；16:01:41 far.7921因cap失败。两条编排链并发，心跳不避让。
+2) **请求量≠交易所实际lot量**：heartbeat place_take_profit请求3.5coins，OKX round到0.03contracts=3coins，但`place_take_profit`把请求3.5存进_active_orders。`_sync_with_exchange`只新增missing id，不刷新既有id→直到r230重启后本地仍3.5，交易所真值3.0未覆盖，active余量计算错。
+3) **原始量先算，部分成交后不重配**：`place_staged_take_profit`在入口一次按total7算各档[2,3,2]；16:01:07-18 TP1市价减仓3coins后净仓仅4；构造中的mid/far未按剩余量重新分配/撤单。r180 cap依赖异步exchange net +本地active；当天exchange仓在16:01:15仍可能返回旧7、active又因上面3.5错误→继续放行TP，最终 TP总8/SL7 vs 净4。
+4) **部分平仓后没有任何缩量/撤单闭环**：`_handle_take_profit_action`调用`update_stop_loss_after_tp`时点在新SL即时触发守卫下失败（16:01:11 NewSL would immediately trigger→skip）；此后即使实际fill已完成，没有TP/SL quantity reconciliation。heartbeat只检查“类型是否存在”不检查总量；orphan cleanup只处理无仓/反向，不处理同向超量；sync看到exchange仍live全量留在缓存。故4/15超量跨r230重启持续。
+5) 附带根因：OKX conditional algo `posSide`实测为net，而旧sync用raw posSide当作本地side(long/short匹配器)，恢复/心跳对账可能错侧；`lever`在algo响应常缺失，盲目刷新会把2x刷成1x。
+三、r231修复（f02b96f）
+- 新纯函数`_plan_tp_quantity_trim`：按触发价距entry从近到远、严格budget=实际net；能容纳的TP保留，超额档给出缩小目标（replace-before-cancel），预算耗尽后远档取消；净仓0则全部TP取消。实盘4coins输入→near2保留、mid3缩为2、far3取消，TP合计4。
+- 新`_normalize_algo_quantity`：先用coin_to_contracts→round_quantity_to_lot(round_down)→contracts_to_coins归一为可执行coin量；place_take_profit/place_stop_loss**保留原请求量提交**（兼容既有r219/r180语义），但把实际可执行coin量写入_active_orders（含51261重试成功路径）；实际存3.0而不是请求3.5。无真实contract helpers的测试mock fallback保持旧行为。全量首次发现r219 short期望提交2.8被误改成3.0，a0acdb0纠正为“只改追踪存储，不改提交参数”，复跑9534passed仅既有r85。
+- `_sync_with_exchange`：既存algoId也每次刷新exchange truth（qty/price/type/state/placed_ts）；net posSide按reduceOnly side映射sell→long、buy→short；algo缺lever时保留本地已有leverage而非重置1。
+- `heartbeat_check`：position posSide net按pos符号归long/short；按position cTime做默认90s（配置conditional_order.heartbeat_post_fill_grace_sec）新仓挂单宽限，刚fill期跳过恢复；超宽限后每仓调用新`reconcile_protection_for_position`再走原缺单检查。
+- `reconcile_protection_for_position`：TP按上述预算right-size/cancel（不先撤仍有效的保护档，replace success才撤旧；缩量失败保旧并告警）；SL若qty≠net则用相同trigger先挂net-sized新SL，成功才撤旧SL，多SL合并为一张；失败保留旧SL fail-closed。无仓net0可清同向残留SL、TP。不改阈值/价格算法/下单方向。
+四、测试/门禁
+- 新增`tests/unit/test_r231_conditional_protection_reconcile.py`6例：live XRP4coins/TP[2,3,3]预算plan；3.5请求→lot3.0实存；live超量reconcile实际调用序列（near留，mid缩2新单先于旧撤，far撤，SL7→4新单先于旧撤）；SL替换失败保留旧SL；sync刷新既存量/net侧映射/保留lever；fresh position heartbeat90s跳过不重复挂。
+- 上下文定向r180/r185/r178/r231等：130 passed；再扩r121/r122/r142/r178_1/r179/r187/r188/r199/r218/r44等：221 passed（含新6）。兼容修正后r231+r219+r180+r185+r178_1/r178+conditional：190 passed；随后main最终全量`_r231_main_final_regression.txt`：**1 failed, 9534 passed, 1 skipped, 83 warnings in 858.34s**，唯一失败仍既有r85。
+- 六门禁+order-mutation PASS；complexity基线597文件/277644LOC。
+- main全量：`_r231_main_final_regression.txt` 见上；最终代码提交a0acdb0（在f02b96f之上仅修正提交/存储边界）。
+五、装载观察待填（预计仍为在仓XRP非flat受控停启；交易所原4条保护单存在，reconcile上来后自动缩量；观察AGI无回退/无新quarantine）。真实验证重点：第一个heartbeat在新代码后应 `[r231] TP right-sized` mid3→2、`TP cancel overhang` far、`SL right-sized`7→4；最终本地/exchange TP总4 SL4（或等仓位平）。

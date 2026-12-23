@@ -1,0 +1,15 @@
+【r229 深化交易核心及链路：恢复AGI自治编排器装配 + RuleEngine/趋势心跳/空ghost链路修复】
+隔离分支`r229-core-chain-hardening`；提交8c6fa67；fast-forward入main。
+一、实盘只读取证（r228装载后 pid22212，14:35-14:50日志）
+1) QuantAGIOrchestrator assembly failed (degraded): __init__() got an unexpected keyword argument 'okx_client'。config.yaml `agi_orchestrator.enabled=true, autonomous=true, top_level_agi.enabled=true`，但scheduler自2026-12-08(commit8520d1ba)传okx_client而orchestrator构造器从未接该参数 → 整个AGI自治编排器+RestrictedExecutionChannel/top-level AGI quant_agi依赖被静默置None，每boot必现。r229给QuantAGIOrchestrator.__init__增加可选`okx_client=None`并保存self.okx_client（保留未来数据面依赖；当前orchestrator不使用），使scheduler能完成装配；未改策略阈值/资金规则。
+2) RuleEngine maintenance loop 每300s：`RuleEngine stats error: 'matches'`。`decision/rule_based_engine.py::get_rule_stats()`真实键为`matched_count`，旧loop读`s["matches"]` KeyError→低精度规则分析被整个跳过。新增`orchestration/scheduler/_core_health.py::low_precision_rules`兼容matched_count/旧matches并容错坏值；maintenance改为使用helper，保留高延迟日志。
+3) StrategyManager health loop：每60s `Strategy 'trend'/'ema_trend' _last_signal_time dict is empty, skipping heartbeat check`（14:35后23次）。trend/ema_trend实际存{symbol: datetime}（_trend_base.py），旧loop的dict分支只接受int/float→永远当空跳过心跳超时检测。新增`latest_strategy_signal_time/normalize_signal_time`支持datetime、ISO字符串(含Z)、epoch数值、grid浮点dict、混合dict、无效值；循环改调helper。修复后心跳超时会真正warning（仍只告警不自动停策略，行为保守）。
+4) `_ghost_bill_accumulation._close_ghosts_with_bill_backfill` 空ghost_groups时min(empty)走入debug "Ghost bill backfill lookup skipped: min() iterable argument is empty"（14:35后54次噪声）。r229开头`if not ghost_groups: return 0`，不改变非空组ghost/ledger逻辑。
+二、测试/门禁
+- 新增tests/unit/test_r229_core_health.py 7例：datetime-dict解析、grid float/Z时区/非法值、真实matched_count+legacy matches、实际_strategy_manager_health_loop单轮回归、实际_rule_engine_maintenance_loop单轮回归、QuantAGIOrchestrator接受okx_client、空ghost短路。
+- 定向tests: test_r229_core_health + test_quant_agi_orchestrator(616项含参数化) + test_top_level_agi + r228 ledger/ghost = 668 passed。
+- 六门禁 PASS；complexity基线显式更新597文件/277385LOC。
+- 主树最终全量结果见`_r229_main_final_regression.txt`：**1 failed, 9525 passed, 1 skipped, 84 warnings in 871.51s**；唯一失败为既有r85(killswitch writer census，含qbot/live_runner.py；与r228装载前同基线，非r229回归)。新增7例通过。
+三、边界
+- 只做链路修复/可观测性恢复，不改交易信号阈值、网格参数、风控阈值、资金分配；恢复AGI编排器为配置本来启用的组件，装载后需观察first cycle `_agi_orchestrator_loop`(interval300s)是否出现真实动作/异常；异常stop→rollback稳定b979a8e/备份。
+- 真实执行/装载验收见`_r229_load_acceptance.out`。

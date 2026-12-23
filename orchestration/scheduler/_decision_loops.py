@@ -9,6 +9,9 @@ from loguru import logger
 from app.services.trading_pipeline.pipeline_orchestrator import PipelineStage
 from core.strategy_manager import StrategyHealth, StrategyLifecycle
 from kernel.contracts import PSEUDO_SOURCES
+from orchestration.scheduler._core_health import (
+    latest_strategy_signal_time, low_precision_rules as _low_precision_rules,
+)
 
 
 def split_learned_param_key(param_key: str, strategy_names=None) -> tuple:
@@ -570,27 +573,19 @@ class DecisionLoopsMixin:
                         instance = self.strategy_manager.get_instance(name)
                         if not instance:
                             continue
-                        # 检查最后信号时间
-                        last_signal = getattr(instance, '_last_signal_time', None)
-                        if last_signal:
-                            if isinstance(last_signal, str):
-                                last_signal = datetime.fromisoformat(last_signal.replace('Z', '+00:00'))
-                            elif isinstance(last_signal, datetime):
-                                pass  # already a datetime
-                            elif isinstance(last_signal, dict):
-                                # 网格等策略按 symbol 存储多时间戳，取最近的时间
-                                recent_values = [v for v in last_signal.values() if isinstance(v, (int, float))]
-                                if recent_values:
-                                    last_signal = datetime.fromtimestamp(max(recent_values))
-                                else:
-                                    logger.debug(f"Strategy '{name}' _last_signal_time dict is empty, skipping heartbeat check")
-                                    continue
-                            else:
-                                logger.debug(f"Strategy '{name}' _last_signal_time is unexpected type: {type(last_signal)}, skipping heartbeat check")
-                                continue
-                            elapsed = (now - last_signal.replace(tzinfo=None)).total_seconds()
-                            if elapsed > heartbeat_timeout:
-                                logger.warning(f"Strategy '{name}' heartbeat timeout: {elapsed:.0f}s since last signal")
+                        # r229：trend/ema_trend 的 _last_signal_time 是 {symbol: datetime}；
+                        # 旧代码只接受 dict 里的 int/float，导致它们永远被当“空”跳过心跳检测。
+                        raw_last_signal = getattr(instance, '_last_signal_time', None)
+                        last_signal = latest_strategy_signal_time(raw_last_signal)
+                        if last_signal is None:
+                            if raw_last_signal:
+                                logger.debug(
+                                    f"Strategy '{name}' _last_signal_time unparseable "
+                                    f"({type(raw_last_signal).__name__}), skipping heartbeat check")
+                            continue
+                        elapsed = (now - last_signal).total_seconds()
+                        if elapsed > heartbeat_timeout:
+                            logger.warning(f"Strategy '{name}' heartbeat timeout: {elapsed:.0f}s since last signal")
 
                     # P0: 自动重试启动卡在 PREPARED 的策略（启动时被门禁拦截后无自动恢复，
                     # 当持仓/权益等条件改善时需重新尝试通过门禁）。
@@ -878,13 +873,12 @@ class DecisionLoopsMixin:
                     # ── 3. 规则性能分析 ──
                     try:
                         stats = re.get_rule_stats()
-                        low_precision_rules = []
+                        # r229：get_rule_stats() 的键是 matched_count；旧代码读 s["matches"]
+                        # 每个维护周期都 KeyError 并静默丢掉低精度分析（实盘14:41日志实证）。
+                        low_precision_rules = _low_precision_rules(stats)
                         for rid, s in stats.items():
-                            # 高误报率告警：匹配次数>50且精度<30%
-                            if s["matches"] > 50 and s["precision"] < 0.3:
-                                low_precision_rules.append((rid, s["precision"], s["matches"]))
                             # 高延迟告警：评估延迟>5000us
-                            if s["avg_eval_latency_us"] > 5000:
+                            if s.get("avg_eval_latency_us", 0) > 5000:
                                 logger.debug( f"RuleEngine: rule '{rid}' high eval latency: " f"{s['avg_eval_latency_us']:.0f}us" )
 
                         if low_precision_rules and alert_cooldown <= 0:

@@ -33,6 +33,10 @@ class GhostBillBackfillMixin:
 
     async def _close_ghosts_with_bill_backfill(self, ghost_groups: Dict[str, List[Dict[str, Any]]]) -> int:
         """按组关闭幽灵记录：能匹配真实平仓账单的先累加真实 pnl，否则保留已有值落 ghost_close。"""
+        if not ghost_groups:
+            # r229: OrderExecutor reconciliation calls this every cycle even when no ghost
+            # exists; old min(empty) fell into the debug "lookup skipped" noise path.
+            return 0
         candidates: List[Any] = []
         try:
             lower_dt = min((r.get("create_time") or datetime.now())

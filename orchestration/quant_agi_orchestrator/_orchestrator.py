@@ -175,6 +175,11 @@ class QuantAGIOrchestrator(
         strategy_correlation=None,
         regime_arbiter=None,
         rl_agent=None,
+        # r229: scheduler has passed this injection point since 2026-12-08, but the
+        # constructor did not accept it, so the whole enabled AGI orchestrator failed
+        # assembly with TypeError on every boot. Keep it as an explicit optional
+        # dependency (future data-plane wiring) instead of breaking the assembly.
+        okx_client=None,
     ):
         # 不污染调用方：config 先 copy
         self.config = dict(config or {})
@@ -195,6 +200,7 @@ class QuantAGIOrchestrator(
         self.equity_monitor = equity_monitor
         self.strategy_correlation = strategy_correlation
         self.rl_agent = rl_agent
+        self.okx_client = okx_client
         self._deployable_strategy_names_provider = None
         self._opening_readiness_provider = None
         self._capital_reconciliation_provider = None
@@ -574,4 +580,3 @@ class QuantAGIOrchestrator(
     # ─────────────────────────────────────────────────────────────
     # 1. 感知 Perceive
     # ─────────────────────────────────────────────────────────────
-

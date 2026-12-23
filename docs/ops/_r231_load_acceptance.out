@@ -1,0 +1,26 @@
+【r231 条件单分摊/撤单修复 live装载验收 — 受控在仓XRP 4coins，真实自动缩量/撤旧/替换成功】
+一、维护前状态（18:52只读）
+- r230 pid38144 health200；risk pausedfalse eq≈221.545；XRP long 0.04张=4coins（upl约−0.0276）。
+- exchange positions1/pending0/conditional algo4 live(reduceOnly)：TP0.7855 sz0.03(3coins,id4211432890028503041)、TP0.8066 sz0.03(3,id4211432658100269057)、TP0.7797 sz0.02(2,id4211432250481029126)、SL0.7501 sz0.07(7,id4211432203437715457)。本地JSON：SL7、TP2/3.5/3（.7855旧本地3.0? 本地记录mid3.0; .8066错记3.5）。合计本地/交易所 TP+SL 15.5/15 coins vs实际4；证明超量及local/exchange qty不一致。
+二、停栈/备份（仍为受控在仓窗口；交易所4条原生保护单保持）
+- 18:52:31 stop.py rc0，8080 released。
+- SQLite backup API：`backups/trading_pre_r231_apply_20261223_185231.db` integrityok bytes136724480，trades363/records871/open1（XRP qty4.000000000000001）/ledger records_synced4/unresolved0；`orders_pre_r231_apply_20261223_185231.db` integrityok。
+- 另备份conditional缓存：`backups/conditional_orders_pre_r231_20261223.json` 1631bytes（含旧过量4单）。
+三、启动
+- WMI rc0 launched27296；boot_fingerprint commit **315e223**(code f02b96f+a0acdb0)，engine pid**7260**，recorded18:52:45，tree_clean=true/dirty0/config_dirty[]。
+- 18:52:52 `[r228] authoritative ledger ready`、`Restored 1 open positions`、`Loaded 4 active,0 pending,1 failed`、QuantAGIOrchestrator assembled；health200/watchdog running/restart0。
+四、**r231 live实效（18:53:52–56）**
+- 心跳sync后reconcile_protection_for_position(XRP,long,net=4.0,entry≈.775)：
+  - 18:53:52.288 `Take profit placed .7855 (algoId=4211780190512852993)`（新mid qty2coins；在旧mid撤单之前成功挂新）
+  - 18:53:52.609 取消旧mid `4211432890028503041`
+  - `[r231] TP right-sized ... oldmid->newmid qty 3.000000->2.000000 net=4.000000`
+  - `[r231] TP cancel overhang ... far 4211432658100269057 qty=3.000000 net=4.000000`（撤.8066远档）
+  - 18:53:56.329 `Stop loss placed .7501 (algoId=4211780326576074753)`（新SL4coins）→成功后才取消旧SL `4211432203437715457`
+  - `[r231] SL right-sized ... qty 7.000000->4.000000 @ .7501`
+  - 汇总 `[r231] protection reconciled XRP-USDT-SWAP long net=4.0: {'tp_replaced':1,'tp_cancelled':1,'sl_replaced':1,'sl_cancelled':1,'errors':0}`
+- 18:54:24–29 post-read-only probe：exchange positions1 XRP long0.04张；**conditional algo3，再无旧过量单**：SL0.7501 sz0.04 (algo4211780326576074753)、TP0.7855 sz0.02 (4211780190512852993)、TP0.7797 sz0.02 (4211432250481029126)；pending0；本地JSON active同样3单(TP2+2=4,SL4)，side long，leverage2。
+- 18:56:09 health200/heartbeat pid7260 uptime200s/restart0；risk eq≈221.540965 pausedfalse writer7260；positions1 used≈1.5180。后续心跳无重复[ r231 ]替换/取消日志（仅首轮once），本地saved18:56:12仍3单。ledger无新quarantine/unresolved0，原repair记录未动。
+- 18:58:15 首AGI cycle6265：reconciliation kept16 dropped4，只有一次`trend.leverage→1.0`（无1/2翻转），证明r230 dedupe在新进程仍生效。
+五、边界/回滚
+- 本轮同样非flat（XRP long4coins延续），受控停启保留交易所原生条件单；r231只在线调整条件单，不改策略阈值/仓位方向。成功依据：交易所以及本地条件单总量均=实际净仓4，旧过量单实际取消，TP近档保留、mid缩量、far撤销，SL先新后旧且errors0。剩余自然观察：后续部分/全平/新开仓时新安全门（新仓90s宽限、sync实量刷新、reconcile）持续生效；当前仓位仍待自然退出。
+- 若异常回滚：stop→restore `trading_pre_r231_apply_20261223_185231.db`+orders backup+conditional旧JSON（当前不建议，因旧JSON超量）→代码git reset dcbd5a0（r230）→start并验。当前未触发，未push。

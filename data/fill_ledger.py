@@ -107,3 +107,29 @@ class AuthoritativeFillLedger:
             return dict(row) if row else None
         finally:
             con.close()
+
+    def claim_okx_fill(self, fill: Dict[str, Any], source: str = "algo") -> bool:
+        """认领OKX fills原始记录；调用方仅在True时允许进入权威财务写入。"""
+        key = okx_fill_key(fill)
+        return self.claim(
+            key, symbol=str(fill.get("instId") or fill.get("symbol") or ""), source=source,
+            gross=float(fill.get("fillPnl") or 0), fee=abs(float(fill.get("fee") or 0)),
+            size=float(fill.get("fillSz") or 0), px=float(fill.get("fillPx") or 0),
+            ord_id=str(fill.get("ordId") or ""), trade_id=str(fill.get("tradeId") or ""),
+            bill_ts_ms=int(fill.get("ts") or fill.get("fillTime") or 0),
+        )
+
+    def claim_okx_bill(self, bill: Dict[str, Any], source: str = "ghost_bill") -> bool:
+        """认领平仓账单候选；重复返回False，ghost不得追加金额。"""
+        key = okx_bill_key(bill)
+        fee = bill.get("fee")
+        try:
+            fee_abs = abs(float(fee))
+        except (TypeError, ValueError):
+            fee_abs = abs(float(str(fee or "0").split(" ")[0]))
+        return self.claim(
+            key, symbol=str(bill.get("instId") or bill.get("symbol") or ""), source=source,
+            gross=float(bill.get("pnl") or 0), fee=fee_abs, size=float(bill.get("sz") or 0),
+            px=float(bill.get("px") or 0), ord_id=str(bill.get("ordId") or ""),
+            bill_ts_ms=int(bill.get("ts") or 0),
+        )

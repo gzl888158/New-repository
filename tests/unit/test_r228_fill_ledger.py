@@ -29,3 +29,15 @@ def test_concurrent_duplicate_claims_only_one_winner(tmp_path):
         results = list(ex.map(one, range(16)))
     assert results.count(True) == 1
     assert results.count(False) == 15
+
+
+def test_okx_raw_fill_and_bill_claim_roundtrip(tmp_path):
+    ledger = AuthoritativeFillLedger(str(tmp_path / "ledger.db"))
+    fill = {"instId": "SUI-USDT-SWAP", "ordId": "4210599437062090753", "tradeId": "t9",
+            "fillSz": "6", "fillPx": "0.5662", "fillPnl": "-0.069", "fee": "-0.0016986", "ts": "1797988041868"}
+    assert ledger.claim_okx_fill(fill) is True
+    assert ledger.claim_okx_fill(fill, source="ghost") is False
+    row = ledger.get("okx_fill:4210599437062090753:t9")
+    assert row["fee"] == .0016986 and row["gross_pnl"] == -.069 and row["source"] == "algo"
+    bill = {"billId": "b9", "instId": "SUI-USDT-SWAP", "pnl": "-0.069", "fee": "-0.0016986", "sz": "6"}
+    assert ledger.claim_okx_bill(bill) is True and ledger.claim_okx_bill(bill) is False

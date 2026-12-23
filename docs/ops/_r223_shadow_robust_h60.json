@@ -1,0 +1,207 @@
+{
+  "schema": "shadow_admission_report.v1",
+  "input_rows": 787,
+  "dedupe_gap_min": 5.0,
+  "rows": 79,
+  "evaluated": 79,
+  "max_signal_deviation_bps": 50.0,
+  "horizon_min": 60,
+  "cost_bps": 10.0,
+  "research_only": true,
+  "groups": {
+    "strategy_reason|ema_trend|capital_focus_symbol_not_focused": {
+      "n": 9,
+      "ready": 9,
+      "net_mean_bps": 8.200571331729648,
+      "net_median_bps": -37.10212664446266,
+      "net_win_rate": 0.4444444444444444,
+      "mfe_mean_bps": 78.67738004067358,
+      "mae_mean_bps": -60.57120260169321,
+      "horizon_min": 60
+    },
+    "strategy_symbol|ema_trend|BTC-USDT-SWAP": {
+      "n": 13,
+      "ready": 11,
+      "net_mean_bps": 88.34556644694206,
+      "net_median_bps": 22.975509274913996,
+      "net_win_rate": 0.5454545454545454,
+      "mfe_mean_bps": 142.11474027915781,
+      "mae_mean_bps": -41.68002061225009,
+      "horizon_min": 60
+    },
+    "strategy_symbol|ema_trend|ETH-USDT-SWAP": {
+      "n": 12,
+      "ready": 10,
+      "net_mean_bps": 46.10766167639836,
+      "net_median_bps": 29.90948270332362,
+      "net_win_rate": 0.6,
+      "mfe_mean_bps": 112.10041647299661,
+      "mae_mean_bps": -67.59596312210026,
+      "horizon_min": 60
+    },
+    "strategy_reason|trend|capital_focus_symbol_not_focused": {
+      "n": 15,
+      "ready": 13,
+      "net_mean_bps": 109.09629428164435,
+      "net_median_bps": 86.63802814989796,
+      "net_win_rate": 0.9230769230769231,
+      "mfe_mean_bps": 160.72727280264834,
+      "mae_mean_bps": -16.805207341214363,
+      "horizon_min": 60
+    },
+    "strategy_symbol|trend|ETH-USDT-SWAP": {
+      "n": 15,
+      "ready": 13,
+      "net_mean_bps": 109.09629428164435,
+      "net_median_bps": 86.63802814989796,
+      "net_win_rate": 0.9230769230769231,
+      "mfe_mean_bps": 160.72727280264834,
+      "mae_mean_bps": -16.805207341214363,
+      "horizon_min": 60
+    },
+    "strategy_reason|grid|decision_validation:ev_cost_gate": {
+      "n": 7,
+      "ready": 1,
+      "net_mean_bps": -246.9044485390903,
+      "net_median_bps": -246.9044485390903,
+      "net_win_rate": 0.0,
+      "mfe_mean_bps": 31.687351465541358,
+      "mae_mean_bps": -265.21460602177973,
+      "horizon_min": 60
+    },
+    "strategy_symbol|grid|XRP-USDT-SWAP": {
+      "n": 22,
+      "ready": 5,
+      "net_mean_bps": -110.87663691054738,
+      "net_median_bps": -60.17629509085797,
+      "net_win_rate": 0.0,
+      "mfe_mean_bps": 19.33794838231817,
+      "mae_mean_bps": -117.70505278070553,
+      "horizon_min": 60
+    },
+    "strategy_reason|trend|capital_focus_single_position_limit": {
+      "n": 3,
+      "ready": 3,
+      "net_mean_bps": 141.77264516789506,
+      "net_median_bps": 174.201204392489,
+      "net_win_rate": 1.0,
+      "mfe_mean_bps": 174.9741194749088,
+      "mae_mean_bps": -15.437468386320838,
+      "horizon_min": 60
+    },
+    "strategy_symbol|trend|SUI-USDT-SWAP": {
+      "n": 5,
+      "ready": 5,
+      "net_mean_bps": 116.16029873098755,
+      "net_median_bps": 174.201204392489,
+      "net_win_rate": 0.8,
+      "mfe_mean_bps": 166.41805276784626,
+      "mae_mean_bps": -15.398844870108341,
+      "horizon_min": 60
+    },
+    "strategy_reason|trend|trade_cost:insufficient_volatility": {
+      "n": 1,
+      "ready": 1,
+      "net_mean_bps": -24.395523806938204,
+      "net_median_bps": -24.395523806938204,
+      "net_win_rate": 0.0,
+      "mfe_mean_bps": 19.594502653421664,
+      "mae_mean_bps": -35.99458728010818,
+      "horizon_min": 60
+    },
+    "strategy_symbol|trend|XRP-USDT-SWAP": {
+      "n": 5,
+      "ready": 4,
+      "net_mean_bps": 84.25036925065578,
+      "net_median_bps": 77.43946207129372,
+      "net_win_rate": 0.5,
+      "mfe_mean_bps": 145.68912438765236,
+      "mae_mean_bps": -21.762188558155092,
+      "horizon_min": 60
+    },
+    "strategy_reason|ema_trend|position_capacity_full:2/2": {
+      "n": 12,
+      "ready": 8,
+      "net_mean_bps": 132.03058468108404,
+      "net_median_bps": 168.261646735165,
+      "net_win_rate": 0.75,
+      "mfe_mean_bps": 184.47591645759374,
+      "mae_mean_bps": -37.96424624992023,
+      "horizon_min": 60
+    },
+    "strategy_reason|trend|position_capacity_full:2/2": {
+      "n": 3,
+      "ready": 3,
+      "net_mean_bps": 97.34911843908475,
+      "net_median_bps": -35.6081946222797,
+      "net_win_rate": 0.3333333333333333,
+      "mfe_mean_bps": 161.8826441920714,
+      "mae_mean_bps": -32.4442683816802,
+      "horizon_min": 60
+    },
+    "strategy_reason|trend|signal_conflict": {
+      "n": 4,
+      "ready": 4,
+      "net_mean_bps": 128.74306072110932,
+      "net_median_bps": 59.225067117779645,
+      "net_win_rate": 1.0,
+      "mfe_mean_bps": 158.49362999876715,
+      "mae_mean_bps": -24.48600644596094,
+      "horizon_min": 60
+    },
+    "strategy_symbol|trend|ARB-USDT-SWAP": {
+      "n": 7,
+      "ready": 7,
+      "net_mean_bps": 228.71385496456224,
+      "net_median_bps": 340.3308680420392,
+      "net_win_rate": 1.0,
+      "mfe_mean_bps": 258.30651944463864,
+      "mae_mean_bps": -17.99324940847621,
+      "horizon_min": 60
+    },
+    "strategy_reason|grid|capital_focus_single_position_limit": {
+      "n": 13,
+      "ready": 4,
+      "net_mean_bps": -76.86968400341163,
+      "net_median_bps": -51.36154054786955,
+      "net_win_rate": 0.0,
+      "mfe_mean_bps": 16.250597611512376,
+      "mae_mean_bps": -80.82766447043699,
+      "horizon_min": 60
+    },
+    "strategy_reason|ema_trend|regime_gate:market regime data stale; reject open signal": {
+      "n": 2,
+      "ready": 2,
+      "net_mean_bps": -58.93484766890999,
+      "net_median_bps": -58.93484766890999,
+      "net_win_rate": 0.0,
+      "mfe_mean_bps": 18.067013072669003,
+      "mae_mean_bps": -98.30741823709133,
+      "horizon_min": 60
+    },
+    "strategy_reason|trend|capital_focus_strategy_not_focused": {
+      "n": 6,
+      "ready": 5,
+      "net_mean_bps": 262.1715891022116,
+      "net_median_bps": 222.05997857908,
+      "net_win_rate": 1.0,
+      "mfe_mean_bps": 311.77061677057605,
+      "mae_mean_bps": -2.4823802149080976,
+      "horizon_min": 60
+    },
+    "strategy_reason|grid|regime_gate:breakout regime blocks grid mean-reversion": {
+      "n": 2,
+      "ready": 0
+    },
+    "strategy_reason|ema_trend|regime_gate:ema_trend@reversal<0.60|main=reversal": {
+      "n": 2,
+      "ready": 2,
+      "net_mean_bps": 210.34886179196354,
+      "net_median_bps": 210.34886179196354,
+      "net_win_rate": 1.0,
+      "mfe_mean_bps": 232.114264814276,
+      "mae_mean_bps": -44.4851140334851,
+      "horizon_min": 60
+    }
+  }
+}

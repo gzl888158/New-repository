@@ -18,3 +18,14 @@ def test_duplicate_algo_fill_can_only_be_claimed_once(tmp_path):
     ledger.mark_applied("k1", "4209680791607422977")
     assert ledger.get("k1")["status"] == "applied"
     assert ledger.get("k1")["applied_trade_id"] == "4209680791607422977"
+
+
+def test_concurrent_duplicate_claims_only_one_winner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    ledger = AuthoritativeFillLedger(str(tmp_path / "ledger.db"))
+    def one(_):
+        return ledger.claim("race", symbol="SUI-USDT-SWAP", source="algo", gross=-.069, fee=.0016986, size=6)
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        results = list(ex.map(one, range(16)))
+    assert results.count(True) == 1
+    assert results.count(False) == 15

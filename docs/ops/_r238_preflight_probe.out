@@ -1,0 +1,34 @@
+【r238 预检：只读 OKX probe 与出口稳定性判断】2026-12-24 12:41（Asia/Shanghai）
+
+一、只读 probe（独立 OKXClient，仅 GET account/positions/pending/algo；无写接口调用）
+- PROBE_AT 2026-12-24 12:41:04；PRIVATE_AUTH_BLOCKED False；PROBE_DONE。
+- ACCOUNT_OK True；totalEq=241.4706100115102、isoEq=0。
+- USDT_BAL：ccy=USDT、eq/cashBal/availBal=241.74743503826517、frozenBal=0、upl=0、
+  eqUsd=241.45250316751847；衍生 margin_used_est=eq−avail=0.0。
+- POSITIONS_OK True / count=0；PENDING_OK True / count=0；
+  ALGO conditional ok True / count=0；ALGO move_order_stop ok True / count=0。
+- 结论：该次 probe 时账户真实 **flat、无挂单、无算法保护单、USDT 可用无冻结、无保证金占用**。
+
+二、为何仍不满足“出口稳定后”的条件（不能据此解除12:28 L0）
+- probe 前后引擎仍持续间歇认证/网络失败：
+  * 12:40:54.446 HTTP401 `/api/v5/account/balance`，明文出口 **176.34.33.65** 不在本次key白名单；
+  * 12:40:56/57 短时 note_success（部分连接/出口成功，闩锁清零），随后12:40:59/41:04/41:06
+    仍出现TimeoutError（reconciliation/full_sync/account risk检查）；
+  * 12:41:01.059 又记录 OKX-50110 出口176.34.33.65 不在密钥指纹 d11e65c0 白名单（positions）；
+  * 12:41:07.188 再次短时恢复。
+- 12:38:00–12:41:11 trading日志665行中与鉴权/网络相关命中170行（含401/50110、Timeout、
+  NETWORK-DOWN/恢复等）；说明同一进程只有部分请求偶发成功，出口轮换仍命中未加白IP。
+- 此时 health 12:41:11仍 `degraded/kill_switch_enabled=true/risk_state_updated_at=12:40:39`；
+  12:28:33 的 L0 reason 为 margin=1.0 UNKNOWN（API不可达）。一次 probe 成功不能证明真实保证金
+  在引擎的持续请求路径上稳定可读；解除 L0 会让策略在鉴权/权益观测仍间歇失明时恢复开仓。
+
+三、本次决策（遵守用户“出口稳定后…再…处理L0；待确认维护窗口后装载”的条件）
+- **不解除 L0**：未调用 `/api/kill_switch/toggle`，未使用/修改运营者token，未直接改JSON；
+  12:28:33 armed 保持生效，属于更保守保护。
+- **不执行停止/重启/维护加载**：运行仍 r235 boot682c030/pid23112；r236(0bbf9a0)+r237(82be03f)
+  仍在主树磁盘未装载。先等代理出口固定/加白后重新做稳定性门槛（持续成功窗口+probe），
+  并在用户明确确认维护窗口后再走停栈→备份→启动→观察。
+- 本轮只读/probe/文档留痕；未人工下单/撤单/划转、未改.env/密钥/代理/config/data/truth，未push。
+- 解除前复验建议：连续≥5分钟日志无 HTTP401/50110/Timeout/网络降级且risk_gate每≤30s刷新（或
+  r237装载后的稳态），再连续两次probe均 ACCOUNT_OK/POSITIONS_OK/flat/margin0；之后按token流程
+  解除并观察health→ok；否则保持L0。

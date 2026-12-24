@@ -233,3 +233,39 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 2. 恢复稳定后只读probe核对真实保证金/权益/positions/algo；确认无UNKNOWN再按运营者授权流程解除12:28的L0并观察。
 3. 不紧急重启；待用户确认维护窗口后一并装载 r236（0bbf9a0）+r237（82be03f），观察启动期gate新鲜度、health degraded→ok与L0/暂停一致性；失败回滚到682c030。
 4. 后续 r238 候选：复核代理出口固定策略与白名单探测、通用自适应硬门、append专项；持续核对新成交样本。
+
+---
+
+## 12:42 r238 预检：只读OKX probe成功且flat，但引擎路径仍间歇50110/超时，暂缓解除L0与维护装载
+
+### 【每日巡检日报】2026-12-24（r238 预检阶段，12:42 快照）
+
+#### 一、结论摘要
+按用户给定条件执行第一步只读确认：**独立 OKX probe 成功，账户 flat、零挂单、零算法单、USDT可用241.747435U、frozen0、保证金占用0**。但**不满足“出口稳定后”**：同一时间引擎日志仍持续出现出口176.34.33.65 的50110/HTTP401、TimeoutError、网络恢复交替（12:38–12:41命中170行）。因此**未解除12:28:33的L0 KillSwitch、未重启、未装载r236/r237**；当前保持L0 armed保护、health degraded、无持仓无资金损失。需要运营者把代理钉稳定并覆盖白名单后再复核。
+
+#### 二、只读探针结果（12:41:04）
+- 独立 OKXClient（仅GET account/positions/pending/algo，无写接口）：PRIVATE_AUTH_BLOCKED=False；ACCOUNT_OK=True。
+- 账户：totalEq=241.4706100115；USDT eq/cashBal/availBal=241.7474350383、frozenBal=0、upl=0、eqUsd=241.4525031675；eq−avail≈0 表示未占用USDT保证金。
+- 仓位/订单：POSITIONS_OK count=0；PENDING_OK count=0；ALGO conditional count=0；ALGO move_order_stop count=0。该次探针角度确认真实flat、无保护单历史遗留。
+
+#### 三、运行与稳定性证据（12:41:11）
+- health：HTTP200/status=degraded/trading_engine=healthy/trading_ready=false/trading_paused=false/kill_switch_enabled=true/heartbeat_age=9s/restart0/risk_state_updated_at=12:40:39；boot仍682c030/pid23112。
+- L0：12:28:33 armed（risk_monitor:margin，margin=1.0 UNKNOWN），保持；risk_status equity≈241.76554U、pausedfalse。
+- 引擎实际路径（与探针不同连接/出口）：12:40:54 HTTP401 account/balance；12:40:56/57短时note_success；12:40:59/41:04/41:06 TimeoutError；12:41:01再次50110 positions（出口176.34.33.65不在key指纹d11e65c0白名单）；12:41:07再次短时恢复。12:38:00–12:41:11 trading日志665行中鉴权/网络相关170行。说明日本自动代理轮换到未加白出口，仅部分请求偶发成功，不能把一次probe成功当持续稳定。
+- 无新成交/无新订单：orders18570、trades363、position_state positions={}；无资金损失。
+
+#### 四、处置与问题清单
+- **未执行的动作**：未调用 `/api/kill_switch/toggle`、未使用/改运营者token、未直接改kill JSON；未stop/start/重启、未装载r236/r237；未人工动单/划转、未改.env/密钥/代理/config/data/truth；未push。
+- **P1（仍生效，外部代理/白名单间歇）**：引擎路径间歇50110/Timeout，L0因UNKNOWN margin保持armed；health degraded。探测面单次成功不等于引擎观测面稳定。**运营者需固定代理到稳定已加白出口，或将所有轮换出口加入7把key白名单。**
+- **P2/P3（既有）**：r236（就绪新鲜度）、r237（独立gate导出）已在主树验证未装载；r234b通用自适应硬门、append专项、自然成交样本后置。无新增代码。
+
+#### 五、验证与留痕
+- 只读脚本输出与日志证据落盘：`docs/ops/_r238_preflight_probe.out`（包含账户/仓位/algo值与引擎间歇错误时间线）。
+- 本轮为条件式预检，无代码/配置变更、无需重跑全量；主树代码仍为r237后状态（HEAD=b0617b6+本轮docs提交），运行未动。
+- 解除L0前复验建议：连续≥5分钟日志无HTTP401/50110/Timeout/网络降级，且gate刷新稳定；再连续两次probe均为ACCOUNT_OK/POSITIONS_OK/flat/margin0；之后按运营者token流程解除并观察health→ok。否则保持L0。
+
+#### 六、下一步
+1. **运营者**：稳定代理出口/补齐白名单（重点：176.34.33.65及其他自动轮换出口）；这是恢复交易的前提。
+2. 稳定性达标后再次只读probe与日志窗口复核；再按运营者授权令牌解除12:28的L0，观察health从degraded→ok。
+3. 用户明确确认维护窗口后，再走完整停栈/备份/启动装载r236+r237并观察；当前不紧急重启。
+4. 后续候选：代理固定出口/白名单探测、通用自适应硬门、append有界性与自然成交验证。

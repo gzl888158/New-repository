@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-24T10:11:39",
+  "generated_at": "2026-12-24T10:50:27",
   "func_soft_limit": 150,
   "file_count": 599,
-  "total_loc": 277940,
+  "total_loc": 277939,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -106,7 +106,7 @@
     "core/conditional_order_manager.py": 3871,
     "core/config_consistency_guard.py": 6,
     "core/config_file_audit.py": 97,
-    "core/control_audit.py": 111,
+    "core/control_audit.py": 110,
     "core/control_channel.py": 131,
     "core/dashboard_engine.py": 9,
     "core/data_cleaner.py": 1329,

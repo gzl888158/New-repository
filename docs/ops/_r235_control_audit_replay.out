@@ -1,0 +1,55 @@
+【r235 控制面回放竞态取证与修复】2026-12-24 10:30–10:39（Asia/Shanghai）
+
+一、实盘已观察到的 P2 控制面缺陷（不损资金，L0 保持更保守）
+- 10:30:27 dashboard 经 `POST /api/kill_switch/toggle` 下发运营者授权的陈旧 L0 解除，
+  request_id=`r234-load-release-fa875d6ac29a`。HTTP 200 / success=true / immediate=false /
+  enabled=false（`_r234_l0_release_attempt1.out`）。但之后 kill_switch_state.json 仍 enabled=true。
+- control_audit.jsonl 三行实证：
+  * 10:30:27 source=dashboard_http result=`queued:control_channel:applied:operator_token`
+    （dashboard 在 send_command 后写下的“已入队”成功回执，不是引擎已执行的证据）；
+  * 10:31:01 source=dashboard result=`duplicate_skipped`（引擎首次消费误判已处理）；
+  * 10:32:16 新 request_id=`r234-load-release-1bd57c53ed8b` 入队，
+    10:33:22 source=dashboard result=`applied:proof_verified`；10:33:49 health 翻正。
+- control_channel_offset.json 在 10:31:01 为 offset=20297；二进制定位第一条命令 request_id
+  起始于19416、第二条起始于20371（文件末尾21253）。offset 正好越过第一条命令，说明
+  dispatcher 已消费并永久丢弃它，而不是等待；第二次用新 rid 才成功，L0 从10:30:27拖到10:33:22。
+
+二、根因
+- `ControlCommandGate._replay()`（core/control_audit.py）启动时把 control_audit 中所有带
+  非空 request_id 的记录都放入已处理集合，不区分“queued 入队通知”和“消费者实际执行结果”。
+- engine 的 `_control_gate` / CommandDispatcher 是惰性构造：主调度 `_auto_recovery_loop`
+  先 sleep 60s，首次 `_consume_control_commands()` 才创建。dashboard 侧在命令写入通道后
+  立即用 `_audit_toggle_success(..., source="dashboard_http")` 写下 queued 行。若这发生在
+  gate 首次构造之前，`_replay` 会把 queued 行当已处理，poll 时 `should_process(rid)=False`
+  → `duplicate_skipped`、handler 从未执行，offset 仍前移，命令变成“已成功提交但永久未生效”。
+
+三、修复（提交 ad1cf1c，rebase 到 master 0e866d9 / r234）
+- core/control_audit.py `_replay` 只跳过结果以 `queued:` 开头的记录（仅通知，不是已处理）；
+  `applied:in_process`、`applied:proof_verified`、`enabled`、真实
+  `duplicate_skipped` 等已消费结果仍照常回放去重，跨重启幂等保留。
+- 同版本恢复语义：dashboard 的 queued 回执行仍留在审计里可追溯，但不会阻止 dispatcher
+  消费通道中唯一一份命令；不改变任何交易决策/风控阈值/审批令牌门。
+- 新增 tests/unit/test_r235_control_audit_queued_replay.py（2例）：
+  * queued 通知不能让新建 gate 误判已处理；真正 record applied 后新 gate 仍重复拦截；
+  * 复现“命令+queued通知先到、engine gate 后初始化”的实盘顺序，dispatcher 必须恰好执行一次。
+  修复前红证 2 failed；修复后 2 passed。
+- 回归：r235 两例 + control_audit/control_channel/r80/r84/r85/r49 = 82 passed (14.94s)。
+  compile PASS；complexity PASS（599文件/277939 LOC，基线277940，净变化-1不刷新）；
+  architecture_metrics / blocking_rest_guard / dependency_guard / init_residue_guard /
+  order_mutation_audit --check 全部 PASS。
+- 主树全量提交前首跑（marker `_r235_mutation_marker_precommit.json`，10:39:32 commit ad1cf1c）：
+  **8 failed / 9563 passed / 1 skipped / 624.39s**，`_r235_full_regression_precommit.txt`。除既有 r85
+  外：6条 r49 ledger证据面失败=最新运维行引用的 `_r235_*` 证据尚未 git add；
+  1条 r74 census失败=实际 LOC 277939 与暂存基线 277940 不等（complexity门只判<=，census测试要求等值）。
+  均为证据/基线收口问题，不是 r235 代码回归；已把复杂度基线显式刷新为277939并归档证据。
+  归档后最终默认环境全量重跑：FINAL_RESULT_TBD（`_r235_main_final_regression.txt`）。
+
+四、现状与边界
+- master 已 ff 到 ad1cf1c（代码+测试，均未重载）；运行 engine 仍 r234 boot 2bf6a13 / pid9752。
+  本轮未执行 stop/start/重启、未改密钥/代理/config/data/truth，未人工动单；r235 未生效。
+- 10:39 只读：health ok / ready true / pausedfalse / kill_switchfalse / heartbeat pid9752 age5s /
+  restart0；position_state positions={} ts10:38:52；conditional active0 saved10:39:34；
+  orders maxrowid18563、max create_time 2026-12-23 16:01:04，r234 boot后新订单0；trades363
+  最新exit_time10:03:14（恢复时 ghost 账单回填），当前无本地 open 仓，交易所10:14独立只读 probe flat。
+- r235 为控制面可用性修复，无资金安全影响；等待获准维护窗口装载后用真实 L0 释放/queued审计
+  顺序或单测窗口复核。

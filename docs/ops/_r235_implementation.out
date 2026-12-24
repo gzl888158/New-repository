@@ -1,0 +1,39 @@
+【r235 深化优化实施与验证】2026-12-24
+
+一、问题
+2026-12-24 10:30:27 第一笔运营者授权的 L0 解除请求
+`r234-load-release-fa875d6ac29a` 被引擎在首次控制通道 poll 时误判为 duplicate_skipped。
+原因：dashboard 在命令入队后写入的 `queued:control_channel...` 审计回执行带同一 request_id，
+engine 的 ControlCommandGate 在首次自动恢复循环才惰性构造，`_replay` 将这条 queued 通知
+当作已处理；dispatcher 随后跳过唯一命令且 offset 前移，L0 维持 armed 直到10:33:22第二笔
+新 request_id 才真正解除。证据 `_r235_control_audit_replay.out` / `_r234_load_acceptance.out`。
+
+二、实现（提交 ad1cf1c，rebase 到 r234 文档提交 0e866d9）
+- core/control_audit.py：`ControlCommandGate._replay` 判断再加
+  `not str(rec.get("result", "")).startswith("queued:")`。仅 queued 非终态入队通知不占用
+  request_id 幂等位；`applied:in_process|proof_verified`、`enabled`、真实 duplicate_skipped
+  等消费者结果照常回放。无新模块/参数/阈值，仅一行逻辑+docstring语义说明。
+- tests/unit/test_r235_control_audit_queued_replay.py（72行，2例）：
+  1) queued通知后新gate must_process True，真正record applied后重启gate仍False；
+  2) 完整复现 command+queued先写、gate后建：dispatcher恰好执行一次，第二次poll不重复。
+  修复前2failed→修复后2passed。
+
+三、验证
+- py_compile PASS；git diff --check PASS。
+- 定向：r235 2 + control_audit4 + control_channel8 + r80_operator14 + r84_manual20 +
+  r85_linkage6 + r49_ledger28 = **82 passed (14.94s)**。
+- 结构门禁：complexity PASS（599文件 / 277939 LOC <= 基线277940；不新增超长函数）；
+  architecture_metrics PASS（包21/环1）；blocking_rest_guard PASS（存量9/敏感41）；
+  dependency_guard PASS（反向0）；init_residue_guard PASS（违规0）；
+  order_mutation_audit --check PASS（65/65）。
+- 主树提交前首跑（默认环境，marker提交10:39:32 commit ad1cf1c）：8 failed / 9563 passed /
+  1 skipped / 624.39s；除既有 r85 外仅 6条r49（ledger引用未git add的_r235证据）与
+  1条r74 census（实际LOC277939 vs 基线277940，等值检查；complexity本身PASS）。均为收口问题，
+  刷新基线为277939并提交证据后重跑。最终结果：FINAL_RESULT_TBD
+
+四、装载边界
+- master 已 ff 到 ad1cf1c；运行引擎仍是 r234 boot 2bf6a13 / pid9752，health 仍 ok/ready true。
+  本轮未重启装载 r235，未改实盘.env/密钥/代理/config/data/truth，未人工动单，未push。
+- 当前交易已恢复：10:03 私有鉴权由 r233b 真实签名成功清闩锁，10:03 ghost账单收回最后XRP旧仓
+  （net−0.0547U，recovered_close），10:14独立只读OKX probe flat/0挂单/0算法单；r234已装载并
+  于10:33:22按运营者令牌/证明解除陈旧L0，health ok/ready。r235 仅离线候选，需用户确认后装载。

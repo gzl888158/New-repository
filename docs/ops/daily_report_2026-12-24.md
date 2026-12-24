@@ -87,3 +87,38 @@
 2. r235优先修控制面启动幂等竞态（上述P2），加boot60s内解除回归；再补r234b通用自适应/告警门及append有界性专项。
 3. 当前已解除旧L0并恢复trading_ready；若认证/权益再度异常，按r234 health degraded及既有fail-closed立即保护，不强行恢复。
 
+---
+
+## 10:42 r235 深化优化：修复控制面 queued 审计回执被误当已处理，导致首笔 L0 解除被 duplicate_skipped
+
+### 【每日巡检日报】2026-12-24（r235 阶段，10:39–10:42 只读快照）
+
+#### 一、结论摘要
+实盘已恢复健康可用：白名单恢复后 r233b 闩锁由真实私网 code=0 清除，10:03 ghost 账单把最后 XRP 旧仓回填平仓（净−0.0547U，recovered_close），独立只读 OKX 确认 flat、零挂单、零 algo；r234 已于10:29装载并10:33:22按运营者令牌解除陈旧 L0，`/api/health` 10:39:36 已 `status=ok/trading_ready=true/kill_switch_enabled=false`。本轮发现并离线修复 r234 验收中新暴露的控制面 P2：dashboard 先写的 `queued:` 入队回执被引擎惰性重建的 `ControlCommandGate` 误当已处理，使第一笔 L0 解除被 `duplicate_skipped`（L0 仍 armed 更保守，无资金损失，但 API 回 success 却不生效）；r235 提交 ad1cf1c 已 ff 主树并验证，**尚未重启装载**，当前运行仍为 r234/pid9752。
+
+#### 二、运行状态（10:39 只读；本轮未重启）
+- `/api/health` 10:39:36：HTTP200、status=ok、trading_engine=healthy、dashboard=running、watchdog=running、heartbeat_age=5s、restart_count=0、trading_ready=true、trading_paused=false、pause_source=none、kill_switch_enabled=false、risk_state_updated_at=10:38:45。
+- boot_fingerprint：commit=**2bf6a13**、engine pid**9752**、recorded10:29:39、tree_dirty=13全部为装载时未跟踪r234 docs、dirty_py=[]、config_dirty=[]。当前 master HEAD 已是 **ad1cf1c**（r235代码），但进程未重启仍在 r234，故 r235 未生效。
+- 本地状态：position_state 10:38:52 positions={}（flat）；conditional_orders active=0 saved10:39:34；orders total/maxrowid=18563、max create_time仍2026-12-23 16:01:04，r234 boot后新订单0；trades363、最新exit_time=10:03:14（恢复时ghost账单回填）；trade_records 仅3条10月历史 pending_fill，无 open。交易所10:14独立只读 probe flat/0挂单/0 algo；10:37复验一致。恢复后尚无自然新开仓/成交样本。
+
+#### 三、风控与资金
+- risk_status 10:38：current_equity≈241.76562U、effective_peak≈241.76563249U、is_paused=false、pause_reason=null、restart0；external realized/fills=0。
+- kill_switch_state：enabled=false、enabled_by=ops_agent_r234:sha256:306ca828、receipt=applied:proof_verified、request_id=`r234-load-release-1bd57c53ed8b`、actor token fp sha256:306ca828；10:33:22按运营者 token 经控制通道成功解除，未直接改 JSON。
+- 第一笔解除请求 `r234-load-release-fa875d6ac29a`（10:30:27）未生效的审计证据见 `_r235_control_audit_replay.out`：offset从命令末尾越过，engine 首次 poll 记 duplicate_skipped；第二笔新 rid 于10:33:22 applied。期间 L0 保持 enabled=true（更保守），无资金风险。
+
+#### 四、异常与问题清单（P0→P3）
+- **P0：无新增。** 恢复、认证、独立probe、r234装载及 L0 释放窗口未发现资金损失/错误方向开仓。
+- **P1（已解除）私网白名单阻断**：外部恢复白名单，r233b在线证实真实签名成功清闩；r234装载后 WS login code=0；新boot无401/50110/rotate/auth_circuit_open，当前 flat、健康。
+- **P2 r235 已离线修复：控制面 queued 回执污染幂等门**：`ControlCommandGate._replay` 将所有带 request_id 的审计行视为已处理，包括 dashboard 在命令入队后立即写下的 `queued:control_channel...` 非终态通知；gate 首次在 auto_recovery 第一次轮询（启动约60s后）惰性构造时回放该行→ should_process=false → dispatcher 记 duplicate_skipped 并前移 offset，唯一命令永久跳过。r235 修复为仅跳过 `result.startswith("queued:")` 的回放记录，实际 applied/enabled/duplicate 仍跨重启去重；不改变交易决策/阈值/令牌门。
+- **P2 既有/后续**：r234a 的通用告警/自适应循环硬暂停未做（认证恢复后未触发）；append 型 metrics_pipeline ~97MB 有界性、其他调用方噪声后续专项；交易恢复后的自然开仓→保护单→退出链路仍需等真实成交样本。
+- P3：无新增源码风险；boot指纹13条dirty是归档前docs，已由r234文档提交清理；r235装载时预计仅新增本轮docs。
+
+#### 五、本轮改动与验证结果
+- `ad1cf1c` fix(r235)：`core/control_audit.py::_replay` 只忽略 queued 通知，保留真实处理结果幂等；新增 `tests/unit/test_r235_control_audit_queued_replay.py` 2例。红证2failed→绿2passed；定向 r235/control_audit/control_channel/r80/r84/r85/r49 共 **82 passed (14.94s)**；compile、complexity PASS（599文件/277939 LOC<=基线277940）、architecture PASS、blocking_rest PASS、order_mutation PASS65/65、dependency/init PASS。
+- 全量主树提交前首跑（默认环境，marker `_r235_mutation_marker_precommit.json` stamp10:39:32 commit ad1cf1c）：**8 failed / 9563 passed / 1 skipped / 624.39s**。除既有r85外=6条r49（ledger证据`_r235_*`未git add）+1条r74 census（实际LOC277939 vs 暂存基线277940等值；complexity本身PASS）。已显式刷新基线为277939并归档本轮证据后重跑：最终结果 FINAL_RESULT_TBD。
+- 证据：`docs/ops/_r235_control_audit_replay.out`、`_r235_implementation.out`、`_r235_main_final_regression.txt`。本轮未 stop/start/重启、未改.env/密钥/代理/config/data交易状态/truth、未人工下单撤单划转、未push；运行仍 r234/pid9752。
+
+#### 六、下一步
+1. 待用户明确确认维护窗口后装载 r235（当前 r234/pid9752 健康、flat、可继续自然运行，不紧急重启），装载后复核一次 queued→applied 的控制面顺序或单元回归对应线上版本，观察 health/risk/日志无回归。
+2. 继续观察 r234/r235 下自然交易开平仓与保护单链路，确认实际成交。
+3. 后续 r236 候选：把 auth-circuit/数据陈旧硬门接入自适应循环和通用告警、append 文件有界性专项。

@@ -115,7 +115,7 @@
 
 #### 五、本轮改动与验证结果
 - `ad1cf1c` fix(r235)：`core/control_audit.py::_replay` 只忽略 queued 通知，保留真实处理结果幂等；新增 `tests/unit/test_r235_control_audit_queued_replay.py` 2例。红证2failed→绿2passed；定向 r235/control_audit/control_channel/r80/r84/r85/r49 共 **82 passed (14.94s)**；compile、complexity PASS（599文件/277939 LOC<=基线277940）、architecture PASS、blocking_rest PASS、order_mutation PASS65/65、dependency/init PASS。
-- 全量主树提交前首跑（默认环境，marker `_r235_mutation_marker_precommit.json` stamp10:39:32 commit ad1cf1c）：**8 failed / 9563 passed / 1 skipped / 624.39s**。除既有r85外=6条r49（ledger证据`_r235_*`未git add）+1条r74 census（实际LOC277939 vs 暂存基线277940等值；complexity本身PASS）。已显式刷新基线为277939并归档本轮证据后重跑：最终结果 FINAL_RESULT_TBD。
+- 全量主树提交前首跑（默认环境，marker `_r235_mutation_marker_precommit.json` stamp10:39:32 commit ad1cf1c）：**8 failed / 9563 passed / 1 skipped / 624.39s**。除既有r85外=6条r49（ledger证据`_r235_*`未git add）+1条r74 census（实际LOC277939 vs 暂存基线277940等值；complexity本身PASS）。显式刷新基线为277939、归档证据后中间一次仍7failed（6条r49因最终回归日志/marker尚未git add，7b07782已归档）；最终干净主树重跑（默认环境，marker `_r235_mutation_marker.json` 起点11:00:17 commit7b07782）：**1 failed（既有r85）, 9570 passed, 1 skipped, 90 warnings in 522.96s (0:08:42)**；零新增红，py_mutation_guard CLEAN（rc=0）。
 - 证据：`docs/ops/_r235_control_audit_replay.out`、`_r235_implementation.out`、`_r235_main_final_regression.txt`。本轮未 stop/start/重启、未改.env/密钥/代理/config/data交易状态/truth、未人工下单撤单划转、未push；运行仍 r234/pid9752。
 
 #### 六、下一步

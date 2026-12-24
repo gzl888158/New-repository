@@ -29,7 +29,10 @@ engine 的 ControlCommandGate 在首次自动恢复循环才惰性构造，`_rep
 - 主树提交前首跑（默认环境，marker提交10:39:32 commit ad1cf1c）：8 failed / 9563 passed /
   1 skipped / 624.39s；除既有 r85 外仅 6条r49（ledger引用未git add的_r235证据）与
   1条r74 census（实际LOC277939 vs 基线277940，等值检查；complexity本身PASS）。均为收口问题，
-  刷新基线为277939并提交证据后重跑。最终结果：FINAL_RESULT_TBD
+  刷新基线为277939并提交证据后重跑。中间一次7failed中6条r49同样因最终回归日志/marker尚未git add
+  （已由7b07782归档）；最终干净主树重跑（marker起点11:00:17 commit7b07782）：
+  **1 failed, 9570 passed, 1 skipped, 90 warnings in 522.96s (0:08:42)**，唯一失败为既有r85，
+  零新增红；py_mutation_guard **CLEAN 启动后零.py/基线保存**（rc=0）。
 
 四、装载边界
 - master 已 ff 到 ad1cf1c；运行引擎仍是 r234 boot 2bf6a13 / pid9752，health 仍 ok/ready true。

@@ -42,7 +42,10 @@
   外：6条 r49 ledger证据面失败=最新运维行引用的 `_r235_*` 证据尚未 git add；
   1条 r74 census失败=实际 LOC 277939 与暂存基线 277940 不等（complexity门只判<=，census测试要求等值）。
   均为证据/基线收口问题，不是 r235 代码回归；已把复杂度基线显式刷新为277939并归档证据。
-  归档后最终默认环境全量重跑：FINAL_RESULT_TBD（`_r235_main_final_regression.txt`）。
+  归档后最终默认环境全量重跑（marker 11:00:17 commit 7b07782，`_r235_main_final_regression.txt`）：
+  **1 failed, 9570 passed, 1 skipped, 90 warnings in 522.96s (0:08:42)**。唯一失败仍是既有 r85
+  killswitch writer census（qbot/live_runner.py 多写者）；零新增代码红。py_mutation_guard check
+  **CLEAN 启动后零 .py/基线保存**（rc=0）。首个提交前跑与中间一次 r49 元检查假红均已按上文归档/修正。
 
 四、现状与边界
 - master 已 ff 到 ad1cf1c（代码+测试，均未重载）；运行 engine 仍 r234 boot 2bf6a13 / pid9752。

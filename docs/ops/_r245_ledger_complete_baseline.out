@@ -24,7 +24,7 @@ trades:
   fees=0.002785715 exit_reason=stop_loss exit_time=2026-12-24T14:07:04.671640
 
 [C] 权威账本中该生命周期已应用的出口腿（仅 2 条）
-1. claim_key=okx_fill:4214050069555165137:410797269
+1. claim_key=okx_fill:4214050069555163137:410797269
    source=order_tracking status=records_synced ord_id=4214050069555163137 trade_id=410797269
    coin_qty=21.0 px=0.10695 gross_pnl=0.00294 fee=0.001122975
    applied_qty=21.0 applied_gross=0.002940000000000026

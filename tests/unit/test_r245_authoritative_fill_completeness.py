@@ -83,7 +83,7 @@ async def test_w2_incident_replay_blocks_estimate_close_then_claims_final_leg(tm
     rid = "4214046094093168641"
     rec = _open_record(rid)
     storage, journal, ledger, runtime = _setup(tmp_path, rec)
-    assert await _track_close(runtime, "4214050069555165137", "410797269",
+    assert await _track_close(runtime, "4214050069555163137", "410797269",
                               21.0, 0.10695, 0.001122975, 0.00294, "tp_tp1", 2.1) == "records_synced"
     assert await _track_close(runtime, "4214057955651989505", "410798463",
                               20.0, 0.10749, 0.0010749, 0.0136, "take_profit", 2.0) == "records_synced"
@@ -124,7 +124,7 @@ async def test_w2_incident_replay_blocks_estimate_close_then_claims_final_leg(tm
     assert final_snap.realized_pnl_usdt == pytest.approx(0.014524175)
     rows = ledger.get_rows_by_ord(SYM, "4214101882899771393")
     assert len(rows) == 1 and rows[0]["status"] == "records_synced"
-    assert len(ledger.get_rows_by_ord(SYM, "4214050069555165137")) == 1
+    assert len(ledger.get_rows_by_ord(SYM, "4214050069555163137")) == 1
     assert len(ledger.get_rows_by_ord(SYM, "4214057955651989505")) == 1
 
 

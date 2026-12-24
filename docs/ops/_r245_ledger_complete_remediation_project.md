@@ -152,7 +152,7 @@
 **恢复步骤（先在候选副本，生产只在 W5 维护门内执行）**：
 
 1. **冻结与备份**：保存当前 `data/trading.db`（含 WAL 状态一致性）及 `orders.db` 的备份，记录 sha256、行数/schema、`quick_check`、隔离 id2 快照；确认恢复期间没有引擎写入（或只对停栈后的数据库副本操作）。
-2. **收集外部真相**：只读拉取 OKX fills/bills（至少 ord 入仓 `4214046094093168641`、出口 `4214050069555165137`、`4214057955651989505`、`4214101882899771393`；以交易所实际返回的 tradeId/billId/fillPx/fillSz/fee/feeCcy/fillPnl/fillTime 为准），将原始响应脱敏后固化为证据文件（不含 key/token）。校验 ctVal 换算、fee 方向、tradeId 唯一性、是否还有同一生命周期其他 fill/账单。若缺失/失败：保持 unresolved，不做金额修复。
+2. **收集外部真相**：只读拉取 OKX fills/bills（至少 ord 入仓 `4214046094093168641`、出口 `4214050069555163137`、`4214057955651989505`、`4214101882899771393`；以交易所实际返回的 tradeId/billId/fillPx/fillSz/fee/feeCcy/fillPnl/fillTime 为准），将原始响应脱敏后固化为证据文件（不含 key/token）。校验 ctVal 换算、fee 方向、tradeId 唯一性、是否还有同一生命周期其他 fill/账单。若缺失/失败：保持 unresolved，不做金额修复。
 3. **生成恢复计划（dry-run）**：以交易所三条出口腿建立完整生命周期账本事实；在临时副本上构造终态快照（closed_quantity=52、剩余 0、entry_fee=入场权威费、exit_fees=三腿之和、realized_pnl=三腿净额总和、exit_reason/exit_price/exit_time 取权威最后腿）及幂等补账计划，输出每张受影响表的 before/after、差额、证据引用、预期哈希。**禁止**把缺少的第三腿金额直接从 `trades` 差或旧估算抄入；候选金额未从 OKX 获得时流程必须停在这里。
 4. **候选验证**：在副本执行“补齐最后腿 → 应用/验证幂等状态 → 更新 records/trades 终态 → 写 resolution 元数据 → 隔离 resolved=1”的可重放程序；断言：ledger 3 条出口事实（或明确等价的聚合）qty 合计 52、net/fee 逐项对平；records quantity=52、status=closed、pnl/fees 与 trades/ledger 同源；其他表/其他行按行哈希不变；`PRAGMA integrity_check`；第二次干跑零 diff。恢复脚本必须先校验 expected current state 再改，任一前提变化即 refuse。
 5. **白名单应用**：生产只允许一个针对该 record/claim/case 的显式脚本（带 `--apply` 与备份参数）在单一 SQLite 事务中执行；仅更新该生命周期的 snapshot/trades/trade_records/ledger/link 及 `ledger_quarantine` 白名单行，写恢复审计记录（操作者/时间/脚本哈希/证据哈希/before-after）。不改其他历史 ARB 行、其他表、策略/配置。应用后独立只读 verifier 验证；失败则用事务回滚/备份恢复，保持隔离 unresolved 并告警。

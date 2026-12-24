@@ -1,0 +1,17 @@
+{
+  "status": "ready_for_apply",
+  "mode": "read_only",
+  "changed": false,
+  "truth": {
+    "closed_quantity": 52.0,
+    "entry_fee": 0.00277706,
+    "exit_fees": 0.002785715,
+    "total_fees": 0.005562775,
+    "exit_gross": 0.01731,
+    "net_pnl": 0.014524285,
+    "exit_price": 0.10688,
+    "exit_reason": "stop_loss"
+  },
+  "final_claim_key": "okx_fill:4214101882899771393:410818590",
+  "quarantine_key": "ghost:4214046094093168641:journal_snapshot_missing"
+}

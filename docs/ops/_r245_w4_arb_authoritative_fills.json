@@ -1,0 +1,82 @@
+{
+  "source": "OKX GET /api/v5/trade/fills?instType=SWAP&instId=ARB-USDT-SWAP&limit=100",
+  "fetched_at": "2026-12-24T18:27:53+08:00",
+  "note": "Read-only raw fields; no API credentials. Five fills for lifecycle 4214046094093168641.",
+  "fills": [
+    {
+      "instId": "ARB-USDT-SWAP",
+      "ordId": "4214046094093168641",
+      "tradeId": "410796919",
+      "billId": "4214046094093168643",
+      "fillPx": "0.10681",
+      "fillSz": "5.2",
+      "side": "buy",
+      "posSide": "net",
+      "fillPnl": "0",
+      "fee": "-0.00277706",
+      "feeCcy": "USDT",
+      "ts": "1798090760252",
+      "clOrdId": "okxqttrenARBSWA1798090752334tren"
+    },
+    {
+      "instId": "ARB-USDT-SWAP",
+      "ordId": "4214050069555163137",
+      "tradeId": "410797269",
+      "billId": "4214050069555163138",
+      "fillPx": "0.10695",
+      "fillSz": "2.1",
+      "side": "sell",
+      "posSide": "net",
+      "fillPnl": "0.00294",
+      "fee": "-0.001122975",
+      "feeCcy": "USDT",
+      "ts": "1798090878730",
+      "clOrdId": "okxqttrenARBSWA1798090869955tptp"
+    },
+    {
+      "instId": "ARB-USDT-SWAP",
+      "ordId": "4214057955651989505",
+      "tradeId": "410798462",
+      "billId": "4214057955651989506",
+      "fillPx": "0.10749",
+      "fillSz": "0.2",
+      "side": "sell",
+      "posSide": "net",
+      "fillPnl": "0.00136",
+      "fee": "-0.00010749",
+      "feeCcy": "USDT",
+      "ts": "1798091113754",
+      "clOrdId": "O4214057955563484160"
+    },
+    {
+      "instId": "ARB-USDT-SWAP",
+      "ordId": "4214057955651989505",
+      "tradeId": "410798463",
+      "billId": "4214057955651989507",
+      "fillPx": "0.10749",
+      "fillSz": "1.8",
+      "side": "sell",
+      "posSide": "net",
+      "fillPnl": "0.01224",
+      "fee": "-0.00096741",
+      "feeCcy": "USDT",
+      "ts": "1798091113754",
+      "clOrdId": "O4214057955563484160"
+    },
+    {
+      "instId": "ARB-USDT-SWAP",
+      "ordId": "4214101882899771393",
+      "tradeId": "410818590",
+      "billId": "4214101882899771394",
+      "fillPx": "0.10688",
+      "fillSz": "1.1",
+      "side": "sell",
+      "posSide": "net",
+      "fillPnl": "0.00077",
+      "fee": "-0.00058784",
+      "feeCcy": "USDT",
+      "ts": "1798092422888",
+      "clOrdId": "okxqttrenARBSWA1798092419059dyna"
+    }
+  ]
+}

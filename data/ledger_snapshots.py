@@ -90,6 +90,12 @@ FROM trade_lifecycle_snapshots WHERE record_id=:record_id
 """
 
 
+def ensure_snapshot_schema_sqlite(conn: Any) -> None:
+    """Create the additive snapshot table on a raw sqlite3 connection."""
+    conn.execute(_CREATE_SQL)
+    conn.execute(_CREATE_INDEX_SQL)
+
+
 def _num(value: Any, default: float = 0.0) -> float:
     try:
         result = float(value)

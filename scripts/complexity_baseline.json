@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-24T18:26:53",
+  "generated_at": "2026-12-24T18:32:10",
   "func_soft_limit": 150,
   "file_count": 602,
-  "total_loc": 279635,
+  "total_loc": 279641,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -248,7 +248,7 @@
     "data/fill_ledger.py": 819,
     "data/fill_ledger_runtime.py": 492,
     "data/ghost_bill_ledger.py": 715,
-    "data/ledger_snapshots.py": 336,
+    "data/ledger_snapshots.py": 342,
     "data/redis_cache.py": 815,
     "data/sharding.py": 76,
     "data/sqlite_storage.py": 1667,

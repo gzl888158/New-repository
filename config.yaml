@@ -1275,11 +1275,17 @@ focused_allocation:
   focus_switch_unproductive_sec: 300.0
   # r177 Phase 1（2026-12-14，用户拍板）：多币候选池——仅放宽 symbol 门白名单
   # {XRP,SUI,ARB}；影子窗口 24h 验证后进入 Phase 2；回滚 = candidate_pool_mode 改 false + 重启。
+  # r241（2026-12-24，交易量恢复）：原池与 auto 聚焦策略 ema_trend 实际只做 BTC/ETH
+  # 的事实冲突——16:25:31 解除自锁后 4 分钟 8 条 ema_trend 高置信信号全被 symbol_not_focused
+  # 拦截。ema_trend BTC/ETH 7d/14d/30d 均正且 EV 门放行，故把两高流动性主流币纳入同一
+  # symbol 白名单；策略门、single_position、EV/成本门、仓位上限全不变。回滚删去 BTC/ETH。
   candidate_pool_mode: true
   candidate_pool:
   - XRP
   - SUI
   - ARB
+  - BTC
+  - ETH
 symbol_allocation:
   max_symbol_weight: 0.15
   min_symbol_weight: 0.02

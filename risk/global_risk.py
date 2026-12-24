@@ -96,6 +96,12 @@ def _parse_provenance_ts(value):
 
 
 class GlobalRiskControl:
+    # r241: 启动期短暂网络抖动不得直接变成需运营者解除的粘性自锁。
+    # 仅在 start() 建立持久 self-lock 之前重试；进入 _is_paused 后仍须显式
+    # global_resume（#354 不变）。
+    _BOOT_EQUITY_INIT_ATTEMPTS = 3
+    _BOOT_EQUITY_RETRY_DELAYS = (1.0, 3.0)
+
     def __init__(self, config: Dict[str, Any], redis_cache, okx_client, alert_manager=None):
         self.config = config
         self.redis_cache = redis_cache
@@ -446,13 +452,42 @@ class GlobalRiskControl:
             logger.warning(detail)
         return verdict
 
+    async def _initialize_equity_for_boot(self) -> bool:
+        """启动期权益基准有界重试；全部失败后由 start() 按原 #354 进入粘性自锁。"""
+        for attempt in range(1, self._BOOT_EQUITY_INIT_ATTEMPTS + 1):
+            try:
+                if await self._initialize_equity():
+                    if attempt > 1:
+                        logger.info(
+                            f"Global risk equity baseline initialized on boot attempt {attempt}/"
+                            f"{self._BOOT_EQUITY_INIT_ATTEMPTS}; sticky self-lock avoided"
+                        )
+                    return True
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(
+                    f"Failed to initialize global risk equity baseline on boot attempt "
+                    f"{attempt}/{self._BOOT_EQUITY_INIT_ATTEMPTS}: {e}"
+                )
+            if attempt < self._BOOT_EQUITY_INIT_ATTEMPTS:
+                delay = self._BOOT_EQUITY_RETRY_DELAYS[
+                    min(attempt - 1, len(self._BOOT_EQUITY_RETRY_DELAYS) - 1)
+                ]
+                logger.warning(
+                    f"Global risk equity baseline unavailable on boot attempt "
+                    f"{attempt}/{self._BOOT_EQUITY_INIT_ATTEMPTS}; retrying in {delay:.1f}s before fail-closed"
+                )
+                await asyncio.sleep(delay)
+        return False
+
     async def start(self):
         # 幂等启动：避免重复调用创建多套监控循环
         if self._monitor_task is not None and not self._monitor_task.done():
             return
         self._equity_initialized = False
         try:
-            initialized = await self._initialize_equity()
+            initialized = await self._initialize_equity_for_boot()
         except Exception as e:
             initialized = False
             logger.error(f"Failed to initialize global risk equity baseline: {e}")

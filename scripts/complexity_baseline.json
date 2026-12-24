@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-24T14:04:12",
+  "generated_at": "2026-12-24T16:31:11",
   "func_soft_limit": 150,
   "file_count": 600,
-  "total_loc": 278124,
+  "total_loc": 278159,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -456,7 +456,7 @@
     "risk/dynamic_allocator.py": 2518,
     "risk/equity_flow_guard.py": 243,
     "risk/equity_ledger.py": 143,
-    "risk/global_risk.py": 2676,
+    "risk/global_risk.py": 2711,
     "risk/manual_margin_snapshot.py": 90,
     "risk/manual_position_alerts.py": 79,
     "risk/margin_attribution.py": 130,

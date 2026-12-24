@@ -1,4 +1,4 @@
-﻿# 2026-12-24 运维日报
+# 2026-12-24 运维日报
 
 ## 09:09 启动与每日巡检（r233b 99bd8a2 已装载；P1 私网鉴权仍阻断）
 
@@ -605,3 +605,26 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 #### 三、当前运行与下一步W5
 - 当前仍r243 pid6940运行；18:20:27曾因代理SSL/超时使risk_margin=UNKNOWN→L0 kill switch，18:34:45经独立授权操作清除，health已恢复ok/trading_ready=true/risk_state_fresh=true；与本专项代码/金额无关（本阶段未装载），W5前再复核。期间XRP多仓两张交易所条件保护单保持live，ARB隔离仍未在生产恢复。
 - W5门禁：正式全量已过、静态门禁全过、W4候选双干跑/重放零diff已过。下一步必须在维护窗先只读pre-probe→备份trading/orders/state/config→stop.py确认进程/8080释放→用同一脚本应用生产（report/evidence_ref在已提交docs，避免启动时脏树）→独立verifier（quick_check、ledger3行qty52/gross.01731/fee.002785715、record/trade/snapshot、unresolved0）→启动新commit隐藏启动、验证boot/tree_clean/health/保护单→至少30min只读观察（含outbox/quarantine/新fill逐腿、recover_all多轮零增量）；任何异常自动回退代码+DB备份。**W5结果见后续W5报告；在此之前生产金额仍未改，净PnL/胜率继续标“账本不完整”。**
+
+---
+
+## 19:25 r245 W5生产恢复/装载/30min观察PASS：ARB三腿对平净+.014524285、unresolved=0；boot20a5354/tree_clean/pid21716；保留代理网络抖动P2
+
+### 【每日巡检日报】2026-12-24（r245 W5完成，19:25快照）
+
+#### 一、W5执行结果
+- 入口门禁全部通过后，18:50:22独立只读pre-probe：health ok/readytrue/killfalse；OKX ACCOUNT_OK、XRP长仓0.05、SL+TP两张条件单live、PENDING0；随后18:50:38在线备份trading（sha718c6ba3…）/orders/state/config，18:50:44 stop.py rc0（在途0、6进程全退、8080释放），**维护窗开始**。
+- 18:50:57用W4同一白名单脚本对生产停栈DB `--apply`（自动备份trading_pre_r245_w4_recovery_20261224_185057.db，sha与停前一致）：**APPLY_RC=0/status=recovered/changed=true/quick_check ok**；变更仅6个允许表、31非相关表hash不变。
+- 生产独立只读复核：ledger出口聚合 **n=3/qty=52/gross=.01731/fee=.002785715**（原2行41币）；records closed/qty52/pnl**.014524285**/pnl_percent**.5227157726**/fees**.005562775**/exit_reason stop_loss/filled_price.10688/close_time14:07:04.671640；trades pnl_usdt**.014524285**/pnl.0026150470/fees.002785715/gross.01731/slippage=funding=spread0；terminal snapshot_hash64767273…；id2 resolved1/W4_AUTHORITATIVE_RECOVERY/ref `docs/ops/_r245_w4_arb_candidate_apply.out`；**unresolved_quarantine=0、nonterminal_ledger=0**。
+- 再次`--apply --no-backup`：already_recovered/changed=false；生产DB停栈恢复后sha **658200e5…e833ac** 前后不变（整库零字节diff）。apply证据 `_r245_w5_recovery_apply.out`、replay `_r245_w5_recovery_replay.out`。
+
+#### 二、新代码装载与观察
+- 18:51:25 Hidden启动新栈（OKXQT_SHADOW_MIRROR=off）；boot fingerprint **commit20a5354/pid21716/18:51:34/tree_clean=true/dirty0/config_dirty[]**；启动首gate前degraded/pre_boot_snapshot为预期，**18:53:09首新鲜risk快照后 health=ok/engine healthy/readytrue/pausedfalse/killfalse/riskfreshtrue/restart0**。启动约104s到完全ready。
+- **30min只读观察18:53:13–19:23:16（1803s，179样本）**：179/179 http=ok/engine healthy/trading_ready=True/trading_paused=False/kill=false/risk_state_fresh=True/restart=0；179/179 pos1(XRP long)、cond2、orders18587(+0)、trades365(+0)；ledger始终records_synced9、unresolved0、ARB终态始终正确；boot20a5354/pid21716/dirty0。**无新成交/订单/隔离/非终态/重启/新L0**；无新代码Traceback/loop error，未触发回退。
+- **残余代理网络P2（既有基础设施，不是本次恢复/代码）**：18:54–18:55代理超时突发（18:54超时类132条、18:55 21条，窗口累计TimeoutError173/NETWORK-DOWN1/ERROR149/CRITICAL5、实际时间戳Traceback0）；期间account_risk_blind/okx_api_down/position_sync_degraded告警，18:55:09–15自动恢复；之后偶发timeout至19:21:06。健康样本仍全ok/ready/fresh/killfalse，未重新武装L0；未改代理/密钥/风控掩盖样本。
+- 19:23:36最终独立probe：health ok/ready/pausedfalse/killfalse/fresh/restart0；ACCOUNT_OK USDT eq241.72481361/avail239.77456361/frozen1.95025；POSITIONS_OK1 XRP long0.05 avg.7929 margin1.98225 upl-.032；PENDING0；conditional2均live（SL4214406818799792133 sz.05@.7815；TP4214400507378905089 sz.03@.8249）；quick_check ok；ledger records_synced9/unresolved0/trades365；boot clean。证据 `_r245_w5_load_observation.out`、`_r245_w5_final_probe.out`、`_r245_w5_live_recovery_acceptance.out`。
+
+#### 三、结论、残余与回滚
+- **W5 PASS（专项范围内生产闭环）**：生产ARB生命周期已由权威3腿/等价聚合对平，trades/trade_records/terminal snapshot三方一致，ledger_quarantine id2按证据恢复，无未解决隔离；新代码独立运行30min无新增账本异常。净额0.014524285为退出gross0.01731减exit fees0.002785715（不含另计entry fee0.00277706；总费用0.005562775）；不将“专项闭环”夸大为对历史365笔的全量重结算审计。
+- 残余：①既有代理超时突发仍可出现account_risk_blind/position_sync_degraded瞬时告警，本次自动恢复且未L0；建议基础设施侧另续观/治理，非r245代码可解决；②XRP多仓未退，继续由交易所SL/TP管理，不人工干预；③W5运行boot为20a5354（代码/初始证据），后续W5文档提交bf76bbe之后若watchdog重启会boot新docs commit但代码不变。
+- 回滚目标：停栈后恢复`backups/trading_pre_r245_apply_20261224_185038.db`（trading sha718c…，同orders/state/config备份）与旧代码（W5前运行501ff34/r243）；当前W5证据已保留，回滚需重新评估。未push远端。

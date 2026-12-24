@@ -1,0 +1,19 @@
+PROBE_AT 2026-12-24 19:23:36
+HEALTH {"status": "ok", "trading_engine": "healthy", "trading_ready": true, "trading_paused": false, "kill_switch_enabled": false, "risk_state_fresh": true, "risk_state_age_seconds": 26.88, "heartbeat_age_seconds": 6, "restart_count": 0}
+BOOT {"commit": "20a5354", "pid": 21716, "recorded_at": "2026-12-24T18:51:34", "tree_clean": true, "dirty_count": 0, "dirty_py": [], "config_dirty": []}
+ACCOUNT_OK True
+ACCOUNT {"totalEq": "241.5014596375004", "usdt_eq": "241.72481361326516", "avail": "239.77456361326517", "frozen": "1.9502499999999996", "upl": "-0.0320000000000004"}
+POSITIONS_OK True count=1
+POSITION {"instId": "XRP-USDT-SWAP", "posSide": "long", "pos": "0.05", "avgPx": "0.7929", "upl": "-0.0320000000000004", "margin": "1.98225", "mgnMode": "isolated"}
+PENDING 0
+CONDITIONAL 2
+ALGO {"instId": "XRP-USDT-SWAP", "algoId": "4214406818799792133", "side": "sell", "sz": "0.05", "slTriggerPx": "0.7815", "tpTriggerPx": "", "state": "live"}
+ALGO {"instId": "XRP-USDT-SWAP", "algoId": "4214400507378905089", "side": "sell", "sz": "0.03", "slTriggerPx": "", "tpTriggerPx": "0.8249", "state": "live"}
+QUICK ok
+LEDGER_STATS {"records_synced": 9}
+UNRESOLVED 0
+ORDERS_COUNT 365
+ARB_REC {"status": "closed", "quantity": 52.0, "pnl": 0.014524285, "fees": 0.005562775, "exit_reason": "stop_loss", "filled_price": 0.10688}
+ARB_TRADE {"pnl_usdt": 0.014524285, "fees": 0.002785715, "pnl": 0.0026150470281520745, "exit_reason": "stop_loss", "slippage_cost": 0.0, "funding_cost": 0.0, "spread_cost": 0.0}
+ARB_LEDGER {"n": 3, "qty": 52.0, "gross": 0.01731, "fee": 0.002785715}
+Q_ID2 {"id": 2, "resolved": 1, "resolution_code": "W4_AUTHORITATIVE_RECOVERY", "resolution_ref": "docs/ops/_r245_w4_arb_candidate_apply.out"}

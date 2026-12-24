@@ -1,5 +1,5 @@
-【r245 W5 生产恢复/装载/观察验收报告（IN_PROGRESS）】
-开始 2026-12-24 18:50:22；写入时观察窗仍在进行；最终状态以本文件末尾 OBSERVATION_FINAL 为准。
+【r245 W5 生产恢复/装载/观察验收报告（PASS，保留既有代理网络抖动P2）】
+开始 2026-12-24 18:50:22；最终观察至19:23:36；本文件记录最终状态。
 
 [A] 上线门禁复核（W1–W4已完成）
 - 正式主树全量回归 main@35eb463：1 failed（仅既有r85 kill switch disk proof）/9624 passed/1 skipped/89 warnings/457.72s；24个r245新测全过、零新增红。
@@ -54,8 +54,17 @@
 
 [G] 30分钟只读观察窗
 - 开始 2026-12-24 18:53:13；interval10s；脚本root/_r245_w5_observe.py只读health/risk/position/conditional/orders/trades/ledger/日志；生产无人工下单/撤单/平仓/改阈值/密钥/代理。
-- OBSERVATION_FINAL_PENDING
+- 结束 2026-12-24 19:23:16（实际1803s）；**179个样本全为 http=ok / engine=healthy / trading_ready=True / trading_paused=False / kill_switch=False / risk_state_fresh=True / restart_count=0**；
+  **179/179 pos=1（XRP long）、cond=2、orders=18587(+0)、trades=365(+0)**；ledger status全为records_synced=9、unresolved_quarantine=0、ARB生命周期始终为closed/qty52/pnl.014524285/fees.005562775/stop_loss；boot指纹始终20a5354/pid21716/dirty0。
+- 观察窗内**无新成交/无新订单/无新隔离/无非终态ledger/无重启/无新L0**，未触发任何回退条件；outbox/完整性审计没有loop error，新代码未引发Traceback。证据 docs/ops/_r245_w5_load_observation.out。
+- **网络残余P2（既有代理问题，非本专项代码/金额引起）**：18:54–18:55代理握手/连接超时突发（18:54超时类日志132条、18:55 21条；窗口累计TimeoutError173、NETWORK-DOWN1、ERROR149、CRITICAL5、实际带时间戳Traceback=0）；
+  期间出现account_risk_blind/okx_api_down/position_sync_degraded告警，18:55:09–18:55:15自动恢复（NETWORK-RECOVERED/POSITION同步recovered），之后仅偶发timeout（最后19:21:06）。健康样本仍全ok/ready/fresh/killfalse，未重新武装L0；最终独立probe19:23:36 ACCOUNT_OK、POSITION_OK1、PENDING0、conditional2 live。
+  该网络抖动是后续需单独观察的P2/基础设施项；未放宽任何风控或修改代理/密钥，未掩盖或干预观察样本。
+- 19:23:36最终独立只读probe：health status=ok/engine healthy/trading_ready=true/paused=false/kill=false/risk_state_fresh=true/risk_state_age26.88s/hb6s/restart0；
+  ACCOUNT_OK USDT eq241.72481361326516 avail239.77456361326517 frozen1.95025；POSITIONS_OK1 XRP long pos0.05 avg0.7929 margin1.98225 upl-0.032；PENDING0；conditional2均live（SL4214406818799792133 sz0.05@.7815；TP4214400507378905089 sz.03@.8249）；
+  QUICK ok；LEDGER_STATS records_synced9；UNRESOLVED0；ORDERS_COUNT trades365；ARB record/trade/ledger/id2均与恢复验收一致；BOOT20a5354/pid21716/tree_clean=true。证据 docs/ops/_r245_w5_final_probe.out。
 
 [H] 当前结论与回滚
-- 生产恢复与代码装载已通过，30min观察完成后才能最终签收。生产ARB生命周期已由权威三腿/等价聚合对平，ledger id2已按证据恢复；报告期间运行栈为r245新code（pid21716），旧backup可回滚。
+- **W5通过**：生产隔离恢复、新代码装载、首gate就绪、1800s观察均完成；ARB生命周期三账+终态快照+隔离关闭已生产实证，新账本代码运行30min无新增隔离/错账/重复。生产当前ledger records_synced=9、unresolved=0，ARB终态权威净额0.014524285（trades/records/快照一致，total fees0.005562775）。本专项范围内可解除ARB账本隔离；报告期间运行栈为r245新code（pid21716）。
+- 保留说明：未对历史365笔trade做全量重结算；本结论是“r245专项范围内无未解决隔离且ARB生命周期/新代码运行对平”，不把全部历史净PnL/胜率宣称为独立全量审计。既有代理网络超时突发P2仍需基础设施侧续观（自动恢复且未触发L0）。
 - 回滚：stop.py→恢复backups/trading_pre_r245_apply_20261224_185038.db（和orders/state/config对应备份）→checkout旧代码35eb463之前/501ff34等→start旧commit；回滚前保留当前证据。

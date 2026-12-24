@@ -1,0 +1,8 @@
+﻿r235 post-stop independent check
+checked_at: 2026-12-24 11:10:24 +08:00
+CONFIRMED: zero okx_quant_trading python processes
+CONFIRMED: no 8080 LISTENING
+data/app.lock exists=False
+data/heartbeat.json exists=False
+data/startup_status.json exists=False
+git_head: 682c030 docs(r235): record clean final full regression and ledger closure

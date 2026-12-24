@@ -122,3 +122,39 @@
 1. 待用户明确确认维护窗口后装载 r235（当前 r234/pid9752 健康、flat、可继续自然运行，不紧急重启），装载后复核一次 queued→applied 的控制面顺序或单元回归对应线上版本，观察 health/risk/日志无回归。
 2. 继续观察 r234/r235 下自然交易开平仓与保护单链路，确认实际成交。
 3. 后续 r236 候选：把 auth-circuit/数据陈旧硬门接入自适应循环和通用告警、append 文件有界性专项。
+
+---
+
+## 11:16 r235 装载验收通过：控制面 queued 回执误判修复已上线
+
+### 一、结论摘要
+r235 离线修复完成权威全量 **9570 passed、1 skipped、仅既有 r85 failed**（522.96s）、mutation CLEAN；11:10按完整流程备份→停栈→独立复核→启动，**boot `682c030`（含r235代码`ad1cf1c`）/ engine pid23112 / ready10s**。新boot无认证失败、health始终 `ok/trading_ready=true`、risk真实权益约241.76559U、pausedfalse、killfalse、flat零挂单，240s+观察稳定。r235代码已在运行进程生效（控制面重放正确性由2例单测+干净全量佐证；未人工发测试控制命令）。**实盘自然开仓/保护单/退出仍未出现真实成交样本，不能宣称已实测。**
+
+### 二、运行状态
+- 装载前r234/pid9752 health ok/ready、risk eq241.76558806U/pausedfalse、positions[]、orders新0，确认flat可维护。在线备份 `trading_pre_r235_apply_20261224_111007.db` 136,294,400B quick_check ok/35表、`orders_pre...`28,078,080B ok。预装载独立OKX只读probe11:10:09：USDT eq/avail/cashBal241.74743504U、frozen0，positions0/pending0/conditional0/move_order_stop0，PRIVATE_AUTH_BLOCKED=False。
+- stop.py 11:10:15 rc0：在途单0、清理launcher壳后6进程全退、app.lock/heartbeat/startup清理、8080释放；独立复核零okx进程、无8080 LISTENING。11:10:26 hidden启动，boot指纹11:10:33 **682c030/pid23112**/dirty4仅本轮_r235证据文件/dirty_py[]/config_dirty[]；11:10:38就绪10s。进程树：start22940→8896；watchdog8896→21512→16440；main8896→10024→**23112**；dashboard8896→10420→14876。
+- 观察窗11:10:48–11:14:29共12样本×20s+11:14:44/11:15:17/11:15:59复核：heartbeat pid23112始终running、age3–4s、restart0、uptime至320s+；每次HTTP200 statusok/trading_readytrue/trading_pausedfalse/pause_source none/kill_switch_enabledfalse/restart0；risk_gate自11:11:54后持续刷新；WS11:10:48.991登录成功。新boot日志至11:15:59共1776行（INFO828/CRIT14/DEBUG832/WARN99/ERROR3）；auth_circuit_open/HTTP401/50110/rotate/WinError10061/position_sync_aborted/network_degraded全0。
+- 新boot risk writer23112；样本0（11:10:48）risk current_equity0为种子过渡、effective_peak241.76558446U、pausedfalse，11:11:08起真实current≈241.76558456U→11:15:54 eq241.76558748U/effective_peak241.76559437U/pausedfalse/reasonnull。position_state11:15:48刷新positions=[]；conditional saved11:15:50 active0；post-load独立probe11:14:43仍flat/0挂单/0algo/PRIVATE_AUTH_BLOCKEDFalse。DB11:15:16只读：orders maxrowid18563/maxcreate12-23 16:01:04，r235 boot后orders0；trades363/maxexit10:03:14.867、records closed861/pending_fill3历史/无open、ledger records_synced5。释放L0后至本轮约42分钟仍无自然新开仓/成交，待真实样本。
+
+### 三、风控与资金
+- r235重启未触发新暂停：kill_switch保持enabled=false、risk is_paused=false、当日PnL微负、drawdown≈0、consecutive_losses0、ext realized/fills0/poll至12/last_error None；无人工解除动作或令牌调用。position_state account used_margin0/unrealized0/available241.747435U；真实权益与外部只读probe一致（引擎USDT口径）。
+- ERROR3均为**偶发API TimeoutError**且每条单次不同路径：11:12:05 order_synchronizer full_sync_positions；11:12:47 position_manager sync positions(streak1/3)；11:14:35 account_manager update_pending_orders。无连续重试风暴、无同点复发；position_state于11:13:48/11:15:48成功刷新且flat，risk/账户持续更新，heartbeat/WS正常。伴随slow patrol I/O 0.58–7.17s等延迟告警，与r234新boot已见偶发超时同类，不阻断。CRIT14全为启动已知事件：脏docs#368 1、同步前#486种子1、manual_override liveness豁免11symbol各1+发布摘除1=12（观察窗内；后无新增）。无auth/风控新故障。
+- **新发现P2（r236候选，不阻断）** boot极早期health可能读到上一进程遗留的risk_gate/kill文件：11:10:38–11:10:48 health已ok/readytrue，而新risk仍种子0/尚未真实同步，risk_gate还是旧进程11:09:59快照；11:11:08 risk真实、11:11:54 gate新写后才是真ready。期间引擎初始化未实际发单，无资金损失；建议health readiness校验risk_gate/risk_status的boot-writer或新鲜度，启动期返回degraded/starting，不能只看旧文件布尔。
+
+### 四、异常与问题清单（P0→P3）
+- P0：无新增，无资金损失/错误方向开仓。
+- P1：无新增；私有鉴权持续正常（WS成功、零401/50110/auth噪声），flat权益可读，L0false/risk未暂停。
+- P2 r235已修复并上线：控制面启动早期queued非终态回执污染幂等门。`core/control_audit.py::_replay`忽略result以`queued:`开头行，真实applied/enabled/duplicate仍跨重启去重；2例新测红转绿，定向82passed，主树最终9570passed仅r85。首次全量8failed（6 r49证据未add+1 r74 census基线差1+r85）及中间7failed（6 r49最终日志未add+r85）均证据/基线收口，最终干净重跑2026-12-24T11:00:17 marker commit7b07782为1failed/9570passed/1skipped/90warnings/522.96s，mutation CLEAN。
+- P2新发现：r234a health readiness极早期读旧快照的短暂假阳性（见三），需r236加freshness/boot-writer门。
+- P2/P3既有：r234b通用调用方/自适应循环硬门、append文件有界（metrics_pipeline~97MB）、自然交易长于42min零开单原因与偶发API超时slow I/O观察；本轮未解决，不夸大。
+- P3：启动#368 dirty4仅本轮证据docs未提交；归档后git clean，boot指纹是装载时快照仍显示dirty4/dirty_py[]/config_dirty[]，不代表源码未提交。
+
+### 五、本轮改动与验证结果
+- 代码 `ad1cf1c`（在r234 2bf6a13之上）只改`ControlCommandGate._replay`一行逻辑+docstring+新测72行；最终文档/基线/证据提交 d6134e5、7b07782、682c030。complexity基线刷新至277939（原277940，-1）、599文件；架构包21/环1、blocking REST9/41、order_mutation65/65、dependency0、init0 全PASS；主树权威全量 `_r235_main_final_regression.txt` 见上。
+- 验证/归档证据：`_r235_pre_load.out`、`_r235_stop.out`、`_r235_poststop_check.out`、`_r235_start.out`、`_r235_load_observation.out`、`_r235_post_load_probe.out`、`_r235_db_post.out`、`_r235_load_acceptance.out`。当前git HEAD在本段落盘提交后更新，运行代码/进程仍682c030/ad1cf1c、engine23112。
+- 本轮执行范围：只做r235计划内重启和只读监控/备份/独立probe/DB只读；未人工下单撤单划转、未改.env/密钥/代理/config/阈值/truth，未push。非计划外重启。
+
+### 六、今日后续
+1. 保持r235/pid23112运行，继续观察偶发API超时与slow I/O是否收敛、真实自然成交开平仓与保护单链路；出现新成交核对OKX/本地journal/ledger。
+2. r236优先：health启动期快照新鲜度/boot-writer校验，避免旧risk_gate让新boot短暂假ready；继续r234b自适应硬门与append有界性专项。
+3. 若认证/权益异常，沿用r233b/r234的fail-closed、health degraded与运营者令牌处置，不擅改阈值/密钥。

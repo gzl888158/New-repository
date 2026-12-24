@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-24T00:49:00",
+  "generated_at": "2026-12-24T10:10:55",
   "func_soft_limit": 150,
   "file_count": 597,
-  "total_loc": 277775,
+  "total_loc": 277773,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -352,7 +352,7 @@
     "kernel/focus_starvation.py": 59,
     "kernel/ghost_close_guard.py": 117,
     "kernel/independent_lane.py": 216,
-    "kernel/ip_rejection_recovery.py": 302,
+    "kernel/ip_rejection_recovery.py": 300,
     "kernel/leverage_risk.py": 58,
     "kernel/log_redactor.py": 158,
     "kernel/loop_lag_monitor.py": 174,

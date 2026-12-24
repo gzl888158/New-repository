@@ -1,0 +1,49 @@
+【r233 实盘取证与在线观察】2026-12-24 00:42–08:56（Asia/Shanghai）
+
+一、私网认证故障仍在，但进程经历了一次非本轮触发的重启
+- 00:42:09 直到 00:47:48：仍是 12-23 18:52 启动的旧栈（main 包装 7268 / engine 7260，boot 315e223），
+  私网仍 401/50110；00:50:43 统计：19:54:53 后 WS login_sent/error_event/closed 各 1332 次
+  （约 13 秒一轮），50110 注记 672 次，TimeoutError 3575 次。旧代码在 TCP 连通即清零 WS retry，
+  且 REST 全池拒绝不熔断，持续轮转密钥。
+- 外部 `start.py` 于 00:49:14 启动新栈（watchdog_run_20261224.log 头部）——**不是本轮/本助手调用**。
+  第一轮 main 于 00:51:20 崩溃（startup `order_startup_synchronizer.run` 的 asyncio wait_for 超时，
+  watchdog 诊断保存 last30 lines）；watchdog 10s 后第1次重启，00:51:33 启动包装 main pid27028，
+  engine pid26676，00:51:36 boot 指纹 commit=88c6611 / tree_clean=false dirty_count=3（当时主树有
+  未跟踪 docs/证据与回归日志；dirty_py=[]、config_dirty=[]）。health `restart_count=1`。
+- 01:04 本轮 r233a 全量已结束（9558 passed / 仅既有 r85 failed）；随后环境时间推进到 08:50。
+  08:50–08:56 只读复核：health=ok/healthy/watchdog running，heartbeat age~8–14s，engine pid26676
+  运行约 8h；watchdog 日志每分钟心跳正常。boot_fingerprint 保持 88c6611/pid26676/00:51:36。
+
+二、r233a（88c6611）已意外装载后的实盘观察：WS 修复有效，REST 闩锁被轮换出口击穿
+- **WS 退避有效**：00:51:58–08:45:10 的 `Sent WebSocket login message` 仅 101 次
+  （与 error_event/closed 同数；平均约 4.7 分钟/轮），相比旧代码 1332 次/4h54m（约13秒/轮）
+  大幅下降；但 ws_login_ok=0，说明仍是同一 50110 认证不可用，非恢复。指数退避达到 ~5 分钟。
+- **REST 仍风暴**：同窗口 trading_2026-12-24.log 出现 32,664 次 `API密钥切换`、14,675 次
+  `HTTP 401 from`、5,728 次 OKX-50110 注记、约 38,772 条 `auth_circuit_open` 调用方错误；
+  main_stderr_20261224.log 中有 10 个不同拒绝出口，最高频 18.181.231.57(10193)、
+  43.207.121.201(4247)、13.231.164.196(4132)、54.250.242.183、18.178.204.202 等（含IPv6）。
+- 根因（r233a 设计错误）：`IpRejectionLedger.note` 当 rejected_ip 与 _blocked_ip 不同时
+  `_reset_all_rejected`，本意“换出口不继承旧结论”；实际代理 `日本自动` 每次断连重建就换出口，
+  7 key 全拒闩锁刚置位就被另一出口的下一条401清掉并重新消耗发现预算，周而复始。
+  实锤日志显示同一秒级窗口在 13.231.164.196 与 18.181.231.57 间交替出现 OKX-50110 全拒。
+- **r233b 修正提交 99bd8a2**：删除按 rejected_ip 重置闩锁分支；一旦全池被拒，闩锁跨出口保持；
+  冷却到期后的探针（无论命中的出口 IP 是否变化）若仍 50110，则继续保持闩锁并递增退避
+  30→60→120→240→300s；只有**真实私网签名成功**(code=0)才清零。公共行情仍完全不受熔断影响。
+  单测 `test_rotating_exit_ip_does_not_clear_latch_or_restart_seven_key_discovery` 回放
+  “冷却后另一 IP 仍拒”的场景；全部 9 个 r233 新测试通过。
+- 边界：r233b 已在主树磁盘（master ff 至 99bd8a2），**当前运行进程仍是 88c6611**；本轮未执行
+  stop/start/重启（前面的00:49重启是外部 start.py），因此不能宣称 REST 风暴已在线止住，
+  需获确认后在维护窗口装载 99bd8a2 并按观察窗复核旋转出口下的 HTTP 401/rotate_key 速率。
+
+三、资金与风控当前快照（08:56 只读）
+- kill_switch_state：enabled=true（20:01:36，risk_monitor:margin，UNKNOWN value=1.0，延续未解除）。
+- risk_status 08:55:23：current_equity=0.0 / effective_peak=0 / is_paused=true，
+  pause_reason=`Equity baseline unavailable; trading remains paused`；新进程因私网不可用无法初始化
+  真实权益基线，已 fail-closed；equity0是“未取得基线”的占位，不能读成账户亏为0。
+- position_state 08:55:31：`XRP-USDT-SWAP:long active qty=0.04`（本地旧账）；conditional_orders.json
+  仍为20:23:36保存的 active=0/pending=0；trade_records 仍有1条 open（4211431936948416513，qty≈4）。
+  orders.db 自新 boot 后无新订单（total/maxrowid=18563，max create_time=2026-12-23 16:01:04），
+  trades 最新仍是363/16:01:18；说明重启后没有新增本机交易动作。
+- 交易所真实持仓/三张保护单状态仍因私有 API 401/50110 **未确认**，不宣称 flat，也不断言保护单已撤。
+- 待运营者：给自动代理当前可能轮换到的出口（至少10个日本 AWS IP段中的当前出口）加白，
+  或把代理钉在稳定且已加白出口；恢复后先只读probe核对真值，再确认装载 r233b/解除 L0。

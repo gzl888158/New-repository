@@ -1,0 +1,57 @@
+【r233 深化优化实施与验证（含 r233b 实盘回灌修正）】2026-12-24
+
+一、问题（P1 私网鉴权长期全拒导致风暴）
+19:54:53 起 OKX 50110 持续；旧进程 315e223 在 19:54:53–00:50:43 的 main stderr 中出现
+1332 次 WS login/error/closed（约13s/轮）、672 条50110注记、3575次TimeoutError。
+根因：REST 全池被拒只告警不禁入，7 key 跨请求轮转；WS 在 TCP 连通即清零 retry_count，4001 后最短退避。
+
+二、第一次修复 r233a（88c6611）
+- kernel/ip_rejection_recovery.py：IpRejectionLedger 增全池拒绝闩锁、is_blocked/retry_after/
+  allow_request/note_success；私网路径熔断，/api/v5/market 与 /api/v5/public 豁免；
+  _ip_reject_recover 只在 allow_request 为真时重试，异步识别到拒绝即丢弃 pinned async session；
+  / Mixin 增 _auth_gate_allows/_auth_gate_blocked_response/_auth_gate_success，或旧对象无 ledger 时放行。
+- core/okx_client.py：sync/async 请求入口先过 gate；正常成功与代理直连回退成功均只对 code=0
+  私有请求 note_success；WS 取消 TCP 连通清零，改为仅 _process_private_ws event=login code=0 后清零。
+  保持 _async_make_request_inner=256 行、_make_request=151 行冻结长度不变，_connect_private_ws 87→87，
+  _process_private_ws 49→50（均远低于150）。
+- complexity 基线显式刷新 597文件/277775 LOC（+90：新熔断状态机/helper）；PASS。
+- 新测试9例（test_r233_private_auth_circuit.py 7 + test_r233_ws_login_backoff.py 2），红证8failed
+  （第9例随后补）→9 passed；相关回归140 passed；其他结构门禁 PASS。
+- r233a 主树全量（88c6611）：1 failed, 9558 passed, 1 skipped, 114 warnings in 843.46s；
+  唯一失败既有 r85；py_mutation_guard CLEAN。证据 `_r233_main_final_regression_88c6611.txt`。
+
+三、实盘回灌得到的修正 r233b（99bd8a2）
+- 外部 start.py 于00:49:14重启栈（非本轮调用），00:51:20首启启动同步超时崩溃，watchdog 00:51:33
+  重试成功；boot fingerprint=88c6611/pid26676/restart_count1。r233a 因此被意外装载。
+- 实盘观察 00:51:58–08:45:10：WS login attempts 101（均值~4.7min/轮）vs 旧1332/4h54m；ws_login_ok=0
+  → WS退避有效但认证未恢复。REST 仍 32,664 次 key rotation、14,675 次 HTTP401 debug、5,728 条
+  50110、38,772 条 auth_circuit_open 错误；10个拒绝出口（18.181.231.57、43.207.121.201、
+  13.231.164.196、54.250.242.183、18.178.204.202 等）。原因：r233a 在不同 rejected_ip 时
+  _reset_all_rejected，而日本自动代理每次重建连接就轮换出口，闩锁刚置位就被新出口401清掉。
+- r233b 99bd8a2：去掉按出口更换重置闩锁；冷却到期后的探针若仍被拒（任意IP）继续递增退避
+  30/60/120/240/300s；只有私网签名 code=0 才清零。更新测试
+  `test_rotating_exit_ip_does_not_clear_latch_or_restart_seven_key_discovery`。
+- 验证（99bd8a2）：r233+361回归19 passed；相关回归140 passed（58.47s）；compile PASS；
+  complexity PASS（597文件/277773 LOC，低于基线277775，无需刷新）；architecture PASS(包21/环1)；
+  blocking_rest_guard PASS、order_mutation --check PASS(65/65)、dependency/init guards PASS。
+   全量重跑（10:02–10:10，主树 af4e5de=99bd8a2代码+日报文档）：
+   `_r233b_full_regression_rerun.txt` = 8 failed, 9551 passed, 1 skipped, 114 warnings in 469.44s，rc=1；
+   除既有 r85 外：6 条 r49 台账证据面失败=最新运维行引用的 _r233 证据尚未 git add（untracked）；
+   1 条 r74 census 失败=总 LOC 277773 对基线 277775（r233b 净减2行，complexity 只挡住>基线未刷新等值）。
+   两项均为证据/基线收口问题，不是 r233b 代码回归；随后刷新基线并提交全部 r233/r233b 证据。
+   py_mutation_guard：本次直接 pytest 重跑未重新 stamp；旧 `_r233_mutation_marker.json` 是08:54那次
+   被中断回归的 marker，不能给本份全量背书。r234 最终完整回归另用新 marker 留证。
+
+四、装载/资金边界（08:56 只读）
+- master 已 ff 至 99bd8a2（代码+测试；文档随后）；运行 engine 仍 pid26676 / boot88c6611。
+  本轮未执行 stop/start/重启（00:49重启来自外部 start.py），r233b 尚未生效；需用户明确确认后
+  在维护窗口按 production-restart 流程装载并观察旋转出口下的 rotate_key/HTTP401 速率是否下降。
+- kill_switch enabled=true（20:01:36 延续）；新进程 risk_status 08:55:23：equity=0/effective_peak=0/
+  is_paused=true / pause_reason="Equity baseline unavailable; trading remains paused"（真实权益基线
+  取不到，fail-closed；equity0为占位）。position_state 08:55:31 仍 active XRP long qty0.04；
+  conditional_orders active=0 saved_at20:23:36；trade_records open1条(qty≈4)；
+  orders.db 自新boot 0新订单（maxrowid18563 create_time 12-23 16:01:04），trades 363最新12-23 16:01。
+- 交易所真值（持仓/3张保护单）仍因401/50110未确认；不宣称 flat。未改 .env/密钥/代理/config/data/
+  truth，未人工动单/划转，未 push。
+- 残余 r234 候选：调用方仍以 auth_circuit_open 高频 ERROR（38,772条/8h）并继续自适应循环；
+  需要把熔断状态接到健康位/数据新鲜度门与自适应循环暂停，进一步降日志与状态漂移。

@@ -107,7 +107,7 @@ async def test_w2_incident_replay_blocks_estimate_close_then_claims_final_leg(tm
     # The real final 11-coin fill arrives later through the same outbox.
     status = await _track_close(
         runtime, "4214101882899771393", "410799999",
-        11.0, 0.10688, 0.00058795, 0.00077, "stop_loss", 1.1)
+        11.0, 0.10688, 0.00058784, 0.00077, "stop_loss", 1.1)
     assert status == "records_synced"
     assert SYM not in journal._open_positions
     final_rec = _row(storage, "trade_records", "id", rid)
@@ -115,13 +115,13 @@ async def test_w2_incident_replay_blocks_estimate_close_then_claims_final_leg(tm
     assert final_rec["status"] == "closed" and final_rec["quantity"] == pytest.approx(52.0)
     assert final_rec["exit_reason"] == "stop_loss"
     assert final_rec["pnl"] == pytest.approx(final_trade["pnl_usdt"])
-    assert final_rec["pnl"] == pytest.approx(0.014524175)
-    assert final_rec["fees"] == pytest.approx(0.005562885)
-    assert final_trade["fees"] == pytest.approx(0.002785825)
+    assert final_rec["pnl"] == pytest.approx(0.014524285)
+    assert final_rec["fees"] == pytest.approx(0.005562775)
+    assert final_trade["fees"] == pytest.approx(0.002785715)
     final_snap = journal.get_terminal_snapshot(rid)
     assert final_snap is not None and final_snap.is_terminal()
     assert final_snap.closed_quantity == pytest.approx(52.0)
-    assert final_snap.realized_pnl_usdt == pytest.approx(0.014524175)
+    assert final_snap.realized_pnl_usdt == pytest.approx(0.014524285)
     rows = ledger.get_rows_by_ord(SYM, "4214101882899771393")
     assert len(rows) == 1 and rows[0]["status"] == "records_synced"
     assert len(ledger.get_rows_by_ord(SYM, "4214050069555163137")) == 1

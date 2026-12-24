@@ -1,0 +1,69 @@
+【r245 W4 ARB隔离恢复 候选副本验收证据】
+执行时间 2026-12-24 18:30-18:31（Asia/Shanghai）；全部为离线副本；生产库当时未写。
+
+[A] 输入（只读 OKX 权威记录）
+权威成交明细 evidence: docs/ops/_r245_w4_arb_authoritative_fills.json
+  sha256(evidence fills JSON) 由 apply报告引用，脚本自动计算。
+独立账户账单 corroboration: docs/ops/_r245_w4_arb_authoritative_bills.json
+  Fills: 5条——入仓1条（ord4214046094093168641/trade410796919，5.2张=52币，fee 0.00277706）
+         出口4条聚合为3个订单：ord...3137 trade410797269 2.1张 fee.001122975;
+         ord...9505 两笔 trade410798462(0.2张)+410798463(1.8张) fee合计.0010749;
+          ord...1393 trade410818590 1.1张 px.10688 fillPnl.00077 fee.00058784。
+  Bills: 5条，sum(pnl)=0.01731，sum(-fee)=0.005562775（含入场费），sum(balChg)=0.011747225。
+  fills 出口合计 contracts=5.2→52币；gross=0.01731；exit fee=0.002785715；
+  net before entry fee=0.014524285；entry fee=0.00277706；total fees=0.005562775。
+  既有账本前两出口行与权威明细核对：
+   - ord...3137 aggregate 21币 gross.00294 fee.001122975 == 该单唯一fill。
+   - ord...9505 aggregate 20币 gross.0136 fee.0010749 == 两笔fill 18币+2币 / .01224+.00136 / .00096741+.00010749。
+  缺腿：ord4214101882899771393/trade410818590，11币，gross.00077，fee.00058784（账本原0行）。
+  注：r245立项/首轮测试中曾将第一出口订单号误写为...65137，本轮按OKX fills/bills + live DB核实纠正为
+      ...63137；基线文档与测试已修正，旧金额无变化。
+
+[B] 候选副本
+源：当前生产 data/trading.db 的 SQLite online backup（只读源连接，备份包含WAL一致视图），
+    E:\新建文件夹\backups\trading_r245_w4_candidate_20261224_1833.db（不入库，不提交二进制）。
+备份 quick_check=ok；镜像基线 unresolved=1（仅ledger_quarantine id2 ghost:record:journal_snapshot_missing）。
+CANDIDATE_BEFORE_SHA256 = cb76822b1698357a14704334941441ef57f9e9400ed84aafa72165f443b97010
+CANDIDATE_AFTER_SHA256  = 4f1d4cc3eea6a02bf44497017da137ed291cb56703242e5e38b01277cd42e8d0
+CANDIDATE_REPLAY_SHA256 = 4f1d4cc3eea6a02bf44497017da137ed291cb56703242e5e38b01277cd42e8d0
+
+[C] Dry-run / apply / replay（脚本：scripts/ops/r245_recover_arb_4214046094093168641.py；离线证据输入）
+1) Dry-run（--apply 未加，只读）：status=ready_for_apply, changed=false；未改行。
+   原报告 docs/ops/_r245_w4_arb_candidate_dry.out。
+2) Apply（仅候选副本，--apply --no-backup，单事务+白名单diff自检）：
+   status=recovered, changed=true；quick_check ok；退出码0。
+   - ledger出口合计: n=3, qty=52, gross=0.01731, fee=0.002785715（原2行 qty41/gross.01654/fee.002197875）。
+   - 新增行 claim_key=okx_fill:4214101882899771393:410818590, source=fills, status=records_synced。
+   - trade_records: status=closed, quantity=52, pnl=0.014524285, pnl_percent=0.5227157725777544,
+     fees=0.005562775, exit_reason=stop_loss, filled_price=0.10688, close_time=2026-12-24 14:07:04.671640,
+     slippage/funding/spread=0（原ghost_close/qty11/pnl.014342125/fees.004974935）。
+   - trades: pnl_usdt=0.014524285, pnl=0.0026150470281520745, fees=0.002785715, quantity=52,
+     exit_reason=stop_loss, exit_price=0.10688, slippage/funding/spread=0（原pnl_usdt.013466866与三项模型成本）。
+   - trade_lifecycle_snapshots: terminal, closed_quantity=52, remaining=0, entry_fee=0.00277706,
+     exit_fees=0.002785715, realized_pnl=0.014524285, exit_price=0.10688, exit_reason=stop_loss,
+     snapshot_hash=647672737395927beeb9aabee9798ddcd79f3e1e753452de2e1dbc34b06f160e。
+     LedgerSnapshotStore.load 成功并按payload重算hash匹配（terminal可被ghost/W1读取）。
+   - ledger_trade_links: 新增final key link，status=records_synced，applied_qty11/gross.00077/fee.00058784/pnl.00018216，
+     before/expected记录本次恢复前后两投影快照。
+   - ledger_quarantine id2: resolved=1, resolution_code=W4_AUTHORITATIVE_RECOVERY, resolved_at写入,
+     resolution_ref=docs/ops/_r245_w4_arb_candidate_apply.out, resolved_by=脚本名，evidence_json含truth/before/after/证据sha。
+   - unresolved quarantine=0；非终态ledger=0。
+   - 白名单diff：改动仅影响 authoritative_fill_ledger、ledger_trade_links、trade_lifecycle_snapshots、
+     trades、trade_records、ledger_quarantine 六表；unrelated_tables_unchanged=31；无其他行变化、无删除行。
+   原报告 docs/ops/_r245_w4_arb_candidate_apply.out。
+3) Replay（对已完成候选副本再次 --apply）：status=already_recovered, changed=false；
+   CANDIDATE_REPLAY_SHA256 == CANDIDATE_AFTER_SHA256（整库文件字节不变，零diff）。
+   原报告 docs/ops/_r245_w4_arb_candidate_replay.out。
+
+[D] 离线验证与回滚
+- 单测 tests/unit/test_r245_arb_recovery_candidate.py（4例）：
+  证据fills/bills合计互证；候选apply/镜像snapshot hash/第二次零变化/备份恢复且rollback后仍是ready_for_apply；
+  篡改前置state拒绝且文件hash不变；缺少最后腿证据拒绝且零写入。
+- 候选apply后额外只读查询：LedgerSnapshotStore.load(record_id)成功，snapshot_hash=6476...，state=terminal；
+  ledger.stats={'records_synced':9,'quarantine':0}（9=原8行+ARB最后腿），unresolved=0。
+- 备份路径：tests中使用脚本 --backup-dir 自动生成恢复前备份并成功还原为ready_for_apply；
+  生产W5执行时恢复脚本同样先自动backup，并另行备份orders/state/config。
+
+[E] 结论
+W4候选副本验收通过。待主树全量回归及W5上线门禁完成后，才允许将此同一脚本+同一证据应用到生产备份/停栈后的库。
+本证据只代表离线候选，不代表生产库已恢复；W5实际结果另见 _r245_w5_live_recovery_apply.out / _r245_w5_load_acceptance.out。

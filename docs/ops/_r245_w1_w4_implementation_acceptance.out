@@ -1,0 +1,93 @@
+【r245 完整账本修复专项 W1–W4 实施验收报告】
+时间 2026-12-24 18:49（Asia/Shanghai）；生产装载/恢复/W5仍尚未执行，另见W5报告。
+代码提交（r245-ledger-complete -> master ff）：
+  d9676ae W1 持久化终态生命周期快照
+  e7664c4 W2 权威成交完整性/缺腿守卫
+  7425ca0 W3 组级计划/租约/CAS崩溃重放与隔离元数据
+  e886fc7 W4 ARB权威证据/白名单恢复脚本/候选验收
+  35eb463 兼容旧清理测试桩（真实生产语义不变；修复 reconciliation drift tests）
+  （full regression 的正式主树代码树=35eb463；随后仅测试期望/docs证据调整，无生产行为变更。）
+
+[A] W1 终态快照
+- 新增 data/ledger_snapshots.py：additive表 trade_lifecycle_snapshots，按 record_id 主键持久化
+  closed_quantity/remaining/avg_cost/entry_fee/exit_fees/realized/gross/exit_price/reason/state/hash；
+  state=terminal 或 closed_unsettled；hash覆盖payload（含schema_version），只插入不覆盖（相同existing no-op，冲突拒绝）。
+- TradeJournal全平分支：先持久化终态快照，再写trades/trade_records，再删内存；partial不冒称terminal；
+  `_try_close_from_trade_records`/`mark_position_closed`/position eviction清理留 closed_unsettled，ghost不可当终态；
+  持久化失败保留准确内存fallback且重启后fail-closed missing；_open_positions[ARB]删除后仍可按record id加载。
+- Ghost账单在live open作用域保持原语义；读到terminal只允许对closed且qty/pnl/fees/reason全部匹配的record做zero-increment covered，
+  不再调用record_external_close二次减仓；terminal余未入账账单一律隔离不猜；同symbol新生命周期不劫持旧record快照。
+- 新 tests/unit/test_r245_terminal_snapshot.py 7例全过（先红后绿；W1定向261 passed）：
+  non-auth全平持久化/删除前落盘/重启读回、authoritative整仓后ghost零增量、新周期隔离、float dust、冲突不可覆写、
+  持久化失败内存fallback重启missing、forced cleanup/dedup fallback均不冒称terminal。
+
+[B] W2 权威成交缺腿
+- 新 data/fill_completeness.py：OKX /trade/fills归一（contracts→coins，fee/pnl/ts），
+  runtime.audit_recent_fills 在 Journal outbox loop每次30s扫描启动前15min内的fill：
+  已覆盖(同key/同tradeId detail/同ord aggregate)跳过；live open反方向且未覆盖→同claim/outbox路径补账；
+  无live snapshot且未覆盖的closing fill只写 unresolved quarantine case，不写金额；查询失败fail-closed skip；entry fee仅只读校验。
+- data/fill_ledger.py：区分aggregate(order_tracking/algo)与detail(fills/ghost_bill)；
+  取消“同ordId任何key均重复”的旧口径，允许同ord多笔不同tradeId detail共存；
+  aggregate与detail做qty/gross/fee等价覆盖，不能对平返回_coverage_conflict不落账；detail重复按exact key/tradeId拒绝；
+  ghost classifer按aggregate/detail+tradeId分类；enqueue_ghost_group允许同ord多fill、拒绝重复fill。
+- 事故防线：TradeJournal._reduce_position 在注入fill runtime后拒绝纯估算(authoritative_fill=False且pnl_override=None)平仓，
+  不删快照不写投影，等待权威fill或bill-backed ghost；order_tracking dynamic stop随后按ledger入账。
+  事故回放：前两条21+20已账→非权威估算最后11被拒(快照/两投影不变)→权威最后11 ord4214101882899771393/trade410818590入outbox→records_synced：
+  final closed qty52 pnl0.014524285 fees0.005562775→terminal快照qty52/realized0.014524285；三出口聚合共52币。
+- 新 tests/unit/test_r245_authoritative_fill_completeness.py 6例全过：
+  事故回放、同ord多fill/聚合冲突、ghost同ord多fill一次、审计两缺腿一次修复/二次零增量、无快照gap只隔离、contracts归一。
+
+[C] W3 重复重放/状态机/隔离元数据
+- fill_ledger additive：ledger_apply_plans(组级before/expected、总delta、status、revision、attempts、last_error)、
+  ledger_runtime_leases(跨进程owner/lease_until)；quarantine增 resolved_at/resolution_code/ref/by/evidence_json（旧库ALTER迁移）。
+- FillLedgerRuntime.resume用DB lease+进程内asyncio锁；recover_all对group按group_id去重，有plan则按DB实际状态恢复，
+  无plan仅过60s宽限后隔离；CAS transition_group_plan(from_status,revision)。resolved仅能带resolution_code与非空ref/evidence；不得裸改。
+- ghost_bill_ledger：delta group在Journal副作用前持久化group plan；执行顺序：
+  prepared→(journal提交后)journal_applied→(trades与trade_records均到expected)records_synced；主link在必要时可恢复建立。
+  recover_ghost_group_plan判定 current==expected→补状态；trade==expected+record==before→只补record；
+  current==before且prepared→重试journal一次；其余→quarantine不修金额；支持中途records更新/状态标记崩溃续跑。
+- 新 tests/unit/test_r245_replay_idempotency.py 7例全过：
+  plan先落库/10次重放与重启零增量、journal前崩溃prepared恢复、journal后records前崩溃、projection后state标记前崩溃、
+  缺plan grace隔离、状态篡改隔离不修复、lease/CAS/resolution metadata。
+
+[D] W4 ARB隔离恢复与权威证据
+- 只读OKX /trade/fills+ /account/bills 固化：
+  docs/ops/_r245_w4_arb_authoritative_fills.json（5 fills；sha256自动用于apply证据）
+  docs/ops/_r245_w4_arb_authoritative_bills.json（5 bills独立互证）。
+  权威truth：入仓52币fee0.00277706；出口52币(21+20+11) gross0.01731 exit fee0.002785715；
+  total fees0.005562775；authoritative net before entry fee0.014524285；bills sum(pnl)=0.01731,
+  sum(-fee)=0.005562775, sum(balChg)=0.011747225。
+  既有两条ledger出口聚合经明细验证：21币=唯一fill；20币=.0136/.0010749=18币+.2币两fill；仅最后11币单缺失。
+- scripts/ops/r245_recover_arb_4214046094093168641.py：默认只读audit；--apply先自动SQLite backup(可禁)与additive schema，
+  严格验证当前基线（两投影/两ledger/2links/quarantine id2 unresolved/snapshot absent/unresolved=1）后，单BEGIN IMMEDIATE事务：
+  新增final ledger records_synced+ledger link+terminal snapshot，修trades/record终态(fees/entry/loss-model costs/total pnl)，
+  quarantine id2 resolved并写code/ref/evidence；提交后校验final state+非终态0+unresolved0+全表fingerprint仅6个允许表按白名单变化：
+  31个非相关表hash不变，无删除行，新增恰为 ledger/link/snapshot 各1。第二次--apply=already_recovered/changed=false且整库文件sha不变。
+- 候选副本（main/backups/trading_r245_w4_candidate_20261224_1833.db，不入库）实证：
+  dry ready_for_apply；apply recovered；before sha256 cb76822b...b97010；after sha256 4f1d4cc3...e8d0；
+  replay sha256 4f1d4cc3...e8d0；quick_check ok；snapshot_hash=647672737395927beeb9aabee9798ddcd79f3e1e753452de2e1dbc34b06f160e；
+  LedgerSnapshotStore.load成功、ledger.stats records_synced=9/quarantine=0、unresolved=0。
+  证据：_r245_w4_arb_candidate_dry.out / _apply.out / _replay.out / _r245_w4_arb_candidate_proof.out。
+- 新 tests/unit/test_r245_arb_recovery_candidate.py 4例全过：fills/bills互证、candidate apply/atomic白名单/idempotent/replay/
+  backup-restore/rollback ready、tampered precondition refuses且hash不变、缺最后腿evidence refuses且零写入。
+
+[E] 专项测试与门禁（r245全量）
+- 新增测试共24例（W1 7+W2 6+W3 7+W4 4），全部通过；相关ledger/ghost/journal回归W1后261→W3后274 passed。
+- py_compile：变更生产文件与脚本 PASS。
+- 静态门禁（commit35eb463，_r245_gates_final.txt）：complexity PASS 602文件/279650 LOC；architecture PASS 包21/环1；
+  blocking-rest PASS 存量9/敏感41（均同基线）；dependency PASS 反边0；init_residue PASS 0；order_mutation_audit PASS 65调用点全登记。
+  complexity基线的三次显式--update理由：W1新增终态表模块与全平窄钩子；W2新增权威fill完整性模块与identity/guard；
+  W3增组级plan/lease/CAS迁移；W4仅+6行ensure_snapshot_schema_sqlite/兼容修正。均为本专项必需，不接受估值或金额绕过。
+- **正式主树全量回归（main@35eb463，18:41:00–18:48:40）**：
+  1 failed（**仅既有r85** `test_only_the_kill_switch_class_writes_the_state_file`）、
+  **9624 passed**、1 skipped、89 warnings in 457.72s。
+  对比r243基线1 failed/9600 passed/1 skipped：+24新增测试全过，零新增失败。证据 `_r245_main_full_regression.txt/.rc.txt`（稍后归档docs）。
+- 说明：首次在无.env/data的r245开发worktree副跑全量出现15failed/9607passed；其中2个reconciliation_drift tests因我们清理路径
+  对旧测试轻量journal桩直接call缺失方法，已在35eb463改为getattr/兜底并定向3passed；余13个为worktree缺运行时token/实盘data fixtures
+  （kill_switch disable token/manual_override文件/live risk state），正式主树全量已全部通过（仅r85）。未将副跑当验收依据。
+
+[F] 阶段结论与W5前置
+- W1–W4实现/候选恢复/全量门禁全部通过；专项准予进入W5。
+- 生产库在本报告生成时仍保持基线：ledger仅2条ARB出口、quarantine id2 unresolved、snapshot absent；未写金额/未恢复。
+- W5执行前须再次只读确认live health/账户保护/无新增unresolved/运行时与外源进程；备份→stop→apply(report与evidence_ref在已提交文档)→verifier→start新commit→30min观察。
+  W5无论成功或失败均单独留痕，不把候选结果冒充生产结果。

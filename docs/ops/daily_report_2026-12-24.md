@@ -583,3 +583,25 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 - 实施顺序：W0立项（本轮）→W1快照→W2权威事实/缺腿→W3幂等/组计划→W4 ARB白名单恢复干跑→W5恢复验收后上线观察。各批独立提交和回滚点；若W2范围膨胀可拆W2a/W2b，但缺腿未闭环不得宣称完整账本修复完成。
 - 测试矩阵已写入立项书第5节：终态快照（重启/同symbol新周期/旧closed无快照fail-closed）、事故三腿及同ordId多fill/聚合明细等价、重复10次+并发8+各提交边界崩溃重启、隔离恢复缺证据/状态篡改/中断/回滚。金额仅容差校验，不容许用容差掩盖缺腿。
 - 当前状态：**已立项、待W1开工；上线门禁HOLD**。本轮只读巡检/文档动作，无代码/配置/金额/重启变更；r245 watch文件由既有监控继续只读采集，不属于本轮修改。
+
+---
+
+## 18:49 r245 W1–W4 完整账本修复实施通过：终态快照/权威缺腿/幂等重放/ARB候选恢复；全量9624 passed仅既有r85；W5待装载
+
+### 【每日巡检日报】2026-12-24（r245实施阶段，18:49快照，尚未重启/未恢复生产）
+
+#### 一、结论
+- 按r245立项书依序完成并本地提交：**W1 d9676ae终态快照 → W2 e7664c4权威成交缺腿 → W3 7425ca0组级幂等重放 → W4 e886fc7 ARB隔离恢复候选 → 35eb463清理测试桩兼容修正**。已ff到master；当前运行仍r243 pid6940，**本阶段尚未生产装载/未写生产金额**；W5将在门禁后另执行并留痕。
+- **正式主树全量回归**（main@35eb463，18:41:00–18:48:40）：**1 failed（仅既有r85 killswitch disk proof）/9624 passed/1 skipped/89 warnings/457.72s**；比r243基线9600 passed +24新增测试全过，**零新增红**。证据 `docs/ops/_r245_main_full_regression.txt/.rc.txt`。静态六门禁PASS（complexity 602文件/279650 LOC、架构21/环1、blocking-rest9/41、dependency0、init0、order mutation65）；`docs/ops/_r245_gates_final.txt`。完整实施验收 `docs/ops/_r245_w1_w4_implementation_acceptance.out`。
+- 说明：首次在无.env/data的r245开发worktree副跑全量15failed/9607passed；其中2个reconciliation_drift由本次清理路径对轻量测试桩直call缺失引起，已在35eb463 getattr兜底修复并定向3passed；其余13为worktree缺token/实盘data fixtures，正式主树全量已全过。未以副跑冒充验收。
+
+#### 二、W1–W4实现摘要
+- **W1终态快照**：新`data/ledger_snapshots.py` additive表`trade_lifecycle_snapshots`按record_id不可变保存；全平前先快照→投影→删内存；`record_external_close`/强制清理/无快照fallback留closed_unsettled不冒称terminal；ghost按record_id读取，仅closed且qty/pnl/fees/reason一致时zero-increment covered，不再二次减仓；新symbol周期不劫持旧快照。新测7例。
+- **W2权威缺腿**：新`data/fill_completeness.py`归一OKX fills→审计启动前15min closing fills；同claim/outbox补缺腿，无snapshot只隔离不写金额。`fill_ledger`区分aggregate(order_tracking/algo)与detail(fills/ghost_bill)，允许同ord多tradeId fill；aggregate与details做qty/gross/fee等价覆盖，不对平则coverage_conflict不落账。`TradeJournal._reduce_position`对有runtime的纯估算平仓拒绝，事故中最后11币估算被挡，随后authoritative ord4214101882899771393/trade410818590入outbox并records_synced，终态qty52、net0.014524285、total fees0.005562775。新测6例。
+- **W3幂等重放**：`ledger_apply_plans`组级持久化before/expected/总delta/status/revision/attempts+`ledger_runtime_leases`跨进程租约；quarantine增resolution_code/ref/by/evidence_json（旧库ALTER）。ghost组在Journal副作用前落plan，prepared→journal_applied→records_synced CAS；recover按DB实际状态(expected/partial/before/歧义)续跑/补record/隔离，不再60s后无脑orphan。新测7例覆盖10次重放/重启零增量、三类提交点崩溃、缺plan、状态篡改、lease/CAS/resolution。
+- **W4隔离恢复**：只读OKX fills+bills固化5 fills/5 bills（`docs/ops/_r245_w4_arb_authoritative_*.json`）。权威truth：入仓52币fee.00277706；出口52币(21+20+11) gross.01731 exit fee.002785715；total fees.005562775；net(不含entry fee).014524285；bills sumBalChg .011747225互证。原ledger两出口aggregate经明细等价核对（20币=.0136/.0010749=18币+.2币两fill），仅最后11币单缺。纠正此前首出口ord号笔误：正确为`4214050069555163137`（非...65137），文档与测试已修正，金额未变。
+- **W4脚本/候选**：`scripts/ops/r245_recover_arb_4214046094093168641.py`默认只读；--apply先backup+schema，精确校验唯一基线后单事务新增final ledger(records_synced)/link/terminal snapshot，修trades/record终态并解除id2（W4_AUTHORITATIVE_RECOVERY+ref+evidence）；提交后全表fingerprint仅6允许表按白名单变化（31非相关表hash不变、无删除行），二次apply already_recovered且整库sha不变。候选副本`backups/trading_r245_w4_candidate_20261224_1833.db` before sha cb76822b... → after 4f1d4cc3...，replay同after；quick_check ok；snapshot_hash647672...可被LedgerSnapshotStore.load；ledger records_synced9/quarantine0、unresolved0。候选证据 `_r245_w4_arb_candidate_dry/apply/replay.out`与proof.out；新测4例（bills互证/原子apply/哈希roundtrip/备份restore/篡改与缺证据拒绝）。
+
+#### 三、当前运行与下一步W5
+- 当前仍r243 pid6940运行；18:20:27曾因代理SSL/超时使risk_margin=UNKNOWN→L0 kill switch，18:34:45经独立授权操作清除，health已恢复ok/trading_ready=true/risk_state_fresh=true；与本专项代码/金额无关（本阶段未装载），W5前再复核。期间XRP多仓两张交易所条件保护单保持live，ARB隔离仍未在生产恢复。
+- W5门禁：正式全量已过、静态门禁全过、W4候选双干跑/重放零diff已过。下一步必须在维护窗先只读pre-probe→备份trading/orders/state/config→stop.py确认进程/8080释放→用同一脚本应用生产（report/evidence_ref在已提交docs，避免启动时脏树）→独立verifier（quick_check、ledger3行qty52/gross.01731/fee.002785715、record/trade/snapshot、unresolved0）→启动新commit隐藏启动、验证boot/tree_clean/health/保护单→至少30min只读观察（含outbox/quarantine/新fill逐腿、recover_all多轮零增量）；任何异常自动回退代码+DB备份。**W5结果见后续W5报告；在此之前生产金额仍未改，净PnL/胜率继续标“账本不完整”。**

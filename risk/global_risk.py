@@ -1022,6 +1022,25 @@ class GlobalRiskControl:
             diag["engine_book_symbols"] = []
         return diag
 
+    def get_status(self) -> dict:
+        """r234：供调度器导出 risk_gate_status 的轻量全局暂停快照。
+
+        与 ``_export_risk_status`` 同用实例内暂停字段及共享所有权判定；此前
+        exporter 只探测 ``get_status``，本类没有该方法，导致磁盘上
+        risk_gate_status.trading_paused=false 而 risk_status.is_paused=true。
+        """
+        paused = bool(getattr(self, "_is_paused", False))
+        reason = getattr(self, "_pause_reason", None)
+        pause_time = getattr(self, "_pause_time", None)
+        return {
+            "is_paused": paused,
+            "pause_reason": reason,
+            "pause_owner": pause_owner(reason, paused),
+            "pause_time": pause_time.isoformat() if hasattr(pause_time, "isoformat") else pause_time,
+            "resume_receipt_if_requested": classify_resume(
+                reason, paused, bool(getattr(self, "_equity_initialized", False))),
+        }
+
     def _export_risk_status(self):
         """导出当前风控状态到JSON文件，供dashboard实时读取"""
         try:

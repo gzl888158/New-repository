@@ -118,8 +118,8 @@ class AccountManager:
         """获取账户信息（供 signal_processor 等调用）"""
         try:
             info = self.okx_client.get_account_info()
-            if info is None:
-                # 源头告警：查询返回空（不抛异常），下游 fail-closed 依赖此可观测性
+            # 源头告警：查询返回空（不抛异常），下游 fail-closed；r234 本地鉴权门闩短路时已限频告警，不每轮刷 WARNING。
+            if info is None and getattr(self.okx_client, "private_auth_blocked", False) is not True:
                 logger.warning("Account info query returned None (empty response)")
             return info
         except Exception as e:

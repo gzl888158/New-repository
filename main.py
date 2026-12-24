@@ -82,13 +82,19 @@ def setup_logging():
 
     # 移除默认handler，配置文件+控制台双输出
     logger.remove()
+    # r234: 已明确由本地鉴权门闩拒绝的调用方 ERROR 不再逐条落盘；门闩自身
+    # warning/critical 与真实网络/账户错误不受影响（见 kernel/auth_noise_filter.py）。
+    from kernel.auth_noise_filter import keep_record_without_auth_circuit_noise
+    _keep_log = keep_record_without_auth_circuit_noise
     # 控制台：INFO级别，彩色，带事件ID
     logger.add(sys.stderr, level="INFO",
+               filter=_keep_log,
                format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> | <yellow>{extra[event_id]}</yellow> | <level>{message}</level>")
     # 文件：DEBUG级别，按天分割，保留30天，自动压缩
     # #210: 格式加 `{extra[proc_role]}` 与 `pid={extra[pid]}`——取证时据此归属日志行到具体进程
     logger.add(f"{log_dir}/trading_{{time:YYYY-MM-DD}}.log",
                level="DEBUG",
+               filter=_keep_log,
                format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {extra[proc_role]:<9} | pid={extra[pid]:<5} | {extra[event_id]} | {name}:{function}:{line} - {message}",
                rotation="00:00",  # 每天0点分割
                retention="30 days",  # 保留30天
@@ -98,6 +104,7 @@ def setup_logging():
     # 错误日志单独文件
     logger.add(f"{log_dir}/error_{{time:YYYY-MM-DD}}.log",
                level="ERROR",
+               filter=_keep_log,
                format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {extra[proc_role]:<9} | pid={extra[pid]:<5} | {extra[event_id]} | {name}:{function}:{line} - {message}",
                rotation="00:00",
                retention="90 days",

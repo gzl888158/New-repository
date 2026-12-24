@@ -2055,6 +2055,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
         """异步获取持仓，带重试机制和缓存回退"""
         max_retries = 3
         base_delay = 0.5
+        circuit_blocked = False
         for attempt in range(max_retries):
             try:
                 path = "/api/v5/account/positions"
@@ -2073,6 +2074,10 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                             self._network_fail_count = 0
                             logger.info("P26: Network recovered, health restored")
                     return self._positions_cache
+                if ip_recovery.is_auth_circuit_response(data):
+                    # r234：门闩是本地有意短路，不是网络失败；不重试、不睡、不污染网络健康计数。
+                    circuit_blocked = True
+                    break
                 logger.error(f"Failed to get positions: {data}")
                 # 非业务错误才重试
                 if attempt < max_retries - 1:
@@ -2085,17 +2090,20 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
                     await asyncio.sleep(delay)
 
         # P26: 网络健康追踪 - 失败时更新降级状态
-        with self._network_health_lock:
-            self._network_fail_count += 1
-            self._network_success_count = 0
-            if self._network_fail_count >= self._network_fail_threshold and self._network_healthy:
-                self._network_healthy = False
-                self._network_degraded_since = time.time()  # P27: 记录降级开始时间
-                logger.warning(f"P26: Network degraded after {self._network_fail_count} consecutive failures")
+        if not circuit_blocked:
+            with self._network_health_lock:
+                self._network_fail_count += 1
+                self._network_success_count = 0
+                if self._network_fail_count >= self._network_fail_threshold and self._network_healthy:
+                    self._network_healthy = False
+                    self._network_degraded_since = time.time()  # P27: 记录降级开始时间
+                    logger.warning(f"P26: Network degraded after {self._network_fail_count} consecutive failures")
 
         # P25/P26: 所有重试失败，使用缓存回退
         # 正常状态：15秒TTL；降级状态：300秒TTL
-        cache_ttl = self._positions_cache_ttl_degraded if not self._network_healthy else self._positions_cache_ttl_normal
+        cache_ttl = (self._positions_cache_ttl_degraded
+                     if circuit_blocked or not self._network_healthy
+                     else self._positions_cache_ttl_normal)
         if self._positions_cache is not None and self._positions_cache:
             cache_age = time.time() - self._positions_cache_ts
             if cache_age < cache_ttl:

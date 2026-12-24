@@ -36,6 +36,8 @@ RETRY_BACKOFF_SEC = 0.25
 #: 全拒期间每次探针仍失败则指数退避，避免 5 小时持续轮询 7 把 key 的 401 风暴。
 AUTH_CIRCUIT_BASE_SEC = 30.0
 AUTH_CIRCUIT_MAX_SEC = 300.0
+#: r234：门闩短路期间的汇总日志窗口。每次业务轮询都会撞门，逐条 DEBUG 仍会形成数万行噪声。
+AUTH_GATE_SUMMARY_SEC = 30.0
 #: 需要签名的私网 REST 前缀。公共行情（/api/v5/market、/api/v5/public）永不受此熔断影响。
 _PRIVATE_AUTH_PREFIXES = (
     "/api/v5/account/", "/api/v5/asset/", "/api/v5/trade/", "/api/v5/users/",
@@ -48,6 +50,11 @@ _IP_IN_MSG = re.compile(r"Your IP ([0-9a-fA-F:.]+)")
 def is_private_auth_path(path: Any) -> bool:
     """是否是需要 API-key 签名的私网 REST 路径（纯函数，供熔断与单测共用）。"""
     return isinstance(path, str) and path.startswith(_PRIVATE_AUTH_PREFIXES)
+
+
+def is_auth_circuit_response(data: Any) -> bool:
+    """是否是本地门闩返回的结构化短路结果（没有发出真实网络请求）。"""
+    return isinstance(data, dict) and str(data.get("code", "")) == "auth_circuit_open"
 
 
 def detect(status: Any, body: Any) -> str:
@@ -104,6 +111,9 @@ class IpRejectionLedger:
         self._blocked_ip = ""
         self._all_rejected = False
         self._block_streak = 0
+        # r234：门闩短路汇总日志的节流状态（只统计，不改变熔断判定）。
+        self._gate_skips_since_log = 0
+        self._gate_last_log_at: Optional[float] = None
 
     def _reset_all_rejected(self, now: float) -> None:
         self._rejected_keys.clear()
@@ -113,6 +123,8 @@ class IpRejectionLedger:
         self._blocked_until = 0.0
         self._pruned_at = now
         self._all_alerted_at = 0.0
+        self._gate_skips_since_log = 0
+        self._gate_last_log_at = None
 
     def note(self, rejected_ip: str, path: str, api_key: Optional[str]) -> int:
         """记一笔、切一把密钥、按需落归因行；返回窗口内已被拒的密钥数。"""
@@ -158,6 +170,22 @@ class IpRejectionLedger:
 
     def retry_after(self) -> float:
         return max(0.0, self._blocked_until - self._clock())
+
+    def consume_gate_log(self) -> tuple[bool, int]:
+        """门闩短路日志节流：最多每 AUTH_GATE_SUMMARY_SEC 输出一条汇总。
+
+        返回 ``(should_log, suppressed_since_last)``。计数仅用于日志汇总；
+        每次短路仍会真实增加计数，绝不丢弃/合并任何业务请求。
+        """
+        self._gate_skips_since_log += 1
+        now = self._clock()
+        if (self._gate_last_log_at is not None
+                and now - self._gate_last_log_at < AUTH_GATE_SUMMARY_SEC):
+            return False, 0
+        suppressed = max(0, self._gate_skips_since_log - 1)
+        self._gate_skips_since_log = 0
+        self._gate_last_log_at = now
+        return True, suppressed
 
     @property
     def blocked_ip(self) -> str:
@@ -206,11 +234,25 @@ class IpRejectionRecoveryMixin:
         ledger = getattr(self, "_ip_ledger", None)
         return ledger is None or ledger.allow_request(path)
 
+    @property
+    def private_auth_blocked(self) -> bool:
+        """r234：只读门闩状态，供上游数据新鲜度门避免把本地短路当网络故障。"""
+        ledger = getattr(self, "_ip_ledger", None)
+        return bool(ledger is not None and ledger.is_blocked())
+
     def _auth_gate_blocked_response(self, path: str) -> Dict[str, Any]:
         ledger = getattr(self, "_ip_ledger", None)
         wait = ledger.retry_after() if ledger is not None else 0.0
         exit_ip = ledger.blocked_ip if ledger is not None else ""
-        logger.debug(f"[OKX-auth-circuit] skip signed request {path}: exit {exit_ip or 'unknown'}, retry in {wait:.1f}s")
+        if ledger is not None:
+            should_log, suppressed = ledger.consume_gate_log()
+            if should_log:
+                logger.warning(
+                    f"[OKX-auth-circuit] signed requests suppressed by local breaker: "
+                    f"latest={path}, exit={exit_ip or 'unknown'}, retry_in={wait:.1f}s, "
+                    f"suppressed_since_last={suppressed}")
+        else:
+            logger.debug(f"[OKX-auth-circuit] skip signed request {path}: exit {exit_ip or 'unknown'}, retry in {wait:.1f}s")
         return {"code": "auth_circuit_open", "data": {},
                 "msg": "private API auth circuit open; retry after cooldown"}
 

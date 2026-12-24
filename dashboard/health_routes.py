@@ -10,6 +10,7 @@ import os
 from datetime import datetime
 from flask import jsonify
 from loguru import logger
+from dashboard.trading_health_view import assess_trading_health
 
 
 def register_routes(app):
@@ -136,7 +137,6 @@ def register_routes(app):
                 result["trading_engine"] = "no_heartbeat"
         except Exception as e:
             result["trading_engine"] = f"error: {e}"
-
         # 检查启动状态文件
         status_path = os.path.join(os.path.dirname(__file__), "..", "data", "startup_status.json")
         status_path = os.path.normpath(status_path)
@@ -148,9 +148,9 @@ def register_routes(app):
                 result["restart_count"] = status.get("restart_count", 0)
         except Exception:
             pass
-
+        result.update(assess_trading_health(os.path.dirname(status_path)))
+        if result["trading_ready"] is not True: result["status"] = "degraded"
         return jsonify(result)
-
     # -------------------------------------------------------------------
     # /api/anti_debounce/status  GET
     # -------------------------------------------------------------------

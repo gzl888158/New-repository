@@ -158,9 +158,9 @@ class _GuardGate:
         self.enable_calls.append((reason, by))
 
 
-def _monitor_for_mitigation():
+def _monitor_for_mitigation(tmp_path):
     return RealTimeRiskMonitor({
-        "system": {"data_dir": "data"},
+        "system": {"data_dir": str(tmp_path)},
         "risk_monitor": {"auto_mitigation": {
             "enabled": True, "emergency_stop_target": "kill_switch",
             "emergency_stop_min_hits": 1, "emergency_stop_debounce_window_sec": 600,
@@ -179,9 +179,9 @@ def _margin_event(unknown):
     )
 
 
-def test_unknown_margin_mitigation_engages_guard_not_kill_switch():
+def test_unknown_margin_mitigation_engages_guard_not_kill_switch(tmp_path):
     gate = _GuardGate()
-    mon = _monitor_for_mitigation()
+    mon = _monitor_for_mitigation(tmp_path)
     mon.inject_dependencies(risk_gate=gate)
     event = _margin_event(unknown=True)
     result = asyncio.run(mon._mitigate_emergency_stop(event, "margin"))
@@ -191,9 +191,9 @@ def test_unknown_margin_mitigation_engages_guard_not_kill_switch():
     assert "UNKNOWN" in gate.note_calls[-1][1]
 
 
-def test_measured_margin_emergency_still_arms_l0():
+def test_measured_margin_emergency_still_arms_l0(tmp_path):
     gate = _GuardGate()
-    mon = _monitor_for_mitigation()
+    mon = _monitor_for_mitigation(tmp_path)
     mon.inject_dependencies(risk_gate=gate)
     event = _margin_event(unknown=False)
     result = asyncio.run(mon._mitigate_emergency_stop(event, "margin"))

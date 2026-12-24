@@ -1,0 +1,19 @@
+【r240 记账隔离根因定位（只读，修复尚未实施）】2026-12-24 14:18
+
+- 14:07:02 ARB剩余1.1张被策略动态止损订单4214101882899771393平掉；14:07:04
+  trade_journal._reduce_position 日志 Position fully closed，随后 line1277
+  `del self._open_positions[symbol]` 删除唯一持仓快照。
+- 14:07:19/40、14:08:00 ghost_bill_accumulation仍把trade_records的ARB记录（当时还停在
+  部分平仓后的quantity11.0/pnl0.014342125/fees0.004974935/open）交给
+  data/ghost_bill_ledger.apply_ghost_bills_with_ledger；该函数line306只取
+  journal._open_positions[symbol]，已为None，line321-322必然 quarantine
+  journal_snapshot_missing并返回no amounts written。故三次均无法入账，quarantine id2未解决。
+- trades最终行已由trade_journal写到全量qty52/pnl0.013466866/fees0.002785715/stop_loss；
+  trade_records仍保留旧部分量11/0.014342125/0.004974935，后由ghost兜底写closed+ghost_close，
+  两表分裂。权威fill ledger仅覆盖两笔partial fills（r218/algo路径），最后动态止损未入ledger。
+- 修复方向（未实施，不能只补一行snapshot）：全平前保留与trade id/closed_quantity/realized_pnl/
+  total_fees一致的终态快照；ghost账单应用以终态快照校验/推进，并只在journal+records+
+  authoritative ledger三者都可恢复时写金额；需覆盖三路径重复/已同步/已隔离/重启恢复并做对账测试。
+  禁止用推测金额直接解封/改trades；需保留当前未解决隔离并待r240代码+全量回归。
+- 本轮未创建r240代码、未改账本金额、未装载r239、未重启；运行仍r236+r237 boot2125f5d/pid18492，
+  当前flat、health ok、risk eq≈241.77736U、killfalse。按用户“按序执行”，r240未完成前不进入装载r239。

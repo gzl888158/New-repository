@@ -98,7 +98,8 @@ class IpRejectionLedger:
         self._logged_exits: Dict[str, float] = {}
         self._pruned_at = 0.0
         self._all_alerted_at = 0.0
-        # r233：同一出口的全池拒绝熔断状态。_all_rejected 是闩锁，仅成功或出口变化时清。
+        # r233：全池拒绝熔断闩锁，仅真实签名成功可清。代理会在每次重连/丢连接时换出口，
+        # 不能把“换出口”当恢复证据，否则 7 key 的发现风暴会从一个 IP 传染到下一个 IP。
         self._blocked_until = 0.0
         self._blocked_ip = ""
         self._all_rejected = False
@@ -116,9 +117,6 @@ class IpRejectionLedger:
     def note(self, rejected_ip: str, path: str, api_key: Optional[str]) -> int:
         """记一笔、切一把密钥、按需落归因行；返回窗口内已被拒的密钥数。"""
         now = self._clock()
-        if self._all_rejected and rejected_ip != self._blocked_ip:
-            # 代理/出口已换：旧出口的「全拒」结论不能带给新出口，重新逐把发现。
-            self._reset_all_rejected(now)
         if not self._all_rejected and now - self._pruned_at > IP_REJECT_TTL_SEC:
             self._rejected_keys.clear()
             self._pruned_at = now
@@ -134,16 +132,16 @@ class IpRejectionLedger:
         if count >= pool_n:
             if not self._all_rejected:
                 self._all_rejected = True
-                self._blocked_ip = rejected_ip
                 self._block_streak = 1
                 self._blocked_until = now + AUTH_CIRCUIT_BASE_SEC
             elif now >= self._blocked_until:
-                # 冷却结束后的探针仍被同一出口拒绝：指数退避，封顶 AUTH_CIRCUIT_MAX_SEC。
+                # 冷却结束后的探针仍被拒（出口可能已轮换）：继续指数退避，不重新发 7 把钥匙。
                 self._block_streak += 1
                 cooldown = min(AUTH_CIRCUIT_MAX_SEC,
                                AUTH_CIRCUIT_BASE_SEC * (2 ** (self._block_streak - 1)))
                 self._blocked_until = now + cooldown
             # 同一故障窗内的并发拒绝不重复加倍冷却/延长计时。
+            self._blocked_ip = rejected_ip
             if now - self._all_alerted_at > IP_REJECT_ALL_SEC:
                 self._all_alerted_at = now
                 self._log.critical(

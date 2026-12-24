@@ -117,19 +117,25 @@ def test_public_success_does_not_reset_but_private_success_does():
     assert ledger.allow_request("/api/v5/account/balance") is True
 
 
-def test_new_exit_starts_fresh_discovery_not_inherit_old_exit_verdict():
+def test_rotating_exit_ip_does_not_clear_latch_or_restart_seven_key_discovery():
     ledger, clock, rotations, log = _ledger()
     _trip(ledger)
     assert ledger.is_blocked() is True
-    # A probe after the cooldown returns a rejection naming a different exit.
+    # Live r233a evidence: the auto proxy changes exit on each dropped 401 session.
+    # A probe after cooldown rejected by a *different* exit must still stay latched.
     clock.advance(30.0)
     ledger.note("198.51.100.9", "/api/v5/account/balance", "SECRET-API-KEY-0")
-    assert ledger.rejected_count() == 1, "old exit's all-rejected verdict must not leak to a new exit"
-    assert ledger.allow_request("/api/v5/account/balance") is True
-
-    _trip(ledger, keys=("SECRET-API-KEY-1", "SECRET-API-KEY-2"), ip="198.51.100.9")
+    assert ledger.rejected_count() == 3, "rotating exit must not reset the three-key discovery window"
     assert ledger.is_blocked() is True
-    assert ledger.retry_after() == pytest.approx(30.0), "new exit's backoff starts from base"
+    assert ledger.retry_after() == pytest.approx(60.0), "failed probe keeps exponential backoff"
+    assert ledger.blocked_ip == "198.51.100.9"
+    assert ledger.allow_request("/api/v5/account/balance") is False
+
+    # Only an authenticated private success clears the latch.
+    ledger.note_success("/api/v5/account/balance")
+    assert ledger.is_blocked() is False
+    assert ledger.rejected_count() == 0
+    assert ledger.allow_request("/api/v5/account/balance") is True
 
 
 def _cfg(keys=None):

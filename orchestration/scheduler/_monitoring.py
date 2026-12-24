@@ -91,6 +91,14 @@ class MonitoringMixin:
                 logger.warning(f"Failed to start AutoRecovery: {e}")
 
             try:
+                # r237: 独立轻量节拍刷新 risk_gate_status；auto_recovery 后半段网络/对账耗时
+                # 不应把 gate 快照拖成 >180s 并被 r236 readiness 判 stale。
+                self._register_task("risk_gate_export", self._risk_gate_export_loop())
+                logger.info("RiskGate export loop started")
+            except Exception as e:
+                logger.warning(f"Failed to start RiskGate export loop: {e}")
+
+            try:
                 # 台账#362：价格新鲜度补偿依赖盘上那份时钟偏移读数，读数超龄即自动失效并
                 # 挡住开仓（fail-closed 方向没错，但不该靠人记得手动跑工具）——开机即测、
                 # 之后周期重测；联网放在线程里，不占事件循环。
@@ -295,6 +303,20 @@ class MonitoringMixin:
                 except Exception as e:
                     logger.error(f"Health scoring error: {e}")
                     await asyncio.sleep(self._get_loop_interval("health_scoring", 30))
+
+        async def _risk_gate_export_loop(self):
+            """r237: 独立轻量导出 risk_gate_status，不依附可能长时间阻塞的 auto_recovery。
+
+            首次仍等 60s 让新引擎初始化真实风险基线；之后每 30s 写一次 last_update。
+            只做进程内快照写 JSON，不调用交易所、不改任何交易/风控决定。
+            """
+            await asyncio.sleep(self._get_loop_interval("risk_gate_export_initial", 60))
+            while True:
+                try:
+                    self._export_risk_gate_status()
+                except Exception as e:
+                    logger.debug(f"Risk gate export loop error: {e}")
+                await asyncio.sleep(self._get_loop_interval("risk_gate_export", 30))
 
         def _export_risk_gate_status(self) -> None:
             """导出 L4/L5 + 全局熔断状态，供 dashboard（独立进程）读取唯一暂停真源。

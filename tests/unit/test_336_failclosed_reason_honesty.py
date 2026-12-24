@@ -89,14 +89,16 @@ def _unknown_event():
     )
 
 
-def test_kill_switch_reason_names_the_provenance():
-    """武装原因落进 kill_switch_state.json，必须区分「测得」与「不可达兜底」。"""
+def test_unknown_margin_uses_transient_guard_not_latching_kill_switch():
+    """r251：UNKNOWN 仍诚实告警，但改走可自动恢复的临时禁新开仓，不再武装需令牌的 L0。"""
     gate = MagicMock()
     gate.is_kill_switch_enabled.return_value = False
     stub = _StubMitigator(gate)
     import asyncio
     result = asyncio.run(stub._mitigate_emergency_stop(_unknown_event(), "margin"))
-    assert result == "executed:kill_switch_frozen", f"处置未发生：{result}"
-    reason = gate.enable_kill_switch.call_args.kwargs["reason"]
-    assert "unknown" in reason.lower() or "未知" in reason, (
-        f"reason={reason!r} 让兜底 1.0000 看起来像测得值（#336 未修）")
+    assert result == "transient_block:margin_unknown"
+    gate.enable_kill_switch.assert_not_called()
+    gate.note_margin_observation.assert_called_once()
+    call = gate.note_margin_observation.call_args.kwargs
+    assert call["measured"] is False
+    assert "unknown" in call["reason"].lower() or "保证金" in call["reason"]

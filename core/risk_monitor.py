@@ -642,6 +642,10 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
     def _check_margin_risk(self) -> RiskScore:
         """检查保证金风险；查询失败按未知保守处理（fail-closed），避免误判为无风险"""
         margin_ratio = self._get_margin_ratio()
+        # r251: UNKNOWN blocks new entries transiently via RiskGate guard and
+        # auto-clears on valid measurement. Keep score=1/EMERGENCY for alert
+        # visibility, but never arm persistent L0 from telemetry blindness.
+        self._publish_margin_observation(margin_ratio)
         if margin_ratio is None:
             return RiskScore(
                 dimension=RiskDimension.MARGIN,
@@ -671,6 +675,33 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
             },
             timestamp=time.time(),
         )
+
+    def _publish_margin_observation(self, margin_ratio: Optional[float]) -> None:
+        """r251: feed RiskGate's in-memory blind guard without latching L0."""
+        gate = getattr(self, "_risk_gate", None)
+        notifier = getattr(gate, "note_margin_observation", None)
+        if not callable(notifier):
+            return
+        try:
+            if margin_ratio is None:
+                notifier(
+                    measured=False,
+                    reason="risk_monitor margin UNKNOWN: account/margin observation unavailable",
+                )
+                return
+            # Never clear a blind guard merely because the next measurement is
+            # itself an emergency. Let the normal measured-emergency L0 path
+            # handle it; the transient guard clears only on a safe measurement.
+            _emergency = self._thresholds.get(RiskDimension.MARGIN, {}).get("emergency", 0.85)
+            if margin_ratio < _emergency:
+                notifier(measured=True)
+            else:
+                logger.warning(
+                    f"r251 margin measured high ({margin_ratio:.2%} >= {_emergency:.2%}); "
+                    "keeping any active blind guard until safe measurement/L0"
+                )
+        except Exception as e:
+            logger.warning(f"r251 margin observation guard update failed: {e}")
 
     def _check_correlation_risk(self) -> RiskScore:
         """检查相关性风险（#154）：同一方向名义敞口占权益的比例。

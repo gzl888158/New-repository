@@ -196,3 +196,42 @@ async def test_r231_heartbeat_skips_fresh_position_and_does_not_duplicate_tp():
     assert restored == 0
     com.place_take_profit.assert_not_awaited()
     com.place_stop_loss.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_r251_concurrent_heartbeat_callers_are_serialized():
+    """r251: 15s heartbeat loop + scheduler monitor overlapped during proxy recovery.
+
+    Both snapshots saw the same old TP/SL and each placed a replacement, leaving
+    duplicate reduceOnly orders. The whole public heartbeat must serialize.
+    This test pauses inside reconciliation so overlap is deterministic.
+    """
+    com, okx = _com()
+    _live_orders(com)
+    com._heartbeat_enabled = True
+    com._sync_with_exchange = AsyncMock(return_value=True)
+    active = 0
+    max_active = 0
+    calls = []
+
+    async def _slow_reconcile(*args, **kwargs):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        calls.append(args)
+        await asyncio.sleep(0.05)
+        active -= 1
+        return {"tp_replaced": 0, "tp_cancelled": 0,
+                "sl_replaced": 0, "sl_cancelled": 0, "errors": 0}
+
+    com.reconcile_protection_for_position = AsyncMock(side_effect=_slow_reconcile)
+    com._heartbeat_restore_blocked = Mock(return_value=False)
+    com.place_take_profit = AsyncMock(wraps=com.place_take_profit)
+    com.place_stop_loss = AsyncMock(wraps=com.place_stop_loss)
+    with patch("core.conditional_order_manager.is_protected_symbol", return_value=False):
+        result = await asyncio.gather(com.heartbeat_check(), com.heartbeat_check())
+    assert result == [0, 0]
+    assert len(calls) == 2
+    assert max_active == 1, "overlapping heartbeat cycles saw the same old protection snapshot"
+    com.place_take_profit.assert_not_awaited()
+    com.place_stop_loss.assert_not_awaited()

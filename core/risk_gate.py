@@ -25,6 +25,7 @@ from loguru import logger
 from core.direction_unifier import DirectionUnifier
 # P0: 持久化全局 Kill Switch（fail-closed，仅禁开仓、平仓穿透）
 from core.kill_switch import KillSwitch
+from core.margin_observation_guard import MarginObservationGuard
 from core.risk_gate_l0_chain import RiskGateAuthorizationMixin
 from utils.helpers import safe_float, safe_finite, safe_div
 from kernel.independent_lane import is_independent_lane_strategy, lane_total_position_value
@@ -1585,6 +1586,9 @@ class RiskGate(RiskGateAuthorizationMixin):
 
         # P0: 全局 Kill Switch（L0 检查，先于 L5，仅禁开仓、平仓穿透，重启保持）
         self._kill_switch = KillSwitch()
+        # r251: UNKNOWN margin/account observation blocks new entries only while
+        # blind and auto-clears on a measured observation; never latches L0.
+        self._margin_observation_guard = MarginObservationGuard()
 
         # 台账#388/#389（第 86 轮）：L0 → 授权窗口 → 持久队列 的接线由运营侧注入
         # （`set_authorization_chain`）。**未接线时 L0 行为与今天逐字相同**：挡住、不排队——
@@ -1729,6 +1733,31 @@ class RiskGate(RiskGateAuthorizationMixin):
                 return l0_outcome
             if l0_outcome.authorization:
                 results.extend(l0_outcome.results)
+
+        # r251: account/margin telemetry blind is fail-closed for NEW entries
+        # only (same propagate-exit principle as L0), but auto-recovers when a
+        # measured observation arrives and never arms persistent L0 by itself.
+        if not is_close and self._margin_observation_guard.is_blocking():
+            _obs = self._margin_observation_guard.snapshot()
+            _reason = (
+                "保证金/账户数据暂不可测（UNKNOWN），暂停新开仓；"
+                "下一次有效测量自动解除，不需人工令牌"
+            )
+            _obs_result = RiskCheckResult(
+                RiskLayer.L1_PRE_TRADE, False, RiskAction.FREEZE, _reason,
+                {"margin_observation_unknown": True, "observation": _obs},
+            )
+            results.append(_obs_result)
+            self._total_rejections += 1
+            self._rejections_by_layer[RiskLayer.L1_PRE_TRADE.value] += 1
+            self._record_interception(
+                RiskLayer.L1_PRE_TRADE.value, _obs_result.action, _obs_result.reason, _symbol,
+            )
+            return RiskGateResult(
+                passed=False, action=_obs_result.action,
+                blocked_layer=RiskLayer.L1_PRE_TRADE, results=results,
+                summary=f"L1保证金观测失明拦截: {_reason}",
+            )
 
         if (
             not is_close
@@ -2026,6 +2055,16 @@ class RiskGate(RiskGateAuthorizationMixin):
         """全局 Kill Switch 是否已启用。"""
         return self._kill_switch.is_enabled()
 
+    def note_margin_observation(self, *, measured: bool, reason: str = "") -> None:
+        """r251: RiskMonitor feeds availability; RiskGate enforces the transient guard."""
+        self._margin_observation_guard.note_observation(measured=measured, reason=reason)
+
+    def is_margin_observation_unknown(self) -> bool:
+        return self._margin_observation_guard.is_blocking()
+
+    def get_margin_observation_status(self) -> Dict[str, Any]:
+        return self._margin_observation_guard.snapshot()
+
     def set_kill_switch(self, kill_switch: KillSwitch) -> None:
         """注入自定义 KillSwitch 实例（测试/依赖注入用）。"""
         self._kill_switch = kill_switch
@@ -2107,6 +2146,7 @@ class RiskGate(RiskGateAuthorizationMixin):
                     "daily_pnl": self._l1._daily_pnl
                 },
                 "L0_kill_switch": self._kill_switch.to_dict(),
+                "margin_observation": self._margin_observation_guard.snapshot(),
                 "L2_in_trade": {
                     "current_rps": len([t for t in self._l2._api_call_times
                                        if time.time() - t < 1.0]),

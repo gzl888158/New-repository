@@ -246,6 +246,23 @@ class RiskMitigationMixin:
             self._reset_emergency_hits(dim_key)
             return "noop:already_frozen"
 
+        # r251: UNKNOWN margin telemetry is not a measured threshold breach.
+        # Block NEW entries transiently while blind and auto-clear on the next
+        # valid measurement; never arm persistent L0 (operator token needed)
+        # for data unavailability alone. Real measured emergencies keep the
+        # original debounced L0 path below. If a wired gate lacks the guard API,
+        # fall through to old L0 behavior (fail-closed compatibility).
+        if dim_key == "margin" and bool((getattr(event, "details", None) or {}).get("unknown")):
+            note_unknown = getattr(self._risk_gate, "note_margin_observation", None)
+            if callable(note_unknown):
+                _why = f"{event.message or 'margin risk'} [unknown: margin observation unavailable]"
+                note_unknown(measured=False, reason=_why)
+                logger.warning(
+                    "r251 margin observation UNKNOWN: transient new-entry block "
+                    "(auto-recovers on valid measurement; persistent L0 NOT armed)"
+                )
+                return "transient_block:margin_unknown"
+
         hits, ready = self._count_emergency_hit(dim_key)
         if not ready:
             logger.warning(

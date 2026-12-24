@@ -21,6 +21,7 @@ from typing import Dict, Any, Optional, List, Tuple
 from loguru import logger
 
 from core.tp_sl_monitor import TpSlMonitor
+from core.heartbeat_serialization import serialized_heartbeat
 from execution.shadow_mirror import load_shadow_mirror
 from kernel.algo_order_scope import ForeignAlgoScope, algo_client_id, own_algos
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
@@ -135,6 +136,11 @@ class ConditionalOrderManager:
         self._retry_interval = 5  # 重试间隔（秒）
         self._max_retries = 3     # 最大重试次数
         self._retry_lock = asyncio.Lock()
+        # r251: heartbeat_check is called by the 15s heartbeat loop and the
+        # scheduler monitoring loop. Both could snapshot the same old TP/SL,
+        # each place a replacement, and leave duplicate reduceOnly orders.
+        # Serialize the whole protection reconciliation, including its resync.
+        self._heartbeat_lock = asyncio.Lock()
         # r180：条件单挂单按 (symbol, side) 串行化（心跳与 OrderExecutor 并发挂 SL 防双挂）
         self._algo_place_locks: Dict[str, asyncio.Lock] = {}
         self._save_lock = threading.Lock()  # 文件写入锁，防止并发写竞态（同步方法兼容）
@@ -2944,6 +2950,7 @@ class ConditionalOrderManager:
             stop_price = self._calculate_stop_price(pos_side, mark_price, leverage)
         return stop_price
 
+    @serialized_heartbeat
     async def heartbeat_check(self):
         """
         条件单心跳检测：确保所有持仓都有对应的止损和止盈条件单，

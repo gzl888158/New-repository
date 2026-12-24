@@ -235,3 +235,54 @@ async def test_r251_concurrent_heartbeat_callers_are_serialized():
     assert max_active == 1, "overlapping heartbeat cycles saw the same old protection snapshot"
     com.place_take_profit.assert_not_awaited()
     com.place_stop_loss.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_r252_heartbeat_rechecks_position_after_slow_algo_sync():
+    """Live r251 found stale net=0.003 after two rapid exits had left 0.001.
+
+    The only read happened before _sync_with_exchange; right-sizing must use
+    position truth fetched after that slow sync.
+    """
+    com, okx = _com()
+    _live_orders(com)
+    com._heartbeat_enabled = True
+    com._sync_with_exchange = AsyncMock(return_value=True)
+    old = [{"instId": SYM, "posSide": "long", "pos": "0.03", "lever": "2",
+            "avgPx": "0.775", "markPx": "0.773",
+            "cTime": str(int((time.time() - 3600) * 1000))}]
+    fresh = [dict(old[0], pos="0.01")]
+    okx.get_positions_checked.side_effect = [old, fresh]
+    com._heartbeat_restore_blocked = Mock(return_value=False)
+    com.reconcile_protection_for_position = AsyncMock(return_value={
+        "tp_replaced": 0, "tp_cancelled": 0, "sl_replaced": 0,
+        "sl_cancelled": 0, "errors": 0})
+    with patch("core.conditional_order_manager.is_protected_symbol", return_value=False):
+        restored = await com.heartbeat_check()
+    assert restored == 0
+    assert okx.get_positions_checked.call_count == 2
+    assert com.reconcile_protection_for_position.await_count == 1
+    args = com.reconcile_protection_for_position.await_args.args
+    assert args[2] == pytest.approx(1.0), "must reconcile against fresh 0.01ct=1coin, not stale 3coins"
+
+
+@pytest.mark.asyncio
+async def test_r252_heartbeat_skips_reconcile_if_post_sync_refresh_unknown():
+    com, okx = _com()
+    _live_orders(com)
+    com._heartbeat_enabled = True
+    com._sync_with_exchange = AsyncMock(return_value=True)
+    old = [{"instId": SYM, "posSide": "long", "pos": "0.03", "lever": "2",
+            "avgPx": "0.775", "markPx": "0.773",
+            "cTime": str(int((time.time() - 3600) * 1000))}]
+    okx.get_positions_checked.side_effect = [old, None]
+    com._heartbeat_restore_blocked = Mock(return_value=False)
+    com.reconcile_protection_for_position = AsyncMock()
+    com.place_take_profit = AsyncMock()
+    com.place_stop_loss = AsyncMock()
+    with patch("core.conditional_order_manager.is_protected_symbol", return_value=False):
+        restored = await com.heartbeat_check()
+    assert restored == 0
+    com.reconcile_protection_for_position.assert_not_awaited()
+    com.place_take_profit.assert_not_awaited()
+    com.place_stop_loss.assert_not_awaited()

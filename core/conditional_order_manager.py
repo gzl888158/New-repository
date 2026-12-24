@@ -2978,6 +2978,19 @@ class ConditionalOrderManager:
                     "skip SL/TP restoration this cycle"
                 )
                 return 0
+            # r252: the first position read happened BEFORE the potentially slow
+            # algo sync. A TP/profit-lock exit during that window made the old
+            # snapshot oversized and r231 replaced SL/TP for the stale net.
+            # Refresh exchange position truth immediately before right-sizing;
+            # if it cannot be verified, skip this cycle rather than act on stale.
+            fresh_positions = await asyncio.to_thread(self._okx_client.get_positions_checked)
+            if fresh_positions is None:
+                logger.warning(
+                    "heartbeat_check: post-sync position refresh failed; "
+                    "skip right-sizing/restoration this cycle (fail-closed)"
+                )
+                return 0
+            positions = fresh_positions
 
             restored_count = 0
             # r185：引擎台账归属校验（注入 provider 后生效；台账不可读 ⇒ fail-closed 跳过本轮）

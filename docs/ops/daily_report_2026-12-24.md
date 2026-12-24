@@ -1,4 +1,4 @@
-# 2026-12-24 运维日报
+﻿# 2026-12-24 运维日报
 
 ## 09:09 启动与每日巡检（r233b 99bd8a2 已装载；P1 私网鉴权仍阻断）
 
@@ -520,6 +520,42 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 1. 继续等待XRP按TP/SL自然退出（不人工干预）；空仓后立即核对r243的ema_trend订单是否从allocation1.0继续穿透EV/成本/churn/风险门并形成真实成交，记录滑点/费用/账本完整性。
 2. 代理保持当前稳定出口观察，超时是否再突发；不再新增工具变更。
 3. r240账本完整闭环仍待专项：不要上线仅补records同步的半成品；对账金额仍以权威账单/未解决隔离为准。
+
+---
+
+## 18:45 r245 突发P1处置：代理超时致L0以margin UNKNOWN自锁；独立实测保证金占用约0.81%远低于70%，按运营者常驻授权释放并恢复ok；XRP仍持有，空仓后EMA全链路跟踪进行中
+
+### 【每日巡检日报】2026-12-24（r245 异常处置与空仓跟踪进行中，18:45 快照）
+
+#### 一、结论摘要
+18:20:27代理握手超时使risk_monitor拿不到保证金数据，以 **UNKNOWN占位值margin=1.0000≥0.70** 自动武装L0 KillSwitch（`enabled_by=risk_monitor:margin, arm_class=unknown`），health转degraded/ready=false；实际不是保证金风险：独立只读OKX账户probe显示USDT eq241.73931U、可用239.77456U、占用约1.96475U，**实测占用/权益≈0.81%，远低于70%阈值**，风险状态fresh、全局risk_paused=false、L4/L5未触发，XRP多仓两张交易所保护单live。经持续观察及18:24六次独立OKX连通性探针6/6成功（出口稳定118.166.5.177）后，按运营者常驻授权于18:34:45通过token控制面禁用**陈旧UNKNOWN自锁**，18:34:47 applied:proof_verified，health立即恢复 **ok/readytrue/pausedfalse/killfalse**。**这是解除误报L0，不是绕过真实亏损/回撤保护。** XRP多仓至18:44:52仍持有（mark≈0.7895、浮亏约−0.017），空仓尚未发生；自18:34:58重启的只读watch在18:34:58–18:44:52样本全部ok/ready/fresh/killfalse、risk_pausedfalse、pos仍XRP long、orders18587(+0)/trades365(+0)，期间ema_trend ETH信号继续在allocation=1.0后被single_position_limit合法挡住。**空仓后经EV/成本/churn/风控门到真实新单与费用/账本闭环的逐笔跟踪仍在进行，本报告不是任务终点。**
+
+#### 二、P1 L0事件与处置时间线
+- **触发前**：r243 pid6940继续运行；17:55后偶发代理/OKX超时，18:19日志开始增多、18:20达到27条网络类日志。18:20:02.327 get_positions_checked握手超时、18:20:23.197账户风险检查TimeoutError。
+- **触发18:20:27.695950**：risk_events `risk_margin` emergency、value=1.0、threshold0.7、`details.margin_ratio:null, unknown:true, total_margin:1.98225`；18:20:27.700 KillSwitch enable日志“新开仓已禁止，平仓照常”，reason=`realtime_risk risk_margin value=1.0000 [UNKNOWN:数据不可达、按上限保守处理，非实测值/not measured] threshold=0.7000 level=emergency`。health转degraded/trading_ready=false、kill_switch_enabled=true，**trading_paused=false、risk_state_fresh=true、restart_count=0**；仓位保护未受影响（L0不禁止平仓/保护）。
+- **只读确认**：18:23:49与18:33:35独立OKX probe（`_r245_l0_probe.out`/`_r245_l0_probe2.out`）均ACCOUNT_OK/POSITIONS_OK1/PENDING0/conditional2均live/PRIVATE_AUTH_BLOCKED=false；18:24:02–18:24:29六次代理探针（`_r245_proxy_probe_postl0.out`）全部 OKX HTTP200 code0、约1.2–2.0s、ipify出口均118.166.5.177。实际保证金比例=used≈1.96475/USDT eq241.73931≈0.81%，不是70%+；仅L0 UNKNOWN锁住新开仓。
+- **授权释放18:34:45**：`_r245_release_l0.out`，停止 `_r245_release_l0.py` 进入前再次核对kill state enabled=true/by=risk_monitor:margin与health fresh/pausedfalse；POST `/api/kill_switch/toggle` enable=false，request_id=`r245-l0-release-d14d9a58201b`，18:34:47 state applied、authorization receipt=`applied:proof_verified`，history by `ops_agent_r245:sha256:306ca828`；随后health输出ok/healthy/readytrue/pausedfalse/killfalse/freshtrue4次。**未人工下单/撤单/平仓，未改仓位/保证金/阈值/密钥/代理/白名单。**
+
+#### 三、运行与仓位（18:44:52–18:45:02）
+- health18:45:02：status=**ok**、trading_engine=healthy、trading_ready=true、trading_paused=false、pause_source=none、kill_switch_enabled=**false**、risk_state_fresh=true、risk_state_age≈9.8s、heartbeat_age6s、restart_count0。risk_status仍is_paused=false。
+- 独立probe18:33:35（释放前1分钟）及18:23:49：XRP-USDT-SWAP long **pos0.05、avgPx0.7929、margin1.98225、isolated**；upl约−0.0175→−0.0255；PENDING0。**SL4214406818799792133 sz0.05@0.7815 live；TP4214400507378905089 sz0.03@0.8249 live**。账户USDT eq241.73931、cash/avail239.77456、frozen1.96475、totalEq241.50872（18:33:35）。保护保持完整。
+- 仓位状态saved18:31:55仍count1：XRP long qty0.05、mark≈0.7895、unpl≈−0.017、risk_level=normal；r245 watch至18:44:52持仓采样仍['XRP-USDT-SWAP:long']、cond2。没有证据显示XRP退出或达到SL/TP。
+- 无L4/L5、无risk global pause、无自动重启；L0释放仅恢复新开仓资格，现有XRP仓按原SL/TP与策略退出，不人为干预。
+
+#### 四、空仓后EMA全链路跟踪（进行中，尚无终态）
+- r245第一段watch（18:03:23–18:33:28，`_r245_watch.out`）：30分钟11+周期样本，前18:03–18:20 ok，18:20:31起degraded/killtrue直至watch结束；全程持仓未退、订单18587/trades365未变。
+- L0释放后第二段watch从18:34:57开始（采样18:34:58–18:44:52已见11个周期样本）：全部 http=ok、readytrue、pausedfalse、killfalse、freshtrue、risk_pausedfalse、pos=['XRP-USDT-SWAP:long']、cond2、orders18587(+0)、trades365(+0)。日志18:35–18:44 EMA各种信号仍为 `capital_focus_single_position_limit`，无Order executed/Position opened；r243焦点/候选池稳定，当前唯一天然 blocker仍是已有单仓（真实占用唯一名额），不是L0（已false）或策略焦点。
+- **用户要求的空仓后跟踪清单（自动继续，不提前记完成）**：①交易日志出现Position fully closed/交易所pos0且本地position_state count0；②后续ema_trend BTC/ETH信号逐条记录allocation_decisions.allowed/ allocation=1.0→EVGATE是否veto→TradeCostAnalyzer/veto或expected_profit_pct→churn_budget/decision_validation→risk_gate/L1/L2/L4/L5→OrderExecutor下单与exchange order id/filled_quantity；③对任何真实新fill核对orders.db、trades、trade_records、authoritative_fill_ledger、ledger_quarantine及journal累计费用/PnL，确认是否闭环及任何隔离/缺腿。**当前未出现空仓，也未出现r243后首笔真实新fill，不能宣称通过全部后续门。**
+
+#### 五、当前异常列表
+- **P0：无资金损失/无裸仓证据。** XRP仓两张交易所live保护单在；L0已释放，health恢复ok。
+- **P1（本轮已处置，根因仍在观察）**：代理/OKX间歇超时导致risk_monitor保证金UNKNOWN→L0误报自锁。已通过独立真实账户读数证明保证金占用≈0.81%并授权解除；此后网络仍有零星TimeoutError，继续watch health/risk freshness与是否再次UNKNOWN自锁。若真实保证金/回撤/亏损触发则不得按本次理由解除。
+- **r240账本**：仍未修，继续P1/P2后置，草案未装载；今日PnL仍非最终审计口径。
+- **待完成目标**：空仓后立即跟踪EMA全链路与费用/账本闭环（goal active；不得把等待中当完成）。
+
+#### 六、证据与下一步
+- 本轮证据：`_r245_audit_now.out`、`_r245_l0_probe.out`、`_r245_proxy_probe_postl0.out`、`_r245_l0_probe2.out`、`_r245_release_l0.out`、`_r245_watch.out`；实时数据risk_events/kill_switch_state/risk_status/position_state/conditional_orders与trading日志。
+- 下一步：持续只读watch持仓自然退出；一旦空仓按第四节清单逐门跟踪首条ema_trend并写日报/台账；期间不人工动仓、不放宽single_position、不重启；如真实风险触发按保护优先。
 
 ---
 

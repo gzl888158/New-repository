@@ -1,0 +1,87 @@
+﻿=== r251 gates 2026-12-24T22:14:55.6297006+08:00 commit 7306873 ===
+[blocking-rest-guard] PASS ����=9 (���� 9) ��з���=41
+RC=0
+[dependency-guard] PASS �����=0 (���� 0)
+RC=0
+[init-residue-guard] PASS Υ��=0 (���� 0)
+RC=0
+[architecture-metrics][info] �� fan-in ����>=8��: utils(16), kernel(13), configs(8), monitoring(8)
+[architecture-metrics] PASS ��=21 ��=1 (���� ��=1)
+RC=0
+[complexity-freeze] PASS  �ļ�=604 LOC=279841 (���� 279841)
+RC=0
+[order-mutation-audit] ���ڱ��� 10: _cancel_all_orders_after_disconnect, _place_conditional_order, amend_order, cancel_algo_order, cancel_all_orders, cancel_order, close_position, place_batch_orders, place_order, place_reduce_market
+  app/services/trading_pipeline/recovery_handler.py:242 cancel_order(direct/reference��1) origin=local-registry guard=none [engine-issued] production
+  app/services/trading_pipeline/recovery_handler.py:217 place_order(direct/call��1) origin=local-registry guard=none [engine-issued] production
+  core/account_manager.py:474 place_reduce_market(composite/reference��1) origin=exchange-enumerated guard=fn [own-scoped] production
+  core/account_manager.py:748 place_reduce_market(composite/reference��1) origin=exchange-enumerated guard=file [own-scoped] production
+  core/conditional_order_manager.py:2410 cancel_algo_order(direct/reference��2) origin=exchange-enumerated guard=fn [own-scoped] production
+  core/conditional_order_manager.py:2651 cancel_algo_order(direct/reference��2) origin=local-registry guard=file [own-scoped] production
+  core/conditional_order_manager.py:2663 close_position(composite/reference��1) origin=local-registry guard=file [engine-issued] production
+  core/conditional_order_manager.py:1482 place_order(direct/reference��1) origin=local-registry guard=file [engine-issued] production
+  core/conditional_order_manager.py:1154 place_order(direct/reference��1) origin=local-registry guard=file [engine-issued] production
+  core/conditional_order_manager.py:1327 place_order(direct/reference��1) origin=local-registry guard=file [engine-issued] production
+  core/conditional_order_manager.py:3189 close_position(composite/call��1) origin=local-registry guard=file [engine-issued] production
+  core/conditional_order_manager.py:3618 cancel_algo_order(direct/reference��1) origin=local-registry guard=file [own-scoped] production
+  core/conditional_order_manager.py:3620 cancel_order(direct/reference��1) origin=local-registry guard=file [own-scoped] production
+  core/conditional_order_manager.py:1933 cancel_algo_order(direct/call��1) origin=local-registry guard=file [own-scoped] production
+  core/conditional_order_manager.py:1935 cancel_order(direct/call��1) origin=local-registry guard=file [own-scoped] production
+  core/conditional_order_manager.py:1877 cancel_algo_order(direct/call��1) origin=local-registry guard=file [own-scoped] production
+  core/conditional_order_manager.py:1879 cancel_order(direct/call��1) origin=local-registry guard=file [own-scoped] production
+  core/conditional_order_manager.py:3262 cancel_algo_order(direct/reference��1) origin=exchange-enumerated guard=fn [own-scoped] production
+  core/conditional_order_manager.py:3264 cancel_order(direct/reference��1) origin=exchange-enumerated guard=fn [own-scoped] production
+  core/conditional_order_manager.py:2768 place_order(direct/reference��1) origin=local-registry guard=file [engine-issued] production
+  core/conditional_order_manager.py:1601 place_order(direct/reference��2) origin=local-registry guard=file [engine-issued] production
+  core/position_manager.py:1111 place_reduce_market(composite/reference��1) origin=local-registry guard=file [own-scoped] production
+  dashboard/intervention_routes.py:202 cancel_all_orders(composite/call��1) origin=exchange-enumerated guard=fn [own-scoped] production
+  dashboard/intervention_routes.py:261 close_position(composite/call��1) origin=exchange-enumerated guard=file [operator-ack] production
+  dashboard/ops_data_routes.py:304 cancel_algo_order(direct/call��1) origin=exchange-enumerated guard=fn [own-scoped] production
+  dashboard/ops_data_routes.py:278 close_position(composite/call��1) origin=exchange-enumerated guard=fn [operator-ack] production
+  execution/manual_intervention.py:569 cancel_all_orders(composite/reference��1) origin=local-registry guard=file [own-scoped] production
+  execution/manual_intervention.py:610 cancel_order(direct/reference��1) origin=exchange-enumerated guard=file [own-scoped] production
+  execution/manual_intervention.py:680 close_position(composite/reference��1) origin=local-registry guard=file [operator-ack] production
+  execution/manual_intervention.py:209 close_position(composite/reference��1) origin=local-registry guard=file [operator-ack] production
+  execution/manual_intervention.py:329 close_position(composite/reference��1) origin=local-registry guard=file [operator-ack] production
+  execution/order_executor/_executor.py:1260 place_order(direct/reference��1) origin=local-registry guard=file [engine-issued] production
+  execution/order_executor/_order_placement.py:168 place_batch_orders(direct/reference��1) origin=local-registry guard=none [engine-issued] production
+  execution/order_executor/_order_tracking.py:203 cancel_order(direct/reference��1) origin=exchange-enumerated guard=none [engine-issued] production
+  execution/order_executor/_partial_fill.py:443 cancel_order(direct/reference��1) origin=local-registry guard=none [engine-issued] production
+  execution/order_executor/_post_only_requote.py:207 amend_order(direct/reference��1) origin=local-registry guard=none [engine-issued] production
+  execution/order_executor/_post_only_requote.py:94 place_order(direct/reference��1) origin=local-registry guard=none [engine-issued] production
+  execution/order_executor/_reconciliation.py:565 cancel_order(direct/reference��1) origin=local-registry guard=file [engine-issued] production
+  execution/order_executor/_reconciliation.py:355 close_position(composite/reference��1) origin=local-registry guard=fn [engine-issued] production
+  execution/order_executor/_signal_handling.py:367 close_position(composite/reference��2) origin=local-registry guard=fn [engine-issued] production
+  execution/order_executor/_tp_sl_management.py:373 place_order(direct/reference��1) origin=local-registry guard=none [engine-issued] production
+  execution/order_executor/_tp_sl_management.py:209 place_order(direct/reference��1) origin=local-registry guard=none [engine-issued] production
+  execution/stale_order_manager.py:497 cancel_algo_order(direct/reference��1) origin=local-registry guard=file [own-scoped] production
+  execution/stale_order_manager.py:501 cancel_order(direct/reference��1) origin=local-registry guard=file [own-scoped] production
+  execution/stale_order_manager.py:550 close_position(composite/reference��1) origin=local-registry guard=file [not-rest] production
+  orchestration/scheduler/_monitoring.py:460 cancel_order(direct/call��1) origin=exchange-enumerated guard=none [engine-issued] production
+  orchestration/scheduler/_scheduler.py:590 place_batch_orders(direct/reference��1) origin=exchange-enumerated guard=none [engine-issued] production
+  risk/_adaptive_orphan_positions.py:568 place_order(direct/reference��1) origin=local-registry guard=fn [engine-issued] production
+  risk/_adaptive_orphan_positions.py:320 place_order(direct/reference��1) origin=local-registry guard=fn [engine-issued] production
+  risk/black_swan_protection.py:405 place_batch_orders(direct/reference��1) origin=exchange-enumerated guard=fn [engine-issued] production
+  risk/correlation_risk.py:425 place_reduce_market(composite/reference��1) origin=local-registry guard=fn [own-scoped] production
+  risk/global_risk.py:1963 place_reduce_market(composite/reference��1) origin=local-registry guard=file [own-scoped] production
+  risk/global_risk.py:2041 place_reduce_market(composite/reference��1) origin=local-registry guard=file [own-scoped] production
+  risk/notebook_fallback.py:272 place_batch_orders(direct/reference��1) origin=exchange-enumerated guard=none [engine-issued] production
+  risk/notebook_fallback.py:211 place_batch_orders(direct/reference��1) origin=exchange-enumerated guard=none [engine-issued] production
+  run_local.py:63 place_order(direct/call��1) origin=exchange-enumerated guard=none [operator-ack] production
+  sandbox/sandbox_engine.py:545 close_position(composite/call��1) origin=local-registry guard=none [not-rest] production
+  scripts/close_all.py:45 place_order(direct/call��1) origin=local-registry guard=none [operator-ack] operator
+  scripts/run_local.py:60 place_order(direct/call��1) origin=exchange-enumerated guard=none [operator-ack] operator
+  services/trade_queue_manager.py:309 cancel_order(direct/call��1) origin=local-registry guard=none [not-rest] production
+  services/trading_recovery.py:606 cancel_order(direct/reference��1) origin=exchange-enumerated guard=file [own-scoped] production
+  services/trading_recovery.py:671 place_reduce_market(composite/reference��1) origin=exchange-enumerated guard=fn [own-scoped] production
+  services/trading_recovery.py:450 place_reduce_market(composite/reference��1) origin=exchange-enumerated guard=fn [own-scoped] production
+  strategies/grid_strategy/_grid_strategy.py:763 cancel_algo_order(direct/reference��1) origin=local-registry guard=none [own-scoped] production
+  strategies/grid_strategy/_grid_strategy.py:765 cancel_order(direct/reference��1) origin=local-registry guard=none [own-scoped] production
+  ����ͬ�������ڱΣ����ų������˹�ȷ�ϣ�5 ��:
+    execution/algo_orders/algo_execution_engine.py:439 cancel_algo_order in AlgoExecutionEngine.cancel_all (call)
+    execution/algo_orders/algo_execution_engine.py:304 cancel_algo_order in AlgoExecutionEngine.submit_algo_order (call)
+    sandbox/virtual_account.py:431 close_position in VirtualAccount.close_all_positions (call)
+    sandbox/virtual_account.py:507 close_position in VirtualAccount._auto_liquidate (call)
+    services/trade_queue_manager.py:251 cancel_order in EnhancedOrderQueue.cleanup_expired (call)
+  ���۷ֲ�: �н��� 65 / ������(unguarded) 0
+[order-mutation-audit] PASS 65 �����õ�ȫ���Ǽ����н���
+RC=0

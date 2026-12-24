@@ -1,0 +1,6 @@
+22:53:01 WATCH_START 2026-12-24T22:53:01.146633 duration=1800s interval=10s risk_margin_base=221 log_pos=91815155
+23:13:39 HEALTH status=None ready=None paused=None kill=None fresh=None reason=None restart=None
+23:13:52 HEALTH status=degraded ready=False paused=False kill=False fresh=False reason=pre_boot_snapshot restart=0
+23:14:02 HEALTH status=degraded ready=False paused=False kill=False fresh=False reason=pre_boot_snapshot restart=0
+23:14:12 HEALTH status=degraded ready=False paused=False kill=False fresh=False reason=pre_boot_snapshot restart=0
+23:14:22 HEALTH status=degraded ready=False paused=False kill=False fresh=False reason=pre_boot_snapshot restart=0

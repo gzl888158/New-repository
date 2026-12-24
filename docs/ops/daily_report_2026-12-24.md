@@ -1,4 +1,4 @@
-﻿# 2026-12-24 运维日报
+# 2026-12-24 运维日报
 
 ## 09:09 启动与每日巡检（r233b 99bd8a2 已装载；P1 私网鉴权仍阻断）
 
@@ -719,3 +719,34 @@ r249修复并装载后首笔`ema_trend` ETH多单`4214860188836671491`已由市�
 #### 六、证据与目标归档
 - 关键证据：`_r250_exit_verify.out`（TP/三腿与DB）、`_r250_profitlock_verify.out`（第二腿order4214936957853872129）、`_r250_finalexit_verify.out`（终腿4214944924045127681 avg1569.39 fee0.000784695 bills）、`_r250_final_reconcile.out`（Decimal+account delta）、`_r250_ledger_after_fullclose.out`（DB状态）、`_r250_final_reconcile.py`；L0：`_r250_l0_probe*.out`/`_r250_proxy_probe.out`/`_r250_release_l0.out`/`_r250_probe_post_selfheal.out`；第二笔：`_r250_second_entry_probe.out`。
 - **目标完成依据**：第一笔修复后信号从allocation1.0全链至实际成交，再至三腿全平，账本四表+terminal snapshot与OKX权威fills/bills、账户余额变动一致，unresolved0；目标要求已实现，本轮在更新报告/台账后标记goal complete。不声称对所有历史交易重结算，不声称完全消除代理UNKNOWN或r231并发缺陷；这两项明确列为后续P1。
+
+---
+
+## 23:14 r251/r252 两项残余风险修复与装载：UNKNOWN保证金改自动恢复的临时禁新开仓守卫；heartbeat互斥并在慢同步后重验仓位，消除并发重复TP/SL与陈旧净仓错配；全量9637passed仅既有r85
+
+### 【每日巡检日报】2026-12-24（r251/r252 专项修复与上线观察，进行中）
+
+#### 一、r251 UNKNOWN保证金：由“可锁死L0”改为“失明即禁新开仓、有效安全测量自动恢复”
+- **问题根因**：`RealTimeRiskMonitor._check_margin_risk`取不到margin时返回score1.0/EMERGENCY仅用于可见性；`RiskMitigationMixin._mitigate_emergency_stop`把它与实测emergency同路径，两次UNKNOWN(600s debounce)就武装持久L0，必须运营令牌解除。12-24两次真实误报(18:20、20:56)发生时实测占用仅约0.8%–1%，期间代理确有超时。不能继续将“没测到”冒充“测到100%风险”。
+- **r251实现**：新增`core/margin_observation_guard.py`线程安全内存守卫。`_check_margin_risk`保持UNKNOWN分数1.0/EMERGENCY及`details.unknown=true`诚实告警，同时调用RiskGate的`note_margin_observation`。UNKNOWN→守卫立即使新开仓在`RiskGate.validate` L1返回`FREEZE`，reason明确“保证金/账户数据暂不可测…下一次有效测量自动解除，不需人工令牌”，details带`margin_observation_unknown`/守卫快照；平仓/止损/止盈等close信号穿透不受该守卫阻断。
+- **自动恢复与真实风险红线**：下一次**有效且安全**测量(<配置emergency0.85)才`note_observation(measured=True)`自动清除守卫并写入last_recovery；若下一测量直接是高占用(≥0.85)，**不会清除**已有失明守卫，避免打开debounce窗口，正常实测风险仍走原两击去抖L0路径。`_mitigate_emergency_stop`若dim=margin且details.unknown走`transient_block:margin_unknown`：只确认/登记守卫，日志明确persistent L0 NOT armed，返回不消耗executed预算，不调用enable_kill_switch。若注入的是无守卫API的旧gate则fallback旧L0(fail-closed兼容)。守卫**从不调用disable_kill_switch**，运营者/真实风险已武装的L0不会被测量恢复悄悄解除。未改0.7/0.85阈值、入场/杠杆/仓位规则或配置YAML。
+- **测试**：新`tests/unit/test_r251_margin_unknown_transient_guard.py`6例：守卫失明阻断/自动恢复；UNKNOWN→RiskGate L1禁开仓且close仍PASS；安全测量后自动可开仓；真/手工L0不被清除；UNKNOWN缓解不武装L0；实测margin emergency仍能武装L0；以及失明后首次测得0.9高占用时守卫不得凭该高危读数清除。原`test_336_failclosed_reason_honesty.py`中“UNKNOWN必武装L0”的旧契约按新安全设计改为transient guard断言，其它provenance诚实性保持。原`test_p2_defensive_regressions`仍断言UNKNOWN score1/EMERGENCY/unknown，未改弱。r251定向集170passed、修正测试隔离后复测20passed。
+
+#### 二、r251+r252 条件保护对账：并发串行 + 慢同步后重取净仓真值
+- **并发根因/修复**：15s `_heartbeat_loop`与scheduler monitoring都可调用`heartbeat_check`。r250实盘21:03:51–21:05:13两个周期拿同一旧TP/SL快照同时替换，短时生成重复reduceOnly TP/SL。r251新增`core/heartbeat_serialization.py::serialized_heartbeat`装饰器，每个manager一个`asyncio.Lock`，包住整个public `heartbeat_check`（取仓→algo同步→r231 rightsize→恢复检查）串行；对`__new__`测试/旧实例懒建锁。**红证**：把新增并发回归放到r250旧代码worktree HEAD7306873，`test_r251_concurrent_heartbeat_callers_are_serialized`确定性失败max_active=2；r251后同测通过max_active=1。
+- **r251上线后发现同族残余（r252修复）**：r251已装载a4aa09f/pid23068运行；22:50:37、22:51:09 ETH连续两腿退出，22:51:24 r231用“同步前”的旧仓位net=0.003把SL从0.004降到0.003，但交易所实际已只剩0.001；虽**未再并发生成重复单**，仍出现一轮暂时保护过量(stale net)。下一轮22:52:27–35自动改为net=0.001，独立probe22:52:55确认exchange conditional恰2：SL4215159863703744513 sz0.01@1555.48 live、TP4215159628822720513 sz0.01@1590.6 live，对ETH long pos0.01，local cond2一致。根因是`heartbeat_check`第一次get_positions在可能很慢的`_sync_with_exchange`之前。**r252 9ca733c**在sync成功后立即再次`get_positions_checked`并以新真值覆盖positions再进r231；若刷新返回None则本周期跳过right-size/恢复（fail-closed），绝不用过期净仓改保护。新增两回归：慢sync期间仓位0.03→0.01时必须用0.01(1 coin)调reconcile；刷新None时不得reconcile/place。旧代worktree两测2failed，新代码与r231/r185/r251合计43passed。此刷新与r251锁共同覆盖“重复保护”和“陈旧快照过量”两路径；退出撮合与保护修改无法原子，下一次心跳仍会校对，但不再使用已知过期的同步前快照。
+
+#### 三、提交/门禁/全量回归
+- r251代码提交**4a8b7e6**：新margin guard、RiskMonitor/RiskGate/RiskMitigation接线、heartbeat lock、6新保证金测+1并发回归、更新旧336测试、刷新complexity基线279841/604文件。r251专项定向170passed。
+- r251全量第一次9634passed但有2failed：既有r85 + 新增测试自身`test_live_ledger_isolation::test_no_test_source_points_at_the_live_data_dir`(新测试把`data_dir:"data"`指向实盘)。已改两处fixture用tmp_path，提交**a4aa09f**，重跑全量：**9635passed,1failed仅既有r85,1skipped,90warnings,485.51s**，mutation CLEAN，门禁全PASS。未把新增隔离失败掩盖/忽略。
+- r252提交**9ca733c**：仅conditional_manager新增post-sync真值刷新9行+2测试/基线。全量**9637passed,1failed仅既有r85,1skipped,91warnings,816.81s**，mutation **CLEAN**。静态门禁(脚本返回码全0)：complexity PASS604files/279854LOC、architecture21包环1、blocking-rest9/敏感41、dependency0、init-residue0、order-mutation65。证据`_r251_targeted_final.txt`、`_r251b_main_full_regression.txt`、`_r252_targeted.txt`、`_r252_red_freshness.txt`、`_r252_main_full_regression.txt`、`_r252_mutation_check.txt`、`_r252_gates.txt`。
+
+#### 四、生产装载与观察（截至23:14）
+- **r251装载**：22:33:17独立probe当时ETH-long pos0.04张 avg1569.42 margin3.13884 upl−0.02828，4保护live；22:33:24备份trading137555968B/orders28209152B/state/config quick_check ok；stop rc0；22:33:37启动12s ready，boot **a4aa09f/pid23068/recorded22:33:45/tree_clean=true/dirty0**。10分钟只读观察61样本：前8个pre_boot_snapshot degraded（正常启动），后53个ok/healthy/readytrue/freshtrue，paused0/kill0/dirty0；期间risk_eq约241.75–241.76。
+- **r251运行时r231实证**：22:51:24只出现一轮SL right-sized(old4215091610063187969→4215157555762802689)，非并发重复多新单；22:52:27–35下一轮again正确shrink至net0.001。独立22:51:41 probe曾见旧过量（因第二腿退出与同步竞态），22:52:55 probe确认完全纠正到1TP+1SL。该实证促成r252 post-sync重验。
+- **r252装载**：r251运行期间系统继续正常交易；23:12:47 probe看到ETH平仓后下一BTC开仓单pending，按纪律**未在未保护的新仓上停栈**，等23:12:52 BTC EMA真实成交且23:13:06/13 TP/SL确认live。23:13:21独立probe：BTC-USDT-SWAP long **pos0.02张 avgPx49775.7 margin4.97757 upl+0.00484**，PENDING0，conditional2均live：TP4215201239204081665 sz0.02@50071.6、SL4215201500593106945 sz0.02@49072.9，USDT eq241.85077435/avail236.86818435/frozen4.98259；确认保护后23:13:26备份trading137654272B/orders28221440B/state/config ok，stop rc0，23:13:40启动12s ready。首启boot **9ca733c/pid20288/recorded23:13:48**但`tree_clean=false/dirty_count=18`且dirty全为本轮未入库docs证据、`dirty_py=[]/config_dirty=[]`；代码已装载但不满足干净boot最终验收，**在提交本报告/证据后会再次正常停启并记录最终干净boot/健康/保护核对**（接续见后文追加）。
+- **r251风险1实盘触发验证状态**：装载a4aa09f后22:33–约23:13未再出现新risk_margin UNKNOWN事件（最近仍是旧代码22:09:53 deferred1of2；旧事件不改写）。因此已获得：生产代码相同boot、全量/定向/mutation红绿证据、10min稳定观察、真实r231并发事件验证；**自然UNKNOWN触发时“不武装L0且自动恢复”的实盘观察仍待发生**（不可伪造/不得人为断网，若继续到自然事件再补日志）。R252当前也不再新增任何阈值/风控放松。
+
+#### 五、当前结论/后续
+- 两项代码残余均已修复、提交、回归并装载；r231并发重复的风险已由确定性红证+实盘部分退出后唯一保护集验证。r252补丁处理同族陈旧同步竞态。当前生产BTC新仓有交易所TP/SL完整保护。
+- 下一步：完成最终干净boot；持续只读等到自然UNKNOWN事件，期望日志`r251 margin observation UNKNOWN: transient new-entry block ... persistent L0 NOT armed`、event `transient_block:margin_unknown`、`kill_switch_state.enabled=false`；若真实高危测量则仍应武装L0。观察至少覆盖一个自然事件或达到合理窗口后再标记目标完成。未人工下单/撤单/平仓，未改阈值/密钥/代理，未push。

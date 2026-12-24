@@ -1,0 +1,10 @@
+r234 post-stop independent check
+checked_at: 2026-12-24 10:29:29 +08:00
+CONFIRMED: zero okx_quant_trading python processes (Get-CimInstance Win32_Process filtered by command line)
+CONFIRMED: no 8080 LISTENING (netstat -ano)
+data/app.lock absent
+data/heartbeat.json absent
+data/startup_status.json absent
+Proxy processes remain: clash-verge pid17152, verge-mihomo pid18440 (not stopped)
+git head: 2bf6a13 fix(r234): quiet auth-circuit noise and expose degraded health
+stop.py rc=0 at 10:29:25; in-flight pre-stop census 0; 6 processes exited.

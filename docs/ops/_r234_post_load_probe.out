@@ -1,0 +1,22 @@
+﻿python.exe : 2026-12-24 10:37:21.614 | INFO     | configs.settings:load_config:1241 - Loaded 7 API keys from environmen
+t
+所在位置 行:19 字符: 59
++ ... truth ---'; & '.\.venv\Scripts\python.exe' -X utf8 'E:\新建文件夹\_r234_ok ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (2026-12-24 10:3...rom environment:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+2026-12-24 10:37:21.615 | INFO     | configs.settings:load_config:1246 - Configuration loaded and validated successfull
+y
+2026-12-24 10:37:21.617 | INFO     | core.okx_client:__init__:101 - API密钥池已初始化: 7个密钥
+2026-12-24 10:37:21.617 | INFO     | core.okx_client:__init__:147 - Using proxy: http://127.0.0.1:7897
+PROBE_AT 2026-12-24 10:37:21
+ACCOUNT_OK True
+ACCOUNT {'totalEq': '241.48036021069674', 'isoEq': '0', 'adjEq': '', 'availEq': '', 'frozenBal': None, 'upl': '', 'imr': '', 'mmr': ''}
+USDT_BAL {'ccy': 'USDT', 'eq': '241.74743503826517', 'cashBal': '241.74743503826517', 'availBal': '241.74743503826517', 'frozenBal': '0', 'upl': '0', 'eqUsd': '241.46217306492002'}
+POSITIONS_OK True count 0
+PENDING_OK True count 0
+ALGO conditional ok True count 0
+ALGO move_order_stop ok True count 0
+PRIVATE_AUTH_BLOCKED False
+PROBE_DONE

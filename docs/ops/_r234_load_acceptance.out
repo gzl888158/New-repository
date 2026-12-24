@@ -1,0 +1,70 @@
+【r234 装载验收与恢复交易观察】2026-12-24 10:29–10:38（Asia/Shanghai）
+
+一、装载前门禁与备份
+- 代码 commit **2bf6a13** 已ff到主树；主树权威全量 `_r234_main_final_regression.txt`：
+  **1 failed(r85既有多写者), 9568 passed, 1 skipped, 114 warnings in 458.53s**，rc=1；
+  py_mutation_guard CLEAN（stamp 10:20:58 commit2bf6a13 files1449）。
+- 独立只读OKX probe 10:29:09（`_r234_pre_load_probe.out`）：ACCOUNT_OK；USDT eq/cashBal/avail=241.7474350383、frozen0；
+  POSITIONS_OK count0；PENDING_OK count0；conditional0；move_order_stop0。恢复后真实flat。
+- SQLite在线backup API（只读源）：
+  `backups/trading_pre_r234_apply_20261224_102915.db` 136,237,056 bytes、quick_check=ok、35表；
+  `backups/orders_pre_r234_apply_20261224_102915.db` 28,078,080 bytes、quick_check=ok。回滚代码目标1726e8f(r233b)+本备份。
+
+二、停栈→独立复核→启动→就绪（`_r234_stop.out`/`_r234_start.out`/`_r234_poststop_check.out`）
+- stop.py 10:29:20：停栈前在途单普查 **0笔(干净)**；通知6进程退出全部退出；清app.lock/heartbeat/startup；端口8080释放；rc0。
+  独立Get-CimInstance过滤okx_quant_trading python=0；netstat无8080 LISTENING；Clash代理仍存。
+- 10:29:32 Start-Process Hidden启动start.py launcher14796；base launcher16488；boot_fingerprint 10:29:39：
+  **commit2bf6a13 / engine pid9752 / tree_digest sha256:2a2e... / dirty_count13 / dirty_py=[] / config_dirty=[]**
+  （13项全是本轮未跟踪r234证据docs；后已提交）。启动CRITICAL #368仅脏docs提醒。
+- 10:29:43 就绪：phase=running、main_ready=true、dashboard_ready=true、**elapsed=10s**。
+  稳定进程树：start14796→16488；watchdog16488→10420→10024；main16488→3308→**9752**；dashboard16488→8968→22736（8个成对结构正常）。
+- 新boot健康：HTTP200；**status=degraded、trading_ready=false、trading_paused=false、pause_source=none、kill_switch_enabled=true**、
+  trading_engine=healthy、dashboard=running、watchdog=running、heartbeat_age 1–7s、restart_count=0。
+  r234新健康语义真实生效：进程活着且risk未paused，但旧L0仍armed→不再谎报ok。
+- 新engine first real sync后：risk_status writer pid9752；10:30:20 current_equity=241.7656324858U、effective_peak=241.76563249U、
+  is_paused=false、pause_reason=null、drawdown≈0；risk_gate_status随即 trading_paused=false/global.is_paused=false，
+  且global块带真实get_status字段(pause_owner='unknown:no_reason'/resume_receipt='rejected:not_paused')；旧代码exporter不会产生这些真实字段。
+  WS登录10:29:53.109 sent→10:29:53.234 login successful；私有auth正常。
+- 新boot日志至10:30:23：auth_circuit_open/OKX-auth-circuit/HTTP401/50110/401/rotate/WinError10061全0；ERROR0。
+
+三、解除陈旧L0（允许动作；风险态势已恢复真实可控）
+- 原始L0：2026-12-23T20:01:36 risk_monitor:margin risk_margin=1.0000 UNKNOWN(API不可达保守值)。现真实通道已恢复、平仓且used_margin0，
+  旧触发条件不成立；严格按运营者确认端点 /api/kill_switch/toggle enable=false + KILLSWITCH_DISABLE_TOKEN；未直接改JSON。
+- **第1次（10:30:27，request_id r234-load-release-fa875d6ac29a）**：HTTP200 success=true/immediate=false/enabled=false；
+  但磁盘仍enabled=true。查审计：dashboard先记 queued:...applied:operator_token，engine 10:31:01首次消费却记
+  **duplicate_skipped**。根因（新发现P2控制面启动竞态）：CommandDispatcher/ControlCommandGate惰性创建，首次自动恢复循环
+  sleep60s后才建；_replay读取审计日志时把dashboard自己写的“已接收/下发”成功回执行也当已处理rid，于是跳过真正执行。
+  这不是令牌被拒；资金安全未受损（L0仍有效=更保守），但运营者看到success却不生效。证据 `_r234_l0_release_attempt1.out`。
+- **第2次（10:32:16，新request_id r234-load-release-1bd57c53ed8b）**：闸门已初始化，新rid未被dashboard审计污染；
+  10:33:22控制审计 result=**applied:proof_verified**，磁盘 kill_switch_state 10:33:22.248438 enabled=false、
+  enabled_by=ops_agent_r234:sha256:306ca828、authorization.receipt=applied:proof_verified、request_id同上、actor_token_fp=sha256:306ca828；
+  engine日志CRITICAL [KILL_SWITCH] DISABLED（运营者令牌核验通过），随后告警kill_switch_disabled。
+  证据 `_r234_l0_release_attempt2.out`、control_audit最后4行、kill_switch_state。
+- 10:33:22 `/api/health`立即翻正：HTTP200、**status=ok、trading_ready=true、trading_paused=false、pause_source=none、
+  kill_switch_enabled=false、risk_state_updated_at=10:33:22.260789**、trading_engine=healthy、restart_count0。
+  与10:29:43 degraded→10:33:22 ok 完整验证r234健康位随真实L0状态变化。
+
+四、观察窗（`_r234_load_observation.out`）
+- 释放后10:33:32–10:37:13共12样本×20s，加10:37:36最终复核：
+  heartbeat pid9752始终running、age1–5s、restart_count0、uptime连续至451s+；health每次HTTP200/ok/readytrue/pausedfalse/killfalse。
+  risk current_equity范围约241.765622–241.765628U、effective_peak241.76563249U、pausedfalse、无暂停原因；risk_gate pausedfalse/none。
+  position_state持续count0/positions[]；conditional active0；ext realized0/fills0/poll8→17。
+- 新boot日志截至10:37:36：**2075行/约0.415MB**，INFO906、WARNING142、ERROR2、CRITICAL16、DEBUG1009；
+  较故障窗旧节奏大幅下降，且无任何auth_circuit_open/HTTP401/50110/rotate/WinError10061/position_sync_aborted/network_degraded。
+  ERROR仅2条：①10:32:01 Alert deferred_signals_waiting（当时L0尚未真正释放，开仓待授权队列1条，属预期）；②10:37:01
+  position_manager账户风险检查一次TimeoutError（单次，随后无重复，无订单/仓位损失）。CRITICAL16全部为已知启动/事件：
+  脏docs#368 1、#486真实同步前种子1、manual_override_liveness豁免11个symbol各1+发布摘除1、L0解除1+告警1；无新增auth/风控异常。
+- 独立只读OKX probe 10:37:21（`_r234_post_load_probe.out`）：PRIVATE_AUTH_BLOCKED=False；USDT eq/avail/cashBal=241.7474350383、
+  frozen0；POSITIONS_OK count0；PENDING_OK count0；conditional0；move_order_stop0。
+- 本地DB只读10:37:51（`_r234_db_post.out`）：orders total/maxrowid18563/18563、max create_time仍2026-12-23 16:01:04，
+  r234 boot后新orders=0；trades363最新exit_time=2026-12-24T10:03:14.867（恢复时ghost账单回填），records closed861/
+  pending_fill3（三条10月历史占位不变）、无open；ledger records_synced5；本轮释放后尚无新成交/新仓，需自然交易继续验收开平仓链路。
+- 本轮未人工下单/撤单/划转/改仓；唯一风险状态改动=按运营者令牌解除陈旧L0（已留审计/告警）；未改config/keys/proxy/阈值。
+
+五、遗留与下一步
+- 当前运行 commit2bf6a13/engine pid9752，health ok/trading_ready true、真实权益241.7656U、flat无挂单，交易恢复观察中。
+- r234a已验证：无认证失败时零auth噪声，健康口径真实。auth失败场景下降噪实测需自然/注入故障；本次仅单测证明过滤与节流（未注入生产故障）。
+- 新发现P2 **控制面启动早期L0解除被误判duplicate_skipped**：本次已用新rid重发成功；建议r235修复
+  ControlCommandGate._replay只认消费者(channel)已执行记录、不把dashboard侧queued/接收回执当已处理；或启动即构造gate/通道，并加启动60s内解除回归。
+- 其余r234b候选：调用方仍通用告警/自适应循环（本次认证正常未触发），窗口内单次TimeoutError与正常启动告警不阻断。
+- 下一步：不重启，保持r234运行；继续观察自然交易（开仓→保护单→退出）与health/risk一致性；r235补控制通道竞态。

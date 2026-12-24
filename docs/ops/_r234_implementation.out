@@ -1,0 +1,85 @@
+【r234 深化优化：认证门闩降噪 + 健康/暂停口径一致】2026-12-24 10:00–10:40（Asia/Shanghai）
+
+一、问题与实盘证据（修复前）
+- 承接09:09日报 P2：r233b 门闩已把真实私有 REST 调用压到冷却探针，但调用方仍把本地短路
+  `auth_circuit_open` 当真实 ERROR/WARN 每轮刷屏，且本地短路仍污染网络健康计数。
+- 09:09:18–10:01:28（前次日报后52分钟）：trading日志新增33,345行，ERROR11,571、CRITICAL25、
+  WARNING2,682、INFO2,645、DEBUG16,422；实际仅15次密钥切换/HTTP401、10次WS登录尝试，
+  门闩短路9,787次。get_positions_checked/get_account_info/get_positions_async 占ERROR约57%。
+- 09:03:27–10:03:12.469 完整故障窗（engine pid12988）：38,951行/约8.85MB，ERROR13,009、
+  WARNING3,189、CRITICAL41、DEBUG19,007、INFO3,705；`auth_circuit_open`含12,252行，
+  `[OKX-auth-circuit] skip`10,766行，API密钥切换40次，HTTP40140条、WS登录12次成功0。
+  r233b 的限频机制有效（40次轮转 vs 旧r233a 8小时32,664次），但调用方噪声未止。
+- 10:03:12.470 外部恢复白名单后，r233b 闩锁在真实私网签名 code=0 时清除：
+  `私网签名通道恢复（/api/v5/account/positions）：清零全拒熔断状态`；10:03:14账户权益读取
+  从连续236次失败恢复；XRP旧open由ghost账单回填closed(net−0.0547U recovered_close)；
+  10:03:16.774 positions同步恢复并清空1条本地仓；10:03:40.923私有WS login successful。
+  详见 `_r234_recovery_evidence.out`。这是r233b“仅真实签名成功清零”的在线实证。
+- 恢复后仍暴露口径分叉（本次要修）：risk_status 10:13 真实current_equity=241.7656375U、
+  effective_peak=241.76566097U，但 is_paused=true 且原因仍“Equity baseline unavailable; trading
+  remains paused”（#354 基准重试成功但暂停须显式运营者恢复，sticky 正确）；旧 risk_gate_status
+  10:12:40却写 trading_paused=false/pause_source=none；旧 /api/health 仍 status=ok/
+  trading_engine=healthy；旧 kill_switch仍enabled=true(2026-12-23T20:01:36 risk_margin UNKNOWN)。
+  独立只读OKX probe 10:14:10：positions0/pending0/conditional0/move_order_stop0，
+  USDT eq/avail/cashBal≈241.747435U、frozen0、totalEq241.475557U。交易所flat、无任何挂单/保护单。
+- 根因：①断流源头未区分本地门闩与真实错误，9个高频 getter 每轮 logger.error，order_persistence等
+  下游又复制报错；②get_positions_async 把本地门闩短路计入网络失败并3次重试/睡；③
+  scheduler `_export_risk_gate_status` 只探测 `global_risk.get_status()`，而 GlobalRiskControl 没有
+  该方法→global_status={}→导出trading_paused=false，正是r169曾想修但测试只用纯函数未覆盖实际类；
+  ④/api/health 只看心跳，不读风险暂停/L0，故“进程活着=ok”。
+
+二、实现（commit 2bf6a13，基于1726e8f；只降观测/状态噪声，不改变交易决策/风控阈值）
+1. 新 `kernel/auth_noise_filter.py`（43行）：loguru sink filter，仅丢弃 **ERROR level且message含
+   结构化 code `auth_circuit_open`** 的重复副本。WARNING/CRITICAL/INFO/DEBUG、真实网络异常、
+   “HTTP50110”错误、门闩自身warning/critical均保留；不用模块白名单，自动覆盖okx getters与下游
+   order_persistence等复制报错。`main.setup_logging` 的stderr/trading/error三sink都接入。
+2. `kernel/ip_rejection_recovery.py`：新增 `AUTH_GATE_SUMMARY_SEC=30` 与 `is_auth_circuit_response`；
+   IpRejectionLedger增 `_gate_skips_since_log/_gate_last_log_at` 与 `consume_gate_log()`，Mixin
+   `_auth_gate_blocked_response`由每次DEBUG改为最多30s一条WARNING汇总（含latest path/exit/retry_in/
+   suppressed_since_last），仍每次返回原结构化短路dict、每次计数、不丢弃任何业务请求；成功恢复
+   清计数；新增只读属性 `private_auth_blocked`。+40行；r233全部闩锁/退避逻辑未改。
+3. `core/okx_client.py` get_positions_async：收到 `is_auth_circuit_response(data)` 即break，不再
+   sleep0.5/1.0重复3次，不增加 `_network_fail_count`、不把 `_network_healthy` 改false、不刷P26
+   degraded；缓存TTL按degraded口径与旧最终回退结果一致，无缓存仍返回[]。+8行（含缩进）。
+4. `core/account_manager.py`：只有 `private_auth_blocked is True` 时不重复warning
+   “Account info query returned None”；非门闩的真实None仍原warning。行数不变。
+5. `risk/global_risk.py` 新增 `GlobalRiskControl.get_status()`：只读实例 `_is_paused/_pause_reason/
+   _pause_time/_equity_initialized`，复用 pause_owner/classify_resume，返回exporter期待结构；既有
+   `_export_risk_gate_status`无需改即可把真实全局暂停并入 risk_gate_status。+19行。
+6. 新 `dashboard/trading_health_view.py`（48行）+ `dashboard/health_routes.py` 等行数/等长函数接入：
+   `/api/health`保持HTTP200(liveness)，新增 `trading_ready/trading_paused/pause_source/pause_reason/
+   kill_switch_enabled/risk_state_updated_at`；仅当 risk_gate文件存在且effective_paused=false 且
+   kill_switch文件存在且enabled=false→trading_ready=true/status=ok；否则status=degraded；
+   文件缺失/损坏→unknown/not-ready，绝不伪装健康。risk_gate_status仍是暂停态唯一读源；health_routes
+   文件仍328行、register_routes仍314行，不增长超长函数。
+7. 不碰：config.yaml/.env/密钥/代理/阈值/仓位模型/开平仓条件/交易DB/truth。仅修日志策略、本地
+   短路健康计数与状态读出面；async避免无谓重试不改返回值语义。
+
+三、测试/门禁（开发worktree okx_quant_r234_dev；最终主树复核）
+- 新 `tests/unit/test_r234_auth_degraded_observability.py` 10例：门闩30s日志节流与suppressed计数；
+  mixin返回/汇总；filter仅丢ERROR结构化code（含真实loguru sink行为）；main三sink接线；async本地
+  短路仅调一次/不睡/不改网络计数；AccountManager门闩不重复warning；真实GlobalRiskControl.get_status
+  经build_risk_gate_export→trading_paused=true/source=global；health暂停/L0/缺失/degraded口径；
+  assess从真实文件读/缺文件not-ready。
+- 定向：新10 passed；联合r233/r233ws/r169/r49/r74 = **88 passed**（17既有warning，22.44s）。
+  前一轮r233b修复后targeted r49/r74/r85 =77 passed/仅r85 failed，证明6条r49+1条r74为证据/基线问题。
+- py_compile全部改文件 rc0；复杂度基线显式刷新 **599文件/277940 LOC**（旧277775，+165）：
+  新模块 kernel/auth_noise_filter.py43 + dashboard/trading_health_view.py48=91；
+  存量挂钩 ip_rejection_recovery+40、global_risk+19、okx_client+8、main+7=74；
+  health_routes/account_manager行数未增，超长函数未增长。基线刷新理由记入commit message。
+- 门禁：complexity PASS599/277940；architecture PASS(包21/环1)；blocking_rest PASS存量9/敏感方法41；
+  order_mutation --check PASS 65/65；dependency_guard PASS反向边0；init_residue_guard PASS违规0。
+- 最终主树全量（含实盘夹具/.env；marker `_r234_main_mutation_marker.json` start10:20:58
+  commit2bf6a13 files1449）：`_r234_main_final_regression.txt` = **1 failed, 9568 passed, 1 skipped,
+  114 warnings in 458.53s (7:38)**，rc=1；唯一失败既有基线 r85 killswitch磁盘多写者(qbot/live_runner.py)，
+  零新增失败。`py_mutation_guard check`=CLEAN（启动后零.py/基线保存）。
+- 开发worktree全量 `_r234_full_regression.txt`=13 failed,9553 passed,4 skipped：除既有r85外12条全是
+  无实盘夹具/.env环境假红（4 kill_switch授权回执/4 r84回执→worktree无.env；3 manual_override缺
+  data/manual_override_positions.json；1 r72因worktree无risk_status触skip分支且未import pytest）。
+  该结果不冒充绿；最终以带完整实盘夹具主树9568 passed/仅r85为准。
+
+四、装载边界
+- 代码已ff到主树master(2bf6a13)，运行engine仍pid12988/boot99bd8a2(r233b)直到按production-restart装载。
+- 本实现为r234a：解决高频ERROR副本/门闩日志/网络计数误伤/risk_gate与health语义；未实现所有调用方
+  自适应循环硬暂停（r234b候选），未改任何仓位/风控阈值。下一步按授权备份→stop→验证零进程→启动→
+  观察r234健康位与日志速率→按实时真实权益/仓位解除陈旧L0，结果见 `_r234_load_acceptance.out`。

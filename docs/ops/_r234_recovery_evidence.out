@@ -1,0 +1,44 @@
+【r234 前置现场：私有鉴权恢复与 r233b 在线实证】2026-12-24 10:03–10:14（Asia/Shanghai）
+
+一、恢复时间线（外部恢复白名单；本轮未改密钥、白名单、代理或人工动单）
+- 本轮 r234 开发期间，运行进程仍是 engine pid=12988 / boot 99bd8a2；启动指纹与09:03相同。
+- 09:03:27–10:03:12.469 故障窗（仅统计 pid12988 的 trading 日志）：38,951 行 / 约8.85MB；
+  INFO 3,705、WARNING 3,189、ERROR 13,009、CRITICAL 41、DEBUG 19,007。
+  其中 `WinError 10061` 278 条（09:03:32.062–09:05:23.780）、API密钥切换 40 次、
+  `HTTP 401 from` 40 条（09:05:09.615–09:58:12.068）、含50110 86 行、
+  `[OKX-auth-circuit] skip` 10,766 行（门闩短路 DEBUG）、含 auth_circuit_open 12,252 行；
+  私有 WS 登录发送12次、成功0，WS error/closed各12次。量级结构：ERROR 13,009 + WARNING 3,189 + 门闩短路DEBUG 10,766（三者不相交，合计26,964行，占该窗38,951行的69.2%），其主体是鉴权阻断及伴生失败/噪声；未逐条做语义归因，其余INFO/DEBUG仍有正常业务日志。
+- **10:03:12.470 r233b 闩锁由真实私有签名成功清除**：
+  `INFO kernel.ip_rejection_recovery:note_success:180 - [OKX-50110] 私网签名通道恢复（/api/v5/account/positions）：清零全拒熔断状态`。
+  这是09:05:33门闩开启后的首条恢复日志；其后至10:14:31日志中 HTTP401、API密钥切换、OKX-50110拒绝、auth_circuit_open 均为0。
+- 10:03:14.480 `账户权益读取已恢复（此前连续失败 236 次）`；10:03:14.847 `Ghost close backfilled from bills: XRP-USDT-SWAP 4211431936948416... pnl=-0.0541 (2 bill(s))`；
+  10:03:14.875 trade_journal `Position fully closed: XRP-USDT-SWAP gross -0.0532 fee 0.0015 net -0.0547 USDT (-1.05%) win False reason recovered_close`；
+  10:03:14.883 r228 ghost ledger delta `pnl=-0.05472340 fee=0.00152340 qty=4.0`。说明此前本地 XRP open 记录已由真实账单回填收口；本轮未改该账。
+- 10:03:16.597 启动权益基准：历史峰值909.50、当前241.77、启动回撤73.42%，按既有规则将 effective_peak 重置为当前权益以打破回撤死亡螺旋（历史peak留审计）；
+  10:03:16.599 `#354 权益基准重试成功，暂停保持：解除须运营者显式 global_resume（当前原因串='Equity baseline unavailable; trading remains paused'）`；
+  10:03:16.774 position_manager `Exchange returned empty positions, clearing 1 local records` / `Position synchronization recovered; new entries may resume`。
+- 10:03:40.923 私有 WS `login successful`；恢复后首窗口至10:14:31共1,507行：ERROR 3、WARNING 178、CRITICAL 15、INFO 446、DEBUG 865；无鉴权拒绝、无新订单/成交。
+  （恢复后 CRITICAL 15 主要为引擎初始化/告警桥已既有类目，不是白名单拒绝；后续以r234新boot复核为准。）
+
+二、恢复后实时状态（10:12–10:14 只读，恢复后）
+- risk_status 10:13:12：current_equity=241.7656375U、engine_equity=241.7656375U、effective_peak=241.76566097U、
+  current_drawdown≈0、daily_pnl≈−0.00001396U、consecutive_losses=0；但 is_paused=true、pause_reason仍为
+  `Equity baseline unavailable; trading remains paused`、pause_owner=engine:equity_baseline、pause_time=09:03:44.635611。
+  权益已真实可读，暂停仍按 #354 sticky（须显式 global_resume；不是基线不足再由本轮重复置位）。
+- kill_switch_state仍 enabled=true、enabled_by=risk_monitor:margin、triggered_at=2026-12-23T20:01:36.652116，原因仍是
+  `risk_margin value=1.0000 [UNKNOWN: 数据不可达...非实测值]`。该原始触发条件已不成立（真实保证金占用0），但本轮巡检时尚未解除。
+- risk_gate_status.json 10:12:40仍 trading_paused=false、pause_source=none、global.is_paused=false（旧代码 exporter 未读到全局暂停，r234修复点）。
+  manual_protection_status 10:12:42 ownership_check_ok=true、coverage_check_ok=true、protected_symbols=[]。
+- position_state 10:12:49：account total_equity≈241.765643U、available≈241.747435U、used_margin=0.0、unrealized=0.0、position_count=0；positions={}，
+  conditional_orders.json saved_at 10:13:13 active_orders={}、pending_orders={}、failed_orders={}（旧空态已清除）。
+- 独立只读 OKX truth probe（10:14:10，自建 OKXClient 只调用 GET account/positions/pending/algo，无写接口）：
+  ACCOUNT_OK=True；totalEq=241.47555719 USDT eqUsd 口径；USDT eq=241.7474350383、cashBal=241.7474350383、availBal=241.7474350383、frozenBal=0；
+  POSITIONS_OK=True count=0；PENDING_OK=True count=0；conditional ok count=0；move_order_stop ok count=0。
+  结论：恢复后交易所真实为 **flat、零挂单、零算法保护单**；本地 position_state也已清空；最后已知的3张XRP保护单已不再存在。
+  r233b 运行时实际履行“只有私网签名code=0才清零闩锁”，在真实恢复事件上得到在线验证；其没有重启/重载，旧pid12988继续运行至r234装载前。
+
+三、当下待办（装载 r234 后的风险动作）
+- 认证阻塞已解除；保留的安全问题是 risk_status sticky paused 与陈旧 L0 armed。
+- r234 装载后若真实权益/仓位仍如上述、risk paused=false，可按既有运营者授权解除陈旧 L0；解除前后单独留证。
+  若 risk 仍 paused则先按 operator global_resume 闭环，不直接强制写JSON。
+- 以上恢复是外部环境变化，不是助手改代理/密钥；本轮 r234 代码不进入交易决策路径、不改阈值。

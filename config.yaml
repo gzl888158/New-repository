@@ -1256,9 +1256,15 @@ focused_allocation:
   nano_equity_threshold: 500.0
   focus_strategy: auto
   focus_symbol: XRP
+  # r242（2026-12-24，交易量恢复续作）：r241 装载后 BTC/ETH 已能过 symbol 门，
+  # 但 grid 仍凭静态优先级在「双方都有近期信号」时持续占焦点（16:43–16:53
+  # ema_trend 由 single_position_limit 变为 strategy_not_focused 十余次）。
+  # 当前 EV 门 grid XRP/SUI/ARB均reject、ema_trend BTC/ETH为pass且7/14/30d均正；
+  # 故把 ema_trend 提到首位。grid 保留 enabled:auto/第二顺位，ema 超窗无信号
+  # 可自动轮换；不锁策略、不动仓位/风险/EV/成本阈值。
   strategy_priority:
-  - grid
   - ema_trend
+  - grid
   - trend
   - scalping
   - arbitrage

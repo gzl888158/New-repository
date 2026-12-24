@@ -121,8 +121,14 @@ def test_effective_leverage_from_tier_settings_capped():
 def test_focus_points_at_positive_ev_family():
     focus = _cfg()["focused_allocation"]
     # focus_strategy 许可集被 r84 闭环白名单 {auto, trend, spot_grid} 钉死，
-    # 因此用 auto + priority 首位表达“grid 优先”，而不是硬锁 grid。
+    # 用 auto + priority 首位表达当前首选，而不是硬锁策略。
+    # r242（2026-12-24）：实时 EV 门对 grid XRP/SUI/ARB 均 reject（14d 净期望为负），
+    # 而 ema_trend BTC/ETH 7d/14d/30d 均正且 EV 门 pass；r241 已补 BTC/ETH 入候选池。
+    # 旧顺序 grid 优先导致网格在只产信号、无成交时持续占据 auto 焦点，ema 信号被
+    # strategy_not_focused 拦截（r241 启动后 16:43–16:53 共十余对）。故把当前正期望的
+    # ema_trend 置首；grid 仍保留 enabled=auto/第二顺位，ema 无信号超窗后可自动轮换。
     assert focus["focus_strategy"] in ("auto", "grid")
-    assert focus["strategy_priority"][0] == "grid", "grid 必须是聚焦首选策略"
+    assert focus["strategy_priority"][:2] == ["ema_trend", "grid"], \
+        "ema_trend 必须优先于当前 EV 门拒绝的 grid，且 grid 保留第二顺位"
     assert focus["focus_symbol"] in ("XRP", "SUI")
     assert focus.get("single_position") is True

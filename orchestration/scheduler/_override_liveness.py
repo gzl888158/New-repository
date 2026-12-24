@@ -27,7 +27,11 @@ from typing import Iterable, Optional, Set
 
 from loguru import logger
 
-from kernel.manual_override_liveness import OverrideLiveness, liveness_from_config
+from kernel.manual_override_liveness import (
+    OverrideLiveness,
+    filter_positions_for_manual_liveness,
+    liveness_from_config,
+)
 
 # 配置写错（1s、0s）不许把 `/account/positions` 打成洪水；这条循环本就只需要分钟级。
 MIN_LOOP_INTERVAL_SEC = 10.0
@@ -103,7 +107,12 @@ async def liveness_loop(scheduler, *, interval: Optional[float] = None) -> None:
     logger.info(f"#129 正解A liveness loop started (interval={interval:.0f}s)")
     while True:
         try:
-            positions = await asyncio.to_thread(scheduler.okx_client.get_positions_checked)
+            raw_positions = await asyncio.to_thread(scheduler.okx_client.get_positions_checked)
+            positions = positions_for_liveness(scheduler, raw_positions)
+            if isinstance(raw_positions, list) and isinstance(positions, list) and len(raw_positions) != len(positions):
+                logger.debug(
+                    f"#129/r239 liveness忽略 {len(raw_positions) - len(positions)} 行引擎自持反向仓"
+                    "（不等于手动豁免在场）")
             receipt = tracker_for(scheduler).observe(
                 positions=positions, symbols=symbols_of(scheduler))
             if receipt.get("cannot_ask"):
@@ -127,3 +136,26 @@ def symbols_of(scheduler) -> set:
     except Exception as e:
         logger.debug(f"#129 正解A: 取豁免集合失败（本轮跳过，fail-closed）: {e}")
         return set()
+
+
+def positions_for_liveness(scheduler, positions):
+    """r239：引擎自开反向仓不算手动登记在场；无法确认归属时原样保留。"""
+    try:
+        executor = getattr(scheduler, "order_executor", None)
+        entries = getattr(executor, "_manual_override_positions", None) or {}
+        sides = {}
+        for key, val in entries.items():
+            if not isinstance(val, dict):
+                continue
+            sym = str(val.get("symbol") or str(key).split(":")[0]).strip()
+            side = str(val.get("side") or str(key).rsplit(":", 1)[-1]).strip().lower()
+            if sym and side in ("long", "short"):
+                sides.setdefault(sym, set()).add(side)
+        global_risk = getattr(scheduler, "global_risk", None)
+        provider = getattr(global_risk, "engine_book_symbols", None)
+        engine_symbols = provider() if callable(provider) else None
+        return filter_positions_for_manual_liveness(
+            positions, registered_sides=sides, engine_symbols=engine_symbols)
+    except Exception as e:
+        logger.debug(f"#129/r239: 识别引擎自持反向仓失败，保留原保护口径: {e}")
+        return positions

@@ -70,6 +70,54 @@ def inst_ids_with_position(positions: Optional[List[dict]]) -> FrozenSet[str]:
     return frozenset(present)
 
 
+def filter_positions_for_manual_liveness(positions: Optional[List[dict]],
+                                         *, registered_sides: Dict[str, Iterable[str]],
+                                         engine_symbols: Optional[Iterable[str]]) -> Optional[List[dict]]:
+    """r239：只从「手动豁免在场性」口径里排除**引擎自己的反向仓**。
+
+    实盘 ARB 案例：文件仍留有 12-20 的 manual_override ``ARB:short`` 登记；
+    引擎新开 ARB long 后，symbol 粒度 liveness 看到同 instId 有仓 → 把它重新
+    装进保护集，随后引擎自己的 SL 同步/条件单对账被 manual_override 跳过。
+
+    本函数只供 liveness 的在场性查询调用，不改变 symbol 级自动处置豁免语义：
+    - 只有引擎持仓账本（engine_symbols）明确包含该 symbol、且交易所持仓行
+      方向与该 symbol 已登记的手动方向**都不相同**时，才忽略这一行；
+    - 真正同一方向的手动仓、双向同时存在的手动仓、方向读不出、引擎账本
+      不可用（None）→ 原样保留（fail-closed，不放开保护）；
+    - positions=None / 结构异常原样传回，由 OverrideLiveness 判 cannot_ask。
+
+    残留边界：过期登记若与引擎新仓同一方向，单看交易所聚合持仓无法分离，
+    仍按旧 symbol 级保守保护，须运营者清理登记或另设更细粒度归属证据。
+    """
+    if positions is None or not registered_sides or engine_symbols is None:
+        return positions
+    owned = {str(s).strip() for s in engine_symbols if str(s).strip()}
+    if not owned:
+        return positions
+    kept: List[dict] = []
+    for row in positions:
+        if not isinstance(row, dict):
+            kept.append(row)
+            continue
+        symbol = str(row.get("instId") or "").strip()
+        sides = registered_sides.get(symbol)
+        if not sides or symbol not in owned:
+            kept.append(row)
+            continue
+        raw_side = str(row.get("posSide") or "").strip().lower()
+        side = raw_side if raw_side in ("long", "short") else None
+        if side is None and raw_side in ("", "net", "both"):
+            try:
+                value = float(row.get("pos"))
+                side = "long" if value > 0 else ("short" if value < 0 else None)
+            except (TypeError, ValueError):
+                side = None
+        if side is None or side.lower() in {str(s).lower() for s in sides}:
+            kept.append(row)
+        # else: engine-owned row of an unregistered side -> not manual presence
+    return kept
+
+
 class OverrideLiveness:
     """按在场证据维护「哪些豁免 symbol 可以判为已失效」。"""
 

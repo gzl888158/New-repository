@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from data.fill_ledger import AuthoritativeFillLedger
+from data.ledger_snapshots import LedgerSnapshotStore
 from data.sqlite_storage import SQLiteStorage
 from data.trade_journal import TradeJournal
 
@@ -128,7 +129,7 @@ def test_w4_evidence_totals_corroborated_by_independent_bills():
 def test_w4_candidate_apply_is_atomic_verified_idempotent_and_rollbackable(tmp_path):
     mod = _load_script()
     db = tmp_path / "candidate.db"
-    _seed_initial(db)
+    cfg = _seed_initial(db)
     before = _state_counts(db)
     assert before["ledger"] == 2 and before["unresolved"] == 1
     assert before["snapshots"] == 0
@@ -156,6 +157,10 @@ def test_w4_candidate_apply_is_atomic_verified_idempotent_and_rollbackable(tmp_p
     assert after["trade"][2] == pytest.approx(0.0026150470281520745)
     assert after["trade"][3] == "stop_loss"
     assert after["trade"][4:] == (0.0, 0.0, 0.0)
+    loaded = LedgerSnapshotStore(SQLiteStorage(cfg)).load(RID)
+    assert loaded is not None and loaded.is_terminal()
+    assert loaded.snapshot_hash == result["snapshot_hash"]
+    assert loaded.realized_pnl_usdt == pytest.approx(0.014524285)
 
     c = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
     try:

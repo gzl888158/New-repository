@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-24T18:32:10",
+  "generated_at": "2026-12-24T18:40:47",
   "func_soft_limit": 150,
   "file_count": 602,
-  "total_loc": 279641,
+  "total_loc": 279650,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -314,7 +314,7 @@
     "execution/order_executor/_order_placement.py": 411,
     "execution/order_executor/_order_tracking.py": 1042,
     "execution/order_executor/_partial_fill.py": 472,
-    "execution/order_executor/_position_eviction.py": 798,
+    "execution/order_executor/_position_eviction.py": 807,
     "execution/order_executor/_post_only_requote.py": 223,
     "execution/order_executor/_post_order_ops.py": 267,
     "execution/order_executor/_reconciliation.py": 713,

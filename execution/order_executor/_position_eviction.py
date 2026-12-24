@@ -495,14 +495,23 @@ class PositionEvictionMixin:
 
             # 4. 清理trade_journal中的open持仓
             journal_cleaned = False
-            if self._trade_journal and symbol in self._trade_journal._open_positions:
+            journal = self._trade_journal
+            if journal and symbol in journal._open_positions:
                 # r245: use the journal helper so a closed_unsettled lifecycle
                 # snapshot is persisted before the in-memory snapshot is removed.
-                self._trade_journal.mark_position_closed(
-                    symbol, strategy_name, reason="orphaned_cleanup")
-                self._trade_journal._open_positions.pop(symbol, None)
-                journal_cleaned = True
-                logger.info(f"Cleaned trade_journal position: {symbol}")
+                # Legacy lightweight journal test doubles may not implement it;
+                # cleanup/event delivery must still complete (fail-open for the
+                # auxiliary snapshot, never leave the original open entry stuck).
+                marker = getattr(journal, "mark_position_closed", None)
+                if callable(marker):
+                    try:
+                        marker(symbol, strategy_name, reason="orphaned_cleanup")
+                    except Exception as exc:
+                        logger.warning(f"r245 cleanup snapshot skipped for {symbol}: {exc}")
+                journal._open_positions.pop(symbol, None)
+                journal_cleaned = symbol not in journal._open_positions
+                if journal_cleaned:
+                    logger.info(f"Cleaned trade_journal position: {symbol}")
 
             # 5. P1-6: 对账漂移事件化（账本 open 记录 vs 交易所持仓不一致），供事件溯源与漂移统计
             if cleaned_record_ids or journal_cleaned:

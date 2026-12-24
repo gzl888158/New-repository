@@ -8,6 +8,7 @@ import json
 import os
 
 from kernel.pause_state import derive_pause_state
+from dashboard.health_freshness import assess_risk_snapshot_freshness
 
 
 def _load_json_object(path):
@@ -41,8 +42,18 @@ def derive_trading_health(gate_status, kill_switch_state):
     }
 
 
-def assess_trading_health(data_dir):
+def assess_trading_health(data_dir, now=None):
     """Read risk snapshots from data_dir and return the additive health fields."""
     gate_status = _load_json_object(os.path.join(data_dir, "risk_gate_status.json"))
     kill_state = _load_json_object(os.path.join(data_dir, "kill_switch_state.json"))
-    return derive_trading_health(gate_status, kill_state)
+    boot = _load_json_object(os.path.join(data_dir, "boot_fingerprint.json"))
+    heartbeat = _load_json_object(os.path.join(data_dir, "heartbeat.json"))
+    result = derive_trading_health(gate_status, kill_state)
+    freshness = assess_risk_snapshot_freshness(gate_status, boot, heartbeat, now=now)
+    result.update(freshness)
+    if freshness["risk_state_fresh"] is not True:
+        result["trading_ready"] = False
+        result["trading_ready_reason"] = freshness["risk_state_reason"]
+    else:
+        result["trading_ready_reason"] = None if result["trading_ready"] else "risk_gate_or_kill_switch_not_ready"
+    return result

@@ -56,6 +56,14 @@
   heartbeat pid18492 running，uptime≈300s，positions={}，conditional active0。
 - 结论：**r236+r237装载验收PASS**。先前12:28 L0解除与health degraded→ok已在正常运营者令牌路径下完成；
   当前稳定交易观察窗继续。
+- **延长观察（13:12:54–13:15:56，13 samples ×15s，`_r238_load_observation_ext.out`）**：
+  13/13样本 http=ok/engine=healthy/ready=true/paused=false/kill=false/fresh=true/restart=0，
+  hb_age 1–7s，risk_eq≈241.7655355–241.7655420U，pos0/cond0，orders仍18570 maxcreate12:00:10，
+  boot2125f5d/pid18492/dirty0。累计从新boot13:05:12至13:15:56约10分44秒；gate时间持续约30s推进
+  （13:12:35→13:13:05→13:13:35→…→13:15:35），独立循环稳态刷新成立；全程日志仍
+  HTTP401/50110/auth_circuit_open/NETWORK-DOWN=0，TimeoutError累计仍为先前5次未新增。
+  独立观测某次读gate恰逢原子替换短暂读空（13:15:26），同刻health仍fresh true，下一拍恢复；仅为只读采样竞争，
+  不影响health的原子读/健康输出。
 
 六、回滚/边界
 - 如新boot后续异常，代码回滚目标为上一稳定 **682c030**（r235），数据库/状态恢复本轮备份；

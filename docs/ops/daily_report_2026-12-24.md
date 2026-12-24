@@ -298,6 +298,7 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 - **r237实测**：13:05:34.927日志 RiskGate export loop started；新boot gate时间戳：13:06:35.262→13:07:05.270→13:07:35.270→13:07:45.142(auto兼容额外写)→13:08:05.306→13:08:35.328→13:08:47.546→13:09:05.334→13:09:35.338→13:10:05.326；独立任务每约30s稳定写，相邻最大间隔≤30s，gate age观察窗8.27–29.59s，远小于180s。
 - 观察窗13:07:33–13:10:04共16样本×10s：16/16 HTTP status=ok/trading_engine=healthy/readytrue/killfalse/fresh=true/restart0/hb age0–10s；risk_eq≈241.76552U恒稳、risk_paused=false；pos_count0、cond_active0、orders仍18570且max_create=12:00:10（新boot后0订单）、trades363无新成交。13:10:08/23复核同健康；uptime≈300s。
 - 新boot13:05:06–13:10:02日志：RiskGate export loop started1、TimeoutError5（孤立偶发，未持续、未使health降级）；HTTP401/50110/auth_circuit_open/NETWORK-DOWN均0。装载验收PASS，未回滚。
+- **延长观察13:12:54–13:15:56（13样本×15s，`_r238_load_observation_ext.out`）**：13/13 http=ok/ready=true/paused=false/kill=false/fresh=true/restart0，hb_age1–7s，risk_eq≈241.7655355–241.7655420U，pos0/cond0，orders仍18570 maxcreate12:00:10，boot2125f5d/pid18492/dirty0；gate约每30s持续推进（13:12:35→13:13:05→…→13:15:35），全程HTTP401/50110/auth_circuit_open/NETWORK-DOWN仍0，TimeoutError累计5未新增。新boot至13:15:56约10分44秒稳定；一次独立采样恰逢gate原子替换短暂读空但health同刻仍fresh true，下一拍恢复，不影响公开健康输出。
 
 #### 五、改动/证据
 - 环境操作：mihomo GLOBAL由2x日本-2改为台湾2；12:28 L0按token解除；执行维护停启装载r236+r237。代码/文档HEAD=2125f5d启动时clean；未改业务阈值/策略/config/密钥。

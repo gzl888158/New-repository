@@ -1,4 +1,4 @@
-﻿
+
 # 运维处置留痕（Ops Action Ledger）
 
 > 依据 `docs/ops_agent_charter.md` 第 5.3 节：P0/P1 保护性动作须行动前留痕、行动后单独告警，且默认分批减仓。
@@ -3783,3 +3783,12 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 
 
 ## 2026-12-23 00:41 r219+r220启动PASS：bootfc7efdf/pid15164/treecleantrue，r219真实shadow记录已落盘（BTC/ETH ema_trend long focus拒2条）；r220生产白名单回填已验；risk≈221.739435U flat健康
+
+## 2026-12-24 18:08 r245 完整账本修复专项立项（docs-only，终态快照/权威成交缺腿/重复重放/隔离恢复四域；恢复验收前不上线）
+- **授权与边界**：用户「立完整账本修复专项，覆盖终态快照、权威成交缺腿、重复重放与隔离恢复后再上线」。本轮仅立项、只读取证和追加文档：未改代码/配置/密钥/代理/data交易状态/隔离状态，未调交易所写接口、未stop/start/重启（运行仍r243/pid6940），未采用r240未提交草案。立项书 `docs/ops/_r245_ledger_complete_remediation_project.md`，基线证据 `docs/ops/_r245_ledger_complete_baseline.out`；日报18:08条目同步。
+- **只读基线（18:05:28，mode=ro quick_check ok）**：ledger 8行全records_synced；未解决隔离仅id2 ARB ghost `ghost:4214046094093168641:journal_snapshot_missing`（claim_key空，resolved=0）。ARB record仍closed/ghost_close但qty11/pnl0.014342125/fees0.004974935；trades qty52/pnl_usdt0.013466866/fees0.002785715/stop_loss（估算终态，不采为权威）；ledger出口仅两条21+20=41币（gross0.01654/fee0.002197875），最后动态止损ord4214101882899771393在orders.db filled11币但ledger0行；41+11=52证实“终态快照删除+最后腿缺账”。最后腿金额未反推，W4须重新拉OKX权威fills/bills并固化。
+- **W1终态快照**：新增按record/trade id持久化lifecycle snapshot（closed qty/剩余0/entry fee/exit fees/realized net/exit price/reason/revision/hash）；全平先快照→投影→删内存，所有全平入口统一helper；ghost按id读终态，已覆盖账单零增量，新symbol周期不得复用旧快照。r240仅同步records、不留快照，不够。
+- **W2权威成交完整性**：algo/order_tracking/ghost统一claim入口；事实identity优先交易所tradeId/billId，取消仅symbol+ordId判重（会吞同单多fill）；聚合与明细须显式等价覆盖不可相加；加订单/生命周期成交完整性对账（交易所累计 vs ledger vs 两投影）、入口审计；entry fee一并校验只计一次。
+- **W3重复重放**：明确pending→journal_applied→records_synced/quarantined；SQLite CAS/revision/lease+attempts；ghost组级持久化plan（总delta/before/expected），崩溃恢复按DB实际证明已应用/未应用/歧义，停止60s后无脑orphan隔离；quarantine仅显式恢复器+证据可关。补同输入10次/并发8/提交边界崩溃重启/混合组/旧8行兼容测试。
+- **W4隔离恢复**：id2仅白名单case；备份+冻结→只读取OKX三腿权威证据→候选副本重建完整终态和三腿账并对平→二次干跑零diff→expected-state CAS单事务应用→独立verifier；缺证据/前提变即拒绝保持unresolved；含中断续跑/回滚演练。禁止直接resolved=1/删隔离/估算补金额。
+- **W5上线门禁（当前HOLD）**：W1–W4分别提交/单测/定向/门禁/全量零新增红；候选恢复双干跑通过；停栈维护窗内迁移+验证boot/tree_clean/健康/保护单；加载后至少30min观察；新自然fill逐腿对平、outbox多轮零增量；异常自动回退代码+DB备份。本次不执行装载、恢复、重启，运行口径PnL/胜率继续标“账本不完整”。

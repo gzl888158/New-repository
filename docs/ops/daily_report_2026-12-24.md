@@ -520,3 +520,30 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 1. 继续等待XRP按TP/SL自然退出（不人工干预）；空仓后立即核对r243的ema_trend订单是否从allocation1.0继续穿透EV/成本/churn/风险门并形成真实成交，记录滑点/费用/账本完整性。
 2. 代理保持当前稳定出口观察，超时是否再突发；不再新增工具变更。
 3. r240账本完整闭环仍待专项：不要上线仅补records同步的半成品；对账金额仍以权威账单/未解决隔离为准。
+
+---
+
+## 18:08 r245 完整账本修复专项立项：终态快照／权威成交缺腿／重复重放／隔离恢复四域闭合前不上线
+
+### 【每日巡检日报】2026-12-24（专项立项，18:08 快照）
+
+#### 一、立项结论与边界
+- 用户指令「立完整账本修复专项，覆盖终态快照、权威成交缺腿、重复重放与隔离恢复后再上线」。本轮**仅立项（docs-only）并固化只读基线**：未改代码/配置/数据金额/隔离状态，未调用交易所写接口，未执行stop/start、未重启（运行仍r243 pid6940），未采用r240半成品草案。正式立项书：`docs/ops/_r245_ledger_complete_remediation_project.md`；基线：`docs/ops/_r245_ledger_complete_baseline.out`。
+- **“修好”的四条件**：①全平前持久化按record id可恢复的终态快照；②所有影响生命周期的权威成交（含最后1.1张动态止损、同ordId多笔fill）被ledger覆盖，金额只取OKX fills/bills；③重复/并发/崩溃重放恰一次，不把同ordId不同fill误去重；④隔离id2只在权威证据齐全、候选副本三账对平、备份/白名单事务/独立复核通过后关闭。四域全过且W5门禁全绿前，**上线门禁保持HOLD**；运行口径PnL/胜率继续标“账本不完整”。
+
+#### 二、只读基线（18:05:28，trading.db `mode=ro`；quick_check=ok）
+- `authoritative_fill_ledger`合计8行全为`records_synced`；未解决隔离仅`ledger_quarantine id=2`（ARB ghost_bill，`ghost:4214046094093168641:journal_snapshot_missing`，claim_key为空，resolved=0）；id1为历史已解决。
+- ARB生命周期`4214046094093168641`：`trade_records`仍status=closed/exit_reason=ghost_close但quantity=11、pnl=0.014342125、fees=0.004974935（前两腿累计＋剩余量中间口径）；`trades`为quantity=52、pnl_usdt=0.013466866、fees=0.002785715、exit_reason=stop_loss（带估算最后腿，不能当权威）；ledger仅两条ARB出口：ord`4214050069555163137` 21币（gross0.00294/fee0.001122975）＋ord`4214057955651989505` 20币（gross0.0136/fee0.0010749），合计41币、gross0.01654、fee0.002197875。最后动态止损ord`4214101882899771393`在orders.db为filled 11币，但ledger对应行=0。41+records余11=52与trades.quantity对上，证实是“终态快照被删＋最后出口未入权威账本”，不能将11当最终平仓量。
+- 事故时点（日志）：14:07:04.675普通估算路径先`Position fully closed`并删`_open_positions[ARB]`；14:07:09.187 order_tracking才处理filled并报no matching position；14:07:19/14:07:40/14:08:00 ghost三次因`journal_snapshot_missing`隔离且未写金额。最后腿权威金额**未据本地估算或trades差额反推**，须W4重新拉取交易所fills/bills固化。
+
+#### 三、专项覆盖（详见立项书 W1–W5）
+- **W1终态快照**：新增持久化lifecycle snapshot（按record/trade id，含closed qty/剩余0/entry fee/exit fees/realized net/exit price/reason/revision/hash），全平先快照后投影再删内存；ghost按id读终态，已覆盖账单仅零增量，不按symbol猜、不让新生命周期复用旧快照。
+- **W2权威成交完整性**：统一algo/order_tracking/ghost入口，以交易所tradeId/billId等事实作为identity，**取消仅凭symbol+ordId判重**；区分聚合事实与明细并做等价覆盖，不做加总；加订单/生命周期完整性对账器，把交易所累计成交 vs ledger vs 两表缺口显式暴露并补账/隔离；入仓费用一并校验只计一次。
+- **W3重复重放**：明确pending→journal_applied→records_synced/quarantined状态机；DB CAS/lease与attempts；ghost组级持久化plan（总delta、before/expected、revision），恢复时按DB实际状态证明已应用/未应用/歧义，禁止60s后无脑orphan隔离或半组重复；quarantine仅显式恢复器可关并留证据。
+- **W4隔离恢复**：对id2只做白名单case；先备份+冻结、只读取OKX权威三腿账单/成交并脱敏固化；在候选副本重建完整终态与三腿账，逐项对平且二次干跑零diff；expected-state CAS单事务应用后独立verifier；缺证据/前提变化即拒绝并保持unresolved；含中断续跑和回滚演练。禁止直接改resolved、删除隔离、只跑r240 records同步。
+- **W5上线门禁**：W1–W4各自独立提交/测试/门禁；全量回归零新增红；候选恢复双干跑通过+生产备份hash/integrity；停栈维护窗内才执行迁移/恢复，加载后核boot/tree_clean/health/保护单，至少30min观察；新自然成交须逐腿三方对平、outbox多次零增量；任一异常自动回退代码+DB备份。
+
+#### 四、排期与验收
+- 实施顺序：W0立项（本轮）→W1快照→W2权威事实/缺腿→W3幂等/组计划→W4 ARB白名单恢复干跑→W5恢复验收后上线观察。各批独立提交和回滚点；若W2范围膨胀可拆W2a/W2b，但缺腿未闭环不得宣称完整账本修复完成。
+- 测试矩阵已写入立项书第5节：终态快照（重启/同symbol新周期/旧closed无快照fail-closed）、事故三腿及同ordId多fill/聚合明细等价、重复10次+并发8+各提交边界崩溃重启、隔离恢复缺证据/状态篡改/中断/回滚。金额仅容差校验，不容许用容差掩盖缺腿。
+- 当前状态：**已立项、待W1开工；上线门禁HOLD**。本轮只读巡检/文档动作，无代码/配置/金额/重启变更；r245 watch文件由既有监控继续只读采集，不属于本轮修改。

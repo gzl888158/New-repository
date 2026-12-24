@@ -1,0 +1,52 @@
+【r245 完整账本修复专项：只读基线证据】
+CAPTURED_AT 2026-12-24 18:05:28 +08:00
+METHOD trading.db 与 orders.db 均用 sqlite3 URI mode=ro 打开；未写业务表、未调用交易所写接口、未改运行进程。
+SOURCE data/trading.db ; data/orders.db ; trading_2026-12-24.log（14:06:50–14:08:12 事故窗）
+TRADING_QUICK_CHECK ok
+
+[A] ledger 总览
+authoritative_fill_ledger by status: records_synced=8（无 pending/journal_applied/quarantined 行）
+ledger_quarantine:
+  id=1 resolved=1 source=order_tracking symbol=XRP-USDT-SWAP claim_key=okx_fill:4211407189011312641:978373401 reason=post_apply_state_mismatch（历史已解决）
+  id=2 resolved=0 source=ghost_bill symbol=ARB-USDT-SWAP claim_key='' quarantine_key=ghost:4214046094093168641:journal_snapshot_missing reason=journal_snapshot_missing
+  detail(id2)="ARB-USDT-SWAP no snapshot"
+
+[B] ARB 事故生命周期 4214046094093168641
+trade_records:
+  id=4214046094093168641 symbol=ARB-USDT-SWAP strategy=trend side=long status=closed
+  quantity=11.0 price=0.10687 filled_price=0.10681 leverage=2 margin=2.77862
+  pnl=0.014342125000000028 pnl_percent=0.5161600002879136
+  fees=0.004974935 exit_reason=ghost_close close_time=2026-12-24 14:08:11.818926
+trades:
+  trade_id=4214046094093168641 symbol=ARB-USDT-SWAP strategy=trend direction=long
+  entry_price=0.10681 exit_price=0.10688 quantity=52.0 leverage=2
+  pnl_usdt=0.013466866000000036 pnl_pct=0.0006553693474393841 win=1
+  fees=0.002785715 exit_reason=stop_loss exit_time=2026-12-24T14:07:04.671640
+
+[C] 权威账本中该生命周期已应用的出口腿（仅 2 条）
+1. claim_key=okx_fill:4214050069555165137:410797269
+   source=order_tracking status=records_synced ord_id=4214050069555163137 trade_id=410797269
+   coin_qty=21.0 px=0.10695 gross_pnl=0.00294 fee=0.001122975
+   applied_qty=21.0 applied_gross=0.002940000000000026
+   applied_fee=0.001122975 applied_pnl=0.001817025000000026
+2. claim_key=okx_fill:4214057955651989505:410798463
+   source=algo status=records_synced ord_id=4214057955651989505 trade_id=410798463
+   coin_qty=20.0 px=0.10749 gross_pnl=0.0136 fee=0.0010749
+   applied_qty=20.0 applied_gross=0.013600000000000001
+   applied_fee=0.0010749 applied_pnl=0.0125251
+ledger applied sums for trade: qty=41.0 gross=0.01654 fee=0.002197875 n=2
+ledger rows for final order 4214101882899771393: 0
+
+[D] orders.db 中相关直接订单（只读；本地记录不是财务权威）
+4214046094093168641 ARB-USDT-SWAP buy limit  filled_quantity=52.0 quantity=52.0 status=filled strategy=trend
+4214050069555163137 ARB-USDT-SWAP sell market filled_quantity=21.0 quantity=20.8 status=filled strategy=trend
+4214101882899771393 ARB-USDT-SWAP sell market order_type=market filled_quantity=11.0 quantity=11.0 status=filled strategy=trend
+  raw_json signal_type=dynamic_initial_stop reduce_only=true close_position=true created 14:06:58.924962
+  （代码/日志事实：14:07:02.321 Order executed；14:07:04.675 Journal Position fully closed；14:07:09.187 order_tracking 才处理到 filled 且 no matching position；14:07:19.820 / 14:07:40.978 / 14:08:00.725 ghost quarantine journal_snapshot_missing。）
+  （另一条出口腿 4214057955651989505 经 algo 条件单路径记账，不在 orders.db 直连 exchange_order_id 的三行结果中；其权威账本行见 [C]。）
+
+[E] 对账含义（本证据不作金额修复）
+- 当前 ledger 只覆盖前两条出口腿 21+20=41 币；最后一条出口订单在 orders.db 为 filled 11 币，但 ledger 无对应行。
+- trade_records 的 pnl=0.014342125 正好是前两条已应用腿净额 0.001817025+0.0125251；fees=0.004974935 = 入场父订单/已记 entry_fee 0.00277706 + ledger 两腿 fee 0.002197875。它是“两只腿累计 + 剩余 11 币 open 量”的中间口径，不是终态口径。
+- trades.quantity=52 与 ledger 41 + records.remaining 11 对上；trades.pnl_usdt=0.013466866 与 records.pnl=0.014342125 相差 -0.000875259，trades.fees=0.002785715 与 records.fees=0.004974935 口径不同（仅 exit vs entry+exit），不能据此把最后一条金额认定成任一数。
+- 本专项未调用 OKX 私有接口取最后一条账单/成交原始行；W4 必须用交易所 fills/bills 固化后再生成恢复计划。基线期间隔离 id2 resolved=0、生产账本未改。

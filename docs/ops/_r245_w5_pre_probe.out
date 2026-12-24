@@ -1,0 +1,14 @@
+PROBE_AT 2026-12-24 18:50:22
+LOCAL_HEALTH {"status": null, "trading_ready": null, "trading_paused": null, "kill_switch_enabled": null, "last_update": null}
+LOCAL_POS {"XRP-USDT-SWAP:long": ["XRP-USDT-SWAP", "long", 0.05, 0.7929, 0.789, "trend"]} saved=None
+LOCAL_COND [('4214400507378905089', 'take_profit', 3.0, None, 'live'), ('4214406818799792133', 'stop_loss', 5.0, None, 'live')] saved=2026-12-24T18:50:06.079269
+LOCAL_GATE {"trading_paused": false, "pause_source": "none", "global": {"is_paused": false, "pause_reason": null, "pause_owner": "unknown:no_reason", "pause_time": null, "reset_required": false, "resume_receipt_if_requested": "rejected:not_paused"}}
+HEALTH {"status": "ok", "trading_engine": "healthy", "trading_ready": true, "trading_paused": false, "kill_switch_enabled": false, "risk_state_fresh": true, "restart_count": 0}
+ACCOUNT_OK True
+ACCOUNT {"totalEq": "241.51934718732176", "usdt_eq": "241.73781361326516", "avail": "239.77456361326517", "frozen": "1.96325", "upl": "-0.0190000000000001"}
+POSITIONS_OK True count=1
+POSITION {"instId": "XRP-USDT-SWAP", "posSide": "long", "pos": "0.05", "avgPx": "0.7929", "upl": "-0.0190000000000001", "margin": "1.98225", "mgnMode": "isolated", "leverage": null}
+PENDING 0 []
+CONDITIONAL 2
+ALGO {"instId": "XRP-USDT-SWAP", "algoId": "4214406818799792133", "side": "sell", "posSide": "net", "sz": "0.05", "slTriggerPx": "0.7815", "tpTriggerPx": "", "state": "live"}
+ALGO {"instId": "XRP-USDT-SWAP", "algoId": "4214400507378905089", "side": "sell", "posSide": "net", "sz": "0.03", "slTriggerPx": "", "tpTriggerPx": "0.8249", "state": "live"}

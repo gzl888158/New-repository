@@ -1,0 +1,61 @@
+【r245 W5 生产恢复/装载/观察验收报告（IN_PROGRESS）】
+开始 2026-12-24 18:50:22；写入时观察窗仍在进行；最终状态以本文件末尾 OBSERVATION_FINAL 为准。
+
+[A] 上线门禁复核（W1–W4已完成）
+- 正式主树全量回归 main@35eb463：1 failed（仅既有r85 kill switch disk proof）/9624 passed/1 skipped/89 warnings/457.72s；24个r245新测全过、零新增红。
+  证据 docs/ops/_r245_main_full_regression.txt/.rc.txt。
+- 静态门禁 docs/ops/_r245_gates_final.txt：complexity PASS 602files/279650LOC；architecture PASS 21包/环1；
+  blocking_rest PASS 存量9/敏感41；dependency 0；init residue0；order_mutation_audit PASS65。
+- W4离线候选双跑：dry ready_for_apply；apply recovered；replay already_recovered且整库sha不变；无 unresolved/非终态；
+  docs/ops/_r245_w4_arb_candidate_proof.out + _w4_candidate_*.out。
+- 主树工作树clean，HEAD=20a5354（包含35eb463生产代码+后续docs/test期望）；运行前旧栈r243 pid6940（boot501ff34）。
+
+[B] Pre-probe（18:50:22，独立只读OKXClient + health API + local JSON）
+- HTTP health: status=ok/trading_engine=healthy/trading_ready=true/trading_paused=false/kill_switch=false/risk_state_fresh=true/restart_count=0。
+- OKX account: ACCOUNT_OK；totalEq=241.51934718732176；USDT eq=241.73781361326516 avail=239.77456361326517 frozen=1.96325 upl=-0.0190000000000001。
+- POSITIONS_OK count1：XRP-USDT-SWAP long pos0.05 avgPx0.7929 margin1.98225 isolated，upl-0.0190000000000001。PENDING=0。
+- conditional2均live：SL algoId4214406818799792133 sell sz0.05 slTriggerPx0.7815 state live；
+  TP algoId4214400507378905089 sell sz0.03 tpTriggerPx0.8249 state live。local position_state1、active cond2；同只读OKXClient成功读取账户/仓位/挂单/条件单。
+- 与18:20:27–18:34:45代理超时所致L0 UNKNOWN自锁已恢复无关：该事件由独立操作在18:34:45解除，本pre-probe确认health ok/readytrue/killfalse后进入维护。未人工动仓/改阈值/密钥/代理。
+- 证据 docs/ops/_r245_w5_pre_probe.out。
+
+[C] 备份（18:50:38，停栈前在线SQLite backup）
+- trading_pre_r245_apply_20261224_185038.db bytes137039872 quick_check=ok tables35 sha256=718c6ba3a439e83acc232eefbf1179c31a0f8c1776d4b798ecd19f1f29808952
+- orders_pre_r245_apply_20261224_185038.db bytes28168192 quick_check=ok tables1 sha256=a6249d602e8d892205949c177a11bc354443c091eeb7d84d15bdf18378f655da
+- state备份：conditional_orders/kill_switch_state/risk_status/risk_gate_status/position_state/manual_override_positions/pause_journal.jsonl (.bak)；config_pre_r245_apply_20261224_185038.yaml sha256=2644c3908e2c65a52df7a8537140d09a19910dd55ba88d46e83c6c5f4abb86f8。
+- 证据 docs/ops/_r245_w5_backup.out。
+
+[D] Stop（18:50:44）
+- .venv/Scripts/python.exe stop.py rc0；[0/4]在途单普查0笔；通知6个栈进程退出，全部退出；app.lock/heartbeat/startup_status清理；8080已释放；
+  只余外部只读watch（_r241_watch.py）进程，不是栈进程。证据 docs/ops/_r245_w5_stop.out。
+
+[E] 生产恢复（18:50:57，停栈后维护窗）
+- 同W4脚本：scripts/ops/r245_recover_arb_4214046094093168641.py --db data/trading.db --apply --backup-dir backups
+  --evidence docs/ops/_r245_w4_arb_authoritative_fills.json
+  --evidence-ref docs/ops/_r245_w4_arb_candidate_apply.out --report root/_r245_w5_recovery_apply.out。
+  脚本自动先SQLite backup：backups/trading_pre_r245_w4_recovery_20261224_185057.db bytes137039872 sha256=718c6ba3...29808952（与停前备份一致）。
+- APPLY_RC=0；status=recovered/changed=true；quick_check ok；changed_tables仅6个白名单表；unrelated_tables_unchanged=31。
+- final claim_key=okx_fill:4214101882899771393:410818590，source fills，status records_synced；terminal snapshot_hash=647672737395927beeb9aabee9798ddcd79f3e1e753452de2e1dbc34b06f160e。
+- 生产DB apply后文件sha256=658200e5a2c3c100a3e64dda59bec06b1aa4b343338e7ed6b8b7fec795e833ac。
+  独立sqlite只读复核：ledger出口聚合 n=3,qty=52,gross=.01731,fee=.002785715；unresolved_quarantine=0；nonterminal_ledger=0；
+  trade_records closed/qty52/pnl.014524285/pnl_percent.5227157725777544/fees.005562775/exit_reason stop_loss/filled_price.10688/close_time 2026-12-24 14:07:04.671640；
+  trades pnl_usdt.014524285/pnl.0026150470281520745/fees.002785715/gross.01731/slippage=funding=spread=0/exit_reason stop_loss；
+  id2 resolved=1/resolution_code W4_AUTHORITATIVE_RECOVERY/resolution_ref docs/ops/_r245_w4_arb_candidate_apply.out。
+- Replay：再次--apply --no-backup返回already_recovered/changed=false，DB前后sha仍658200e5...e833ac（整库字节零变化）。
+  证据 docs/ops/_r245_w5_recovery_apply.out、_r245_w5_recovery_replay.out。
+
+[F] 新代码装载（18:51:25–18:53:09）
+- 以 OKXQT_SHADOW_MIRROR=off Hidden启动 start.py（launcher pid588）；boot fingerprint：commit20a5354/pid21716/recorded18:51:34/tree_clean=true/dirty_count0/dirty_py[]/config_dirty[]。
+- 启动约4s时engine已healthy/hb2但risk_state仍pre_boot_snapshot，health degraded ready=False（符合首gate前预期，未当验收）；
+  18:53:09首个新risk snapshot落盘：health status=ok/engine healthy/trading_ready=true/trading_paused=false/kill_switch=false/risk_state_fresh=true/restart0。
+- 加载后独立只读DB：ledger stats records_synced=9,unresolved=0；ARB record/trade/ledger/snapshot全部与apply验收一致；SNAP_ROWS=1,PLANS=0,LEASES=0；ledger_quarantine id2 resolved1。
+- 日志自boot无Traceback、无新ERROR（除#486启动种子权益未可信设计内跳过等既有启动提示）；无r245 outbox loop error；未出现新隔离/非终态ledger。
+- 证据 docs/ops/_r245_w5_start.out、_r245_w5_pre_probe/w5 post-load状态（后续附最终观察）。
+
+[G] 30分钟只读观察窗
+- 开始 2026-12-24 18:53:13；interval10s；脚本root/_r245_w5_observe.py只读health/risk/position/conditional/orders/trades/ledger/日志；生产无人工下单/撤单/平仓/改阈值/密钥/代理。
+- OBSERVATION_FINAL_PENDING
+
+[H] 当前结论与回滚
+- 生产恢复与代码装载已通过，30min观察完成后才能最终签收。生产ARB生命周期已由权威三腿/等价聚合对平，ledger id2已按证据恢复；报告期间运行栈为r245新code（pid21716），旧backup可回滚。
+- 回滚：stop.py→恢复backups/trading_pre_r245_apply_20261224_185038.db（和orders/state/config对应备份）→checkout旧代码35eb463之前/501ff34等→start旧commit；回滚前保留当前证据。

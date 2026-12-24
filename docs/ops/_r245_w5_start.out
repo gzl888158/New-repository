@@ -1,0 +1,4 @@
+STARTED_AT=2026-12-24 18:51:25 LAUNCHER_PID=588
+READY_AFTER=4 s http=degraded engine=healthy ready=False paused=False kill=False hb=2 restart=0
+BOOT_FINGERPRINT=commit 20a5354 pid 21716 recorded 2026-12-24T18:51:34 tree_clean=True dirty_count=0 dirty_py=[] config_dirty=[]
+READY_FULL_AT=2026-12-24 18:53:09 http=ok engine=healthy ready=True paused=False kill=False risk_state_fresh=True restart=0 (startup_first_ready_after_risk_export)

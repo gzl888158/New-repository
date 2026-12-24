@@ -1,0 +1,8 @@
+{
+  "status": "already_recovered",
+  "changed": false,
+  "mode": "apply",
+  "db": "E:\\新建文件夹\\okx_quant_trading\\data\\trading.db",
+  "evidence": "E:\\新建文件夹\\okx_quant_trading\\docs\\ops\\_r245_w4_arb_authoritative_fills.json",
+  "evidence_sha256": "3dd46fe94ee835867c2698f04875b1f1ac640d8fab7239124af2ef613aa716ca"
+}

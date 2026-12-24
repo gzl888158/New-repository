@@ -195,3 +195,41 @@ r235 已装载运行（boot 682c030 / pid23112），实盘当前健康、flat。
 1. 保持 r235/pid23112 运行，继续等待自然成交并核对；不紧急重启。
 2. 待用户明确确认维护窗口后装载 r236（0bbf9a0），启动早期核对 `/api/health` 的 risk_state_reason/ready 变化：新gate前 degraded，gate写出后ok；若auto_recovery>180s未刷新则degraded、刷新恢复。
 3. 后续 r237 候选：r234b自适应循环硬门/调用方通用告警去重、append文件有界性专项；持续观察 proxy/API 抖动是否形成新模式。
+
+---
+
+## 12:37 r237 深化优化：risk_gate 导出独立轻量循环，避免重恢复循环拖旧导致健康抖动
+
+### 【每日巡检日报】2026-12-24（r237 阶段，12:37 快照）
+
+#### 一、结论摘要
+r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk_gate_status` 导出从重恢复循环尾部解耦为独立轻量任务（启动等多60s初始化，其后每30s），防止网络/对账等正常耗时把唯一风控状态文件拖到>180s而误触发 degraded。提交 **82be03f** 已 ff 主树；干净主树全量 **9583 passed、1 skipped、仅既有 r85 failed**，mutation CLEAN；**未重启装载，运行仍 r235/pid23112**。
+**实盘告警（P1，外部代理/出口问题复发）**：12:28:33 L0 因 `risk_margin value=1.0000 [UNKNOWN:数据不可达、按上限保守处理，非实测值]` 自动重申 armed；12:37 health=degraded/trading_ready=false/kill_switch_enabled=true（risk_paused=false，eq≈241.76555U）。12:37日志仍见出口176.34.33.65等返回50110并数次恢复/超时，属代理节点轮换到未加白出口的间歇白名单/网络不稳定；当前无持仓、无新成交，更保守安全。**不应急于强制解除L0；需先稳定代理出口/加白，再只读确认真实保证金和flat后按运营者流程处理。**
+
+#### 二、运行状态（12:37:27 只读）
+- health：HTTP200、status=**degraded**、trading_engine=healthy、trading_ready=false、trading_paused=false、kill_switch_enabled=true、pause_source=none、heartbeat_age=3s、restart_count=0、risk_state_updated_at=12:36:44；boot 仍682c030/pid23112。
+- kill_switch_state：enabled=true、triggered_at=12:28:33.514、reason 明示 risk_margin UNKNOWN=1.0(阈值0.7) emergency；enabler=risk_monitor:margin。risk_status：paused=false、equity≈241.765551U；L0是独立更保守冻结。
+- 仓位：position_state 12:36:34 positions={}；conditional active=0 saved12:37:19；orders 18570（无新于12:00:10的订单，先前7笔均rejected），trades363（无新成交），trade_records无open。12:37 auth日志多个出口50110/HTTP401与note_success交替，REST超时/持仓同步降级仍在；未人工平仓/改仓。
+
+#### 三、风控与资金
+- L0 armed（12:28:33，自动保护，非本轮新代码装载）；risk paused=false但health因L0为degraded/trading_ready=false，没有假ok。无持仓，故无裸仓/资金损失；但私有API间歇不可用，当前不能宣称风控读数实时完整。
+- 真实/缓存权益约241.76555U（risk_status 12:37:07）；无新成交/资金划转。原L0历史10:33解除已于12:28自动重新武装，原因和审计已写入kill_switch_state/告警。
+- 本轮未人工调整L0、未重试式重启、未改密钥/代理节点；只有文档/代码。
+
+#### 四、异常与问题清单（P0→P3）
+- **P0：无新增。** 无持仓、无错误方向开仓、无资金损失。
+- **P1（当前生效，外部代理/白名单间歇复发）**：12:28:33 L0因margin UNKNOWN自动armed；12:37出口176.34.33.65/其他日本自动IP间歇50110/HTTP401/Timeout，部分请求成功后又失败；health degraded/trading_ready=false。它与r228/r234相同的代理运行模式有关：日本自动每次建连出口变化，白名单并非所有出口覆盖。**需运营者把代理钉在稳定已加白出口，或将当前出口全部加白；在此之前L0保持armed是有意保护，不解除、不重启式重试。**
+- **P2（r237 已离线修复）风险快照导出节拍受重恢复循环拖累**：11:56:42→12:00:11 risk_gate 209s未刷新（auto_recovery后半段各网络/对账等待），r236会正确判stale degraded但健康引擎会抖动。r237新增独立risk_gate_export任务：初始60s、稳态30s，轻量只写内存快照，不调交易所；auto_recovery原导出保留兼容。r236+r237一起装载后正常稳定时age≤30-60s，若独立循环自身死亡则r236仍fail-closed degraded。
+- **P2/P3 既有**：r234b通用自适应硬暂停/告警抑制、append有界性、自然成交样本（当前无新成交）仍待后续；本轮r237不触及这些。
+
+#### 五、本轮改动与验证结果
+- `82be03f` fix(r237)：`orchestration/scheduler/_monitoring.py` 注册独立 `risk_gate_export` 任务并新增 `_risk_gate_export_loop`（initial60s→每30s调用既有导出，异常不杀循环）；新 `tests/unit/test_r237_risk_export_loop.py` 4例（独立多轮导出、异常继续、接线/default30、旧调用兼容）。红3failed→绿4passed；联合 r97/r169/r234/r236/clock_skew **128 passed (11.65s)**。
+- 门禁：compile PASS；complexity显式刷新 **600文件/278044 LOC**（+22：_monitoring注册+新方法；无冻结函数增长）复核 PASS；architecture/blocking_rest/dependency/init/order_mutation全部PASS。
+- 主树干净全量（先ff82be03f、后写证据，默认环境，marker起点12:28:11 commit82be03f）：**1 failed（既有r85多写者）, 9583 passed, 1 skipped, 90 warnings in 537.41s (0:08:57)**；mutation CLEAN 启动后零.py/基线保存。证据 `_r237_risk_export_loop_evidence.out`、`_r237_implementation.out`、`_r237_main_final_regression.txt`。
+- 未stop/start/重启，未改.env/密钥/代理/config/data/truth，未人工下单/撤单/划转，未push；运行仍r235/pid23112，r236/r237未装载。
+
+#### 六、下一步
+1. **运营者/系统稳定性最高优先**：处理代理自动轮换到未加白出口的问题（钉稳定出口或覆盖当前出口白名单）。L0当前armed是保护，不强行解除；当前flat无仓。
+2. 恢复稳定后只读probe核对真实保证金/权益/positions/algo；确认无UNKNOWN再按运营者授权流程解除12:28的L0并观察。
+3. 不紧急重启；待用户确认维护窗口后一并装载 r236（0bbf9a0）+r237（82be03f），观察启动期gate新鲜度、health degraded→ok与L0/暂停一致性；失败回滚到682c030。
+4. 后续 r238 候选：复核代理出口固定策略与白名单探测、通用自适应硬门、append专项；持续核对新成交样本。

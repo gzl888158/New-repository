@@ -1,0 +1,48 @@
+【r237 risk_gate 导出与重恢复循环解耦取证/实现】2026-12-24 11:56–12:28（Asia/Shanghai）
+
+一、问题：r236 的新鲜度门会正确暴露，但风险快照刷新被长循环尾部拖住
+- r235 实盘（boot682c030/pid23112）把 `_export_risk_gate_status()` 放在
+  `_auto_recovery_loop` 的最前部，之后同一次循环还要串行执行风险状态看门狗、手动保护巡检、
+  15分钟事件对账、无交易恢复检查等网络/DB工作。网络抖动时这些步骤耗时拉长。
+- 本轮实盘实证：`risk_gate_status.json` 的 last_update/mtime 为 **11:56:42**，直到
+  **12:00:11** 才再次刷新，间隔 **209秒（3分29秒）**；同一时段 heartbeat/risk_status仍在更新。
+  期间 11:56:40–12:00 日志有 HTTP401/Timeout/代理抖动、网络恢复撤单0、auto_recovery各步骤延迟；
+  引擎活跃但 gate 文件陈旧。r236（尚未装载）按180s新鲜度门会把health标degraded；提示正确，
+  但健康引擎不应只因重恢复循环正常耗时就把唯一 gate 真源拖旧导致 readiness 抖动。
+- 结论：快照导出必须有自己的轻量节拍，不应与重恢复工作同生命周期。
+
+二、r237 修复（提交 82be03f，基于 r236 master 30772ae）
+- `orchestration/scheduler/_monitoring.py`
+  * `_start_monitoring_components` 新增独立任务注册：
+    `self._register_task("risk_gate_export", self._risk_gate_export_loop())`。
+  * 新 `_risk_gate_export_loop`：先等 `risk_gate_export_initial` 默认 **60s**（与既有 r235
+    首次有效gate时机一致，让新引擎初始化真实基线/风险对象），随后无限循环：
+    调既有 `_export_risk_gate_status()` → `asyncio.sleep(_get_loop_interval("risk_gate_export",30))`；
+    单个导出异常仅 debug 记录并继续下一轮，不让循环死亡。
+  * 仅进程内读取内存状态并原子写小JSON，不调用交易所、不改交易决策/阈值/暂停逻辑；
+    auto_recovery内原有导出保留（兼容，最多冗余写同一文件）。
+  * `_get_loop_interval` CPU过载节流名单不含该轻量任务，保持实时30s；初始60s不受配置更改。
+- `scripts/complexity_baseline.json`：显式刷新 600文件 / **278044 LOC**（+22，全在
+  _monitoring.py新增注册/方法；无冻结函数长度增加）；复杂度复核 PASS。
+- 新 `tests/unit/test_r237_risk_export_loop.py` 4例：
+  1) 不运行auto_recovery也能连续多次导出；2) 首轮导出异常后循环继续；
+  3) `_start_monitoring_components`确实注册risk_gate_export且默认30s；
+  4) auto_recovery既有导出口保留兼容。
+
+三、验证（截至落盘时）
+- py_compile PASS；r237 4 passed；与 r97 blocking guard、r169 pause single-source、r234、r236、
+  clock_skew freshness 联合 **128 passed (11.65s)**。
+- 结构门禁：complexity PASS（600/278044）；architecture_metrics PASS；blocking_rest_guard PASS；
+  dependency_guard PASS；init_residue_guard PASS；order_mutation_audit --check PASS。
+- 主树干净全量（先ff到82be03f、本证据/台账尚未写，默认环境，marker起点12:28:11 commit82be03f）：
+  **1 failed（既有r85多写者）, 9583 passed, 1 skipped, 90 warnings in 537.41s (0:08:57)**；
+  零新增红。`_r237_main_final_regression.txt`；py_mutation_guard **CLEAN
+  启动后零.py/基线保存**（rc=0）。
+
+四、装载边界
+- master 已 ff 至 82be03f（代码+测试）；运行 engine 仍 r235 boot682c030 / pid23112；
+  r236、r237 均未装载。r237只是导出 cadence 改进，无资金/交易决策影响。
+- 12:28:07只读health：ok/readytrue/pausedfalse/killfalse/restart0；risk_state_updated_at=12:26:40。
+  本轮未stop/start/重启，未改.env/密钥/代理/config/data/truth，未人工动单，未push。
+- 装载后验收：r237新boot initial60s后应每约30s刷新risk_gate.last_update；即使在网络/恢复循环
+  长耗时期间，age应保持在30-60s内，不触发r236 stale_age；若30s循环自身停止，r236仍会正确degraded。

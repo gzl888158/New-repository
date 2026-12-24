@@ -1,0 +1,35 @@
+【r237 深化优化实施与验证】2026-12-24
+
+一、问题
+r236就绪门要求 risk_gate一致且新鲜<=180s。r235运行中唯一gate导出位处 _auto_recovery_loop 顶端，
+后续串行网络/对账步骤在11:56:42–12:00:11拖出209s刷新间隔；进程/心跳/risk_status仍活跃。
+若不拆分，装载r236后健康引擎会因gate被重恢复循环拖旧而出现degraded抖动；且r237独立导出失败
+仍由r236兜底，不削弱安全。
+
+二、实现（提交82be03f，基于master30772ae/r236）
+- orchestration/scheduler/_monitoring.py：
+  * _start_monitoring_components注册risk_gate_export任务，单任务与auto_recovery分离。
+  * 新 _risk_gate_export_loop：await initial=60s → while True: try _export_risk_gate_status()
+    except Exception debug → await sleep(_get_loop_interval("risk_gate_export",30))。
+    初始60s沿用r235首次有效gate时机，避免在真实风险初始化前导出假ready；稳态30s使r236
+    180s阈值有6次容错。错误仅影响本轮日志不杀循环；任务受既有task管理关闭。
+  * 保留auto_recovery原调用，不改其顺序/行为。不新增交易所网络调用、不改交易/风控决策。
+  * CPU过载节流不降频该轻量任务；配置无新键时默认初始化60/周期30s。
+- 新 tests/unit/test_r237_risk_export_loop.py 4例（独立多轮tick、异常后继续、注册/30s接线、
+  旧导出口兼容）。
+- scripts/complexity_baseline.json 显式刷新600文件/278044LOC（+22；无冻结函数增长），复核PASS。
+
+三、验证
+- compile PASS；py_mutation_guard待全量；r237 4passed；联合r97/r169/r234/r236/clock_skew
+  **128 passed（11.65s）**。
+- architecture/blocking_rest/dependency/init_residue/order_mutation/complexity 全部PASS。
+- 主树干净全量（先ff82be03f、后写docs；默认环境，marker起点12:28:11 commit82be03f）：
+  **1 failed（既有r85多写者）, 9583 passed, 1 skipped, 90 warnings in 537.41s (0:08:57)**；
+  py_mutation_guard **CLEAN 启动后零.py/基线保存**（rc=0）。
+
+四、装载边界
+- master ff至82be03f；live仍r235 boot682c030/pid23112，r236+r237均未装载。
+  r237只调整导出节奏，不触及资金/交易；未stop/start/重启，未改.env/密钥/代理/config/data/truth，
+  未人工动单，未push。
+- 建议r236+r237一起在用户确认的维护窗口装载；验收看新boot initial60s后risk_gate每30s更新，
+  自动恢复慢任务期间health不再因age>180s抖动；如导出循环自身失效，r236仍fail-closed。

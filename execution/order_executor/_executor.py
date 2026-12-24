@@ -1154,10 +1154,12 @@ class OrderExecutor(
         """缩减后复检 lot/min_notional；返回新 quantity 或 None（已拒绝）。"""
         _reduced_contracts = await asyncio.to_thread(self._round_quantity_to_lot_checked, symbol, quantity, False)
         _min_notional = await asyncio.to_thread(self._get_min_notional, symbol, price, strategy_name)
-        if _reduced_contracts <= 0 or (quantity * price) < _min_notional:
-            # r487：缩单跌破最小名义 → 抬回最小可成交量（原单已过 min_notional 校验），否则高风险时段按 40% 缩仓必然拒单
-            _reduced_contracts = await asyncio.to_thread(self._round_quantity_to_lot_checked, symbol, (_min_notional / price) if price > 0 else 0.0, True)
         new_quantity = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, _reduced_contracts) if _reduced_contracts > 0 else 0.0
+        if _reduced_contracts <= 0 or new_quantity <= 0 or (new_quantity * price) < _min_notional:
+            # r249：r487 抬回最小可成交量时必须按「lot取整后的实际下单量」判断名义；
+            # ETH实盘 0.00384263币向下取整为0.03张=0.003币，4.69U<5U，旧判据用未取整量6.00U漏判后自拒。
+            _reduced_contracts = await asyncio.to_thread(self._round_quantity_to_lot_checked, symbol, (_min_notional / price) if price > 0 else 0.0, True)
+            new_quantity = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, _reduced_contracts) if _reduced_contracts > 0 else 0.0
         if _reduced_contracts <= 0 or new_quantity <= 0 or (new_quantity * price) < _min_notional:
             logger.warning(
                 f"Post-reduction recheck rejected {symbol}: qty={new_quantity:.6f} "

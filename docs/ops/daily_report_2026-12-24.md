@@ -399,12 +399,12 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 
 ---
 
-## 17:12 r242 交易量恢复续作：auto焦点优先切到当前正期望的ema_trend，r241残留的strategy_not_focused断点已装载修复；真实新增fill仍等XRP让出单仓
+## 17:12 r242 交易量恢复续作：auto焦点优先切到当前正期望的ema_trend（后被r243证明不足：瞬时stale可触发轮换，见17:41 r243节）
 
 ### 【每日巡检日报】2026-12-24（r242 装载与观察，17:11 快照）
 
 #### 一、结论摘要
-用户「继续」。r241装载后继续观察发现残留断点：**r241确实让ema_trend的BTC/ETH过了symbol门，但静态优先级仍让grid（当前14d EV门全部reject）在双方都有近期信号时占据auto焦点，ema_trend反复被`strategy_not_focused`拒绝**。r241运行窗16:43:04–17:05:57共42条allocation_decisions：ema_trend 38条中 **22条被strategy_not_focused（allocation=0）**，grid XRP 4条反获allocation=1.0（虽也被single_position_limit拦）；r241运行窗结束仍**0新订单/0新trades**。按授权做 **r242配置级策略优先级修正**：`focused_allocation.strategy_priority` 由 `grid→ema_trend→…` 改为 **`ema_trend→grid→…`**，未改任何杠杆、名义、仓位、EV、成本、风险阈值。提交 **1f08477** 已ff主树、门禁/全量通过并装载；新boot **1f08477 / engine pid 540 / tree_clean=true**，31观察样本前6个设计内preboot degraded，后25/25 ok、0 paused、0 kill；r242后截至17:11:35共11条allocation：**ema_trend 10/10全部allocation=1.0，仅single_position_limit挡；grid XRP 1条strategy_not_focused/allocation0**。**判断：焦点错配在分配层已修复并有对照数据；但现有XRP多仓仍占唯一名额，r242上线后至观察窗末没有新成交，不能提前宣称成交量/收益已提升。**
+用户「继续」。r241装载后继续观察发现残留断点：**r241确实让ema_trend的BTC/ETH过了symbol门，但静态优先级仍让grid（当前14d EV门全部reject）在双方都有近期信号时占据auto焦点，ema_trend反复被`strategy_not_focused`拒绝**。r241运行窗16:43:04–17:05:57共42条allocation_decisions：ema_trend 38条中 **22条被strategy_not_focused（allocation=0）**，grid XRP 4条反获allocation=1.0（虽也被single_position_limit拦）；r241运行窗结束仍**0新订单/0新trades**。按授权做 **r242配置级策略优先级修正**：`focused_allocation.strategy_priority` 由 `grid→ema_trend→…` 改为 **`ema_trend→grid→…`**，未改任何杠杆、名义、仓位、EV、成本、风险阈值。提交 **1f08477** 已ff主树、门禁/全量通过并装载；新boot **1f08477 / engine pid 540 / tree_clean=true**，31观察样本前6个设计内preboot degraded，后25/25 ok、0 paused、0 kill；r242后截至17:11:35共11条allocation：**ema_trend 10/10全部allocation=1.0，仅single_position_limit挡；grid XRP 1条strategy_not_focused/allocation0**。**当时判断：焦点错配在分配层已修复并有对照数据；但现有XRP多仓仍占唯一名额，r242上线后至观察窗末没有新成交，不能提前宣称成交量/收益已提升。** **【后续更正】17:14:49起r242出现反转：两次瞬时`market regime data stale`被计入regime_gate结构拒绝，触发`ema_trend regime_gate rejections +2 → out of focus 300s`，grid重新获焦；17:11:47–17:31:55二十分钟watch仍0新单，证明单靠r242优先级不足，最终由r243修复，见下节。**
 
 #### 二、运行状态（17:11:30–17:11:39）
 - **新boot**：commit **1f08477**、engine pid **540**、recorded_at 17:06:03、tree_clean=true、dirty_count=0；wrapper21460、launcher20552/子13148、watchdog1140、dashboard18816。main HEAD=1f08477（此时尚未加本报告/证据的文档提交）。启动17:05:57起约12s就绪。
@@ -443,3 +443,44 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 - **P2 已装载并验证到分配层**：r242焦点优先修正解决了r241残留的ema_trend `strategy_not_focused` 0聚集合规；剩最后一道 `single_position_limit` 是真实XRP持有所致。当前所有ema_trend高置信信号正排队等仓位，不放宽单仓上限；待XRP按既定SL/TP/策略退出后，立即核对是否继续穿透EV/成本/churn/风险门成为真实order/fill，及后续记账闭环。
 - **P1/P2 r240仍顺延未修**：`ledger_quarantine id2`/ARB终态三方账不一致仍未解决；今日PnL与胜率仍须标“账本不完整”；不得将r242分配层改善当作收益改善。
 - **下一步（自主闭环）**：继续只读watch现有仓与R242新fill；若自然成交仍不足且焦点/单仓均非原因，再按证据处理具体下一层门（EV、成本、churn），**不盲目放宽风险/负期望策略**。回滚：若r242后续异常，回退`22302e1`（r242前，保留r241）或删r242 config block；本轮未触发回滚。
+
+---
+
+## 17:41 r243 交易量恢复续作纠偏：瞬时regime数据陈旧/网关异常不再轮换焦点；r242“已修复”被后续实盘推翻并已修根因、装载验收PASS，真实fill仍候XRP退出
+
+### 【每日巡检日报】2026-12-24（r243 纠偏与装载，17:40 快照）
+
+#### 一、结论摘要
+继续只读watch推翻了r242的阶段性乐观结论：**17:13:27、17:13:39两条ema_trend信号因代理抖动只得到 `market regime data stale; reject open signal`，r242分配器把瞬时regime_gate拒绝计入结构计数；17:14:49日志 `[FOCUS-ROTATE] ema_trend regime_gate rejections +2 → out of focus for 300s`，grid重新拿到焦点，ema_trend又出现strategy_not_focused**。所以r242静态优先序只在“ema仍被记为productive”时有效；瞬时数据故障/网关异常并不代表策略与行情结构性不匹配，却把ema踢出焦点，导致r242新窗16条allocation中4条ema又alloc0、grid重获1条alloc1.0，20分钟watch(17:11:47–17:31:55)仍0新orders/0新trades。**r243修复根因**：仅把结构性regime拒绝计入轮换，系统从 `by_strategy_reason` 的瞬时原因计数（`market regime data stale…`、`gate_error:…`）从原始regime_gate层总数中扣除；持续结构冲突仍按原阈值轮换，无任何阈值/交易逻辑放松。提交 **55c2610** 已ff主树、全量/门禁通过并装载；最终干净boot **501ff34（仅比55c2610多r242 watch证据文档）/ engine pid 6940 / tree_clean=true**。31观察样本：7个首gate前设计内degraded、24/24后段ok、0 paused/0 kill/0 dirty；r243后17:36:09–17:40:29四条allocation全部 `ema_trend/ETH/single_position_limit/allocation=1.0`，**FOCUS-ROTATE=0**，即使窗口内17:39:25出现1条regime stale（命中grid）也未触发轮换。**但XRP多仓（16:33开）至17:40:51仍由两张交易所live保护单持有，r243上线后0新单，真实新增fill与收益改善仍未被证明。** 另：r243观察窗代理明显恶化（5分钟TimeoutError 71、NETWORK-DOWN2），但健康持续ok、独立probe成功，列为P2需持续盯。
+
+#### 二、r242反转证据（独立于事后推断）
+- r242旧pid540（17:06:03–17:33停栈前）：关键日志 **17:14:49.194** `core.capital_adaptive_allocator:_rotate_regime_blocked_strategy:399 - [FOCUS-ROTATE] ema_trend regime_gate rejections +2 → out of focus for 300s`；此前17:13:27.405 BTC ema_trend、17:13:39.218 ETH ema_trend均为 `gate=regime_gate reason=market regime data stale; reject open signal`。同一时段代理日志有ProxyError(10053)、TimeoutError、get_orders_checked失败；17:13–17:17 health后段仍ok但请求抖动。
+- r242窗（17:06:03起，`_r242_evidence_summary_latest.out`截至17:21只读快照）：allocation累计16条＝ema_trend single_position_limit/allocation1.0共10条（BTC5+ETH5）、ema_trend strategy_not_focused/allocation0共4条（BTC1+ETH3）、grid XRP strategy_not_focused/allocation0 1条、grid XRP single_position_limit/allocation1.0 1条；order_attempts single_position_limit11、strategy_not_focused5、regime stale3、signal_conflict1；orders/trades新增0。**即r242在17:14:49轮换后从10/10 alloc1.0退化为ema又被strategy_not_focused，grid重新有alloc1.0；`_r242_watch.out`显示17:11:47–17:31:55约20min内持仓/订单/成交无变化（18587 orders/365 trades，最新仍16:38:03旧单），满窗自动结束。**
+- 根因在`core/capital_adaptive_allocator.py::_rotate_regime_blocked_strategy`：旧代码取 `rejections.by_strategy[strategy]['regime_gate']` 总增量，不区分结构性拒绝（如regime_gate:ema_trend@reversal…）与瞬时stale/gate_error。r242优先级正确但无法阻止瞬时错误把焦点移走；因此r243修判定口径本身，r242配置保留。
+
+#### 三、r243 修复与测试（提交55c2610，基于d49cc99）
+- `core/capital_adaptive_allocator.py`（756→772行，+16生产LOC）：新增 `_is_transient_regime_reject(reason)`（仅前缀 `market regime data stale`、`gate_error:` 归瞬时）；`_rotate_regime_blocked_strategy` 读 `by_strategy_reason[strategy]`，将瞬时原因累计从原始 `regime_gate` 层总数扣除并clamp≥0作为结构计数；基线/差分/300s窗口/阈值不改，**持续结构性regime拒绝仍照旧触发轮换**；缺失/异常统计沿用旧fallback不锁死焦点。仅改焦点轮换计数来源，不改任何开平仓、EV/成本、风控、杠杆、仓位、保证金、config参数。
+- 新`tests/unit/test_r243_regime_rotation_ignores_transient.py` **4例**：①只增长 `market regime data stale` 10次不得把ema轮换给grid；②纯结构 `regime_gate:ema_trend@reversal…` +2仍轮换到grid；③mixed：瞬时+10不轮换、结构+2才轮换；④`gate_error:proxy timeout`视同瞬时不轮换。**先红：3 failed、1 passed**（旧码把stale/gate_error当结构，错误轮换到grid；纯结构用例按设计通过）→实现后 **4 passed**。扩展定向r243+r216+r183+focus_blacklist+r177+r241 config+growth gate+r84+r140：**132 passed in12.00s**；py_compile PASS。
+- **全量（主树55c2610干净、marker17:21:08、mutation guard全程）**：**1 failed（唯一既有r85 killswitch disk proof）、9600 passed、1 skipped、90 warnings in790.89s（13:10）**；r242基线9596 passed，本轮+4新测=9600，零新增红。`_r243_main_full_regression.txt/.rc.txt`、`_r243_mutation_*.{json,txt}`，**py_mutation_guard CLEAN**。
+- **门禁**：complexity初检[A]生产LOC +16（278159→278175）、[B]allocator膨胀16；显式理由（启动/焦点修复必需过滤+回归测试）后`--update`，复核**PASS 600文件/278175 LOC**；architecture PASS包21/环1；blocking_rest PASS存量9(基线9)/敏感41；dependency PASS反边0；init_residue PASS0；order_mutation_audit --check PASS65调用点全部登记有结论。证据`_r243_red.txt`、`_r243_green.txt`、`_r243_targeted.txt`、`_r243_gates.txt`、`_r243_complexity_pre.txt`、`_r243_complexity_update.txt`。
+
+#### 四、维护装载与卫生自纠（17:34:35–17:40:53）
+- **备份17:34:35**：trading_pre_r243_apply_20261224_173435.db 136,863,744B/quick_check ok/35表；orders_pre_r243_apply_...db 28,168,192B/ok/1表；同tag状态与config快照。`_r243_backup.out`。
+- **停栈**：`stop.py` rc0，6进程退出、本项目python残留0、8080释放；停前独立probe 17:34:31 ACCOUNT_OK、XRP long pos0.05/avg0.7929/upl−0.0045、PENDING0、conditional2均live、PRIVATE_AUTH_BLOCKED=false（`_r243_preload_probe.out`）。
+- **首次启动与自纠**：17:34:47启动后读startup_status发现 `dirty_tree.clean=false, dirty_count=1, dirty_files=['docs/ops/_r242_watch.out']`（仅r242运行后新产生的证据文件未入库；dirty_py=[]、config_dirty=[]），boot指纹 tree_clean=false/pid11772/55c2610。**没有把dirty首启当验收通过**：立即提交该文档证据（`501ff34 docs(r242): archive twenty-minute post-load watch with no new fill`），再stop（rc0）并于17:35:20重新Hidden启动；当前干净boot commit **501ff34 / pid6940 / recorded17:35:26 / tree_clean=true / dirty_count0 / dirty_py[] / config_dirty[]**，运行代码与通过全量的55c2610一致仅含文档。首启仅短时存在，后续所有观察取pid6940。
+- **r243实际启动**：17:35:38 `Initial equity: 241.77...`（pid6940）；17:35:48 `RiskGate export loop started`；17:35:59日志`Recovered stop loss registration for XRP-USDT-SWAP long qty=5.0000 entry=0.7929 strategy=trend`；无fail-closed、无pause_journal site=start。`_r243_start.out`、`_r243_stop.out`、`_r243_stop_clean.out`。
+- **观察窗17:35:38–17:40:44（`_r243_load_observation.out`）**：31样本＝**7 degraded（全部17:36:48.615首gate写出前，pre_boot_snapshot；前3样本risk_eq占位0）→24 ok、0后段degraded、0 paused、0 kill、0 dirty/restart**。首gate17:36:48.615后17:36:50样本ready/ok/fresh；最终17:40:53 health=ok/healthy/readytrue/pausedfalse/killfalse/freshtrue/age4.86s/restart0。17:40:44样本risk_eq≈241.76367495U、risk_paused=false，极小回撤（r240账本隔离未修，净值仍非最终审计口径）。
+- **r243量能观测（17:35:26–17:40:49）**：allocation 4条均 `ema_trend / ETH-USDT-SWAP / allowed=false / single_position_limit / allocation=1.0`，时间17:36:09、17:37:22、17:39:10、17:40:29；order_attempts非regime：single_position_limit4、**market regime data stale 1（17:39:25 XRP-USDT-SWAP grid）**、signal_conflict1；日志FOCUS-ROTATE=0、FOCUS-STARVE=0、symbol_not_focused=0、strategy_not_focused=0，EVGATE/TradeCostAnalyzer BLOCKED/Order executed均0。**r243后即使遇到1条瞬时stale也没有任何焦点旋转；ema_trend仍被记为焦点、4次进入allocation=1.0（仍被XRP单仓合法挡住）。** 注：本窗stale落在grid信号而非ema信号，r243对ema瞬时stale的精确路径由新单测覆盖；实盘未人为制造stale故障。
+- **网络/健康**：本窗日志TimeoutError **71**、NETWORK-DOWN **2**、HTTP401/50110/auth_circuit_open/fail-closed/Traceback均0；与r242前5分钟仅1 Timeout形成对比，代理抖动/超时显著回升，但风险快照持续刷新、31样本后段全ok，17:40:51独立probe仍成功，未降级、未自锁、未L0。连续观测，若risk状态陈旧/L0触发则按既有保护链走；本轮不改代理/密钥/阈值。
+
+#### 五、仓位与保护（r243当前仍非flat）
+- 独立probe **17:40:51**（`_r243_postload_probe.out`）与17:34:31停前：ACCOUNT_OK、POSITIONS_OK count1、PENDING_OK0；XRP-USDT-SWAP long **pos0.05、avgPx0.7929、margin≈1.98225、isolated、upl≈−0.009**；conditional2、move_order_stop0：**SL4214406818799792133 sz0.05 trigger0.7815 live；TP4214400507378905089 sz0.03 trigger0.8249 live**；PRIVATE_AUTH_BLOCKED=false。账户17:40:51 totalEq=241.50025474、USDT eq=241.74781361、cashBal/avail=239.77456361、frozen=1.97325。
+- 本地17:40:49 position_state：1仓 XRP long，mark≈0.7905、unrealized≈−0.012、strategy=trend；conditional_orders saved17:40:40 active=2、pending/failed=0。**与停前同一仓同一SL/TP两算法单，交易所保护未掉；未人工开/平/撤/改仓单。**
+- orders总18587、trades总365，r243 boot后新增0；最新orders仍16:38:03旧pid8608 TP1。真实新增成交量/收益仍未证明，不将分配层改善或浮盈波动当已实现收益。
+
+#### 六、异常与下一步
+- **P0：无新增。** 账户/引擎健康，当前1笔XRP多仓仍受两张交易所live保护单；无L0/暂停/重启；未改密钥/代理/白名单，未push。
+- **P2 已装载修复待自然成交检验**：r243已解决“瞬时stale/gate_error把正期望ema轮换走”的根因；r241候选池、r242优先级、r243结构/瞬时区分构成三层修复。**目前唯一直接挡住ema_trend的是真实XRP仓占single_position，非策略错配、非暂停、非EV门**；等自然退出后观察是否形成r243首笔ema真实fill及是否继续穿透EV/成本/churn/风险门；不放宽single_position凑数。
+- **P2 网络反复**：r243 window TimeoutError71/NETWORK-DOWN2高于r242，虽健康持续ok/独立probe成功，仍需盯；若出现风险状态陈旧/L0自动保护，按既有流程而非手工绕门。
+- **P1/P2 r240仍顺延未修**：ledger_quarantine id2/trades vs trade_records ARB终态不一致仍未解决，今日净PnL/胜率仍标“账本不完整”。下一步在等待仓位自然退出的同时，若空仓后r243仍无fill，则沿实际被拒层取证（EV/成本/churn），不先改风险边界。
+- **回滚**：若r243异常，回退r242的`d49cc99`/`1f08477`或直接回退r243提交55c2610；本轮未触发回滚。

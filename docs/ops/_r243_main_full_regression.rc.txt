@@ -1,0 +1,2 @@
+﻿PYTEST_RC=1
+GUARD_RC=0

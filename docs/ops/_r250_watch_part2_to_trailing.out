@@ -1,0 +1,11 @@
+WATCH_START 2026-12-24T21:02:56.296756 duration=1800s interval=5s base_orders=18595 base_trades=366 base_positions=1
+21:02:56 http=ok ready=True paused=False kill=False hb=5 fresh=True eq=241.80037035570697 risk_paused=False pos=['ETH-USDT-SWAP:long'] cond=3 orders=18595(+0) trades=366(+0) max_exit=2026-12-24T21:01:57.517005
+21:03:22 http=ok ready=True paused=False kill=False hb=0 fresh=True eq=241.80037035570697 risk_paused=False pos=['ETH-USDT-SWAP:long'] cond=3 orders=18595(+0) trades=366(+0) max_exit=2026-12-24T21:01:57.517005
+21:03:53 http=ok ready=True paused=False kill=False hb=1 fresh=True eq=241.7952455557772 risk_paused=False pos=['ETH-USDT-SWAP:long'] cond=3 orders=18595(+0) trades=366(+0) max_exit=2026-12-24T21:01:57.517005
+21:04:24 http=ok ready=True paused=False kill=False hb=2 fresh=True eq=241.7952455557772 risk_paused=False pos=['ETH-USDT-SWAP:long'] cond=4 orders=18595(+0) trades=366(+0) max_exit=2026-12-24T21:01:57.517005
+21:04:54 http=ok ready=True paused=False kill=False hb=3 fresh=True eq=241.7958632145655 risk_paused=False pos=['ETH-USDT-SWAP:long'] cond=4 orders=18595(+0) trades=366(+0) max_exit=2026-12-24T21:01:57.517005
+21:05:25 http=ok ready=True paused=False kill=False hb=4 fresh=True eq=241.7956099416957 risk_paused=False pos=['ETH-USDT-SWAP:long'] cond=2 orders=18595(+0) trades=366(+0) max_exit=2026-12-24T21:01:57.517005
+21:05:47 http=ok ready=True paused=False kill=False hb=5 fresh=True eq=241.79384533206579 risk_paused=False pos=['ETH-USDT-SWAP:long'] cond=2 orders=18596(+1) trades=366(+0) max_exit=2026-12-24T21:01:57.517005
+  NEW_ORDER None ETH-USDT-SWAP sell init strategy=profit_lock price=1569.45 qty=0.001 filled=0.0 create=2026-12-24T21:05:45.303990 rej=None
+EARLY_STOP_NEW_ACTIVITY
+WATCH_END 2026-12-24T21:05:47.084550

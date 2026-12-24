@@ -484,3 +484,39 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 - **P2 网络反复**：r243 window TimeoutError71/NETWORK-DOWN2高于r242，虽健康持续ok/独立probe成功，仍需盯；若出现风险状态陈旧/L0自动保护，按既有流程而非手工绕门。
 - **P1/P2 r240仍顺延未修**：ledger_quarantine id2/trades vs trade_records ARB终态不一致仍未解决，今日净PnL/胜率仍标“账本不完整”。下一步在等待仓位自然退出的同时，若空仓后r243仍无fill，则沿实际被拒层取证（EV/成本/churn），不先改风险边界。
 - **回滚**：若r243异常，回退r242的`d49cc99`/`1f08477`或直接回退r243提交55c2610；本轮未触发回滚。
+
+---
+
+## 17:55 r244 异常处置与任务续接：代理超时突发验证已回落、r243持续稳定；10min只读watch仓位未退、0新成交，r240草案仍不足未装载
+
+### 【每日巡检日报】2026-12-24（异常处置与续接巡检，17:55 快照）
+
+#### 一、结论摘要
+按「处理异常与下一步任务续接」续作。**①代理/超时异常**：r243观察窗17:37–17:38出现超时突发（分钟超时日志17:37=27、17:38=49，17:38:43代理fail_count3被暂禁60s、17:38:44两次NETWORK-DOWN），17:39:07恢复；17:43:40之后至17:55:09同pid6940日志仅再8条timeout-like（17:46三、17:47一、17:48一、17:49二、17:50一，最后17:50:15），无ProxyError/NETWORK-DOWN/FOCUS-ROTATE/regime stale/fail-closed。17:43:54–17:44:16独立代理探针6/6 OKX HTTP200 code0，耗时902–1181ms，出口稳定118.166.5.177；mihomo GLOBAL仍固定“台湾2|5倍率|勿跑大流量”节点alive，**未切换节点/改代理/密钥/阈值或重启**。health在17:43:36–17:55:08持续ok，最终risk_state_age≈18.8s fresh，判断超时突发已回落为偶发，P2保持观察。**②量能续观**：17:44:25–17:54:20只读watch 11个采样全部ok/ready、risk_paused=false、持仓仍XRP-USDT多仓、orders18587(+0)、trades365(+0)；r243至17:55:08累计allocation：ema_trend ETH 16/16 `single_position_limit`且`allocation=1.0`，grid XRP 2条`strategy_not_focused`；FOCUS-ROTATE=0，**焦点保持ema_trend，但XRP未退出所以仍0新增真实成交**。**③r240账本异常仍后置未修**：复查前轮r240开发分支未提交草案（仅final nonauth时同步trade_records）其自带测试可通过，但没有保存可恢复终态snapshot、仍无authoritative ledger最后一段、也不解quarantine id2；该草案不是完整修法，本会话未提交/未装载、未动任何账本金额，r240仍列P1/P2待专项，今日PnL不可当最终审计。**当前无P0新增、有受保护XRP仓非flat、0暂停0 L0、无需人工操作。**
+
+#### 二、运行与异常时间线
+- **当前进程**：仍r243 pid6940，boot指纹commit501ff34 recorded17:35:26 tree_clean=true dirty0，HEAD cd2d1a0（docs）；health 17:55:08：ok、trading_engine=healthy、ready=true、paused=false、kill=false、fresh=true、risk_state_age18.78s、heartbeat_age7s、restart_count0。risk_status 17:55:09：current_equity≈241.75769777U、current_drawdown≈0.004335%、is_paused=false。未重启、L0 false。
+- **超时突发（17:37–17:39）**：r243观察窗内日志按分钟timeout-like：17:35=2、17:37=27、17:38=49、17:39=7、17:40=5、17:41=2、17:42=6、17:43=2；期间17:38:43.258 `Proxy ... disabled for 60.0s(fail_count=3)`、17:38:44.179两次NETWORK-DOWN、17:39:07.808 `Proxy health restored`。该突发仅造成17:39:25 XRP grid信号一条`market regime data stale`（已在r243被过滤，无轮换）；风险/健康/交易闸门未降级，XRP仓位保护未受影响。
+- **突发后验证（17:43:40–17:55:09）**：同pid6940 timeout-like **8条**（最后17:50:15），ProxyError0、NETWORK-DOWN0、FOCUS-ROTATE0、regime stale0、fail-closed0、Order executed0；health样本全ok。**独立只读代理探测6次**（17:43:54/58、17:44:02/06/11/16，`_r244_proxy_probe.out`）：每次OKX `/api/v5/public/time` HTTP200/code0，延迟902/984/1181/1001/960/960ms（首条960），出口ipify全部118.166.5.177，ipify耗时1202–2521ms。mihomo只读控制器 `_r244_proxy_state.out`：GLOBAL Selector now `台湾2|5倍率|勿跑大流量` alive=true，未改该选择。以上为临时出口，r238已记录5倍率/勿跑大流量提醒，长期由运营者决定钉更合适白名单出口；本轮无运营者授权新节点证据，未切换。
+- **17:44:25–17:54:20只读watch（`_r244_watch.out`）**：base orders18587、trades365、positions1；11个变化/周期采样全部http=ok/readyTrue/pausedFalse/killFalse/freshTrue，risk_pausedFalse，pos=['XRP-USDT-SWAP:long']，cond2，orders18587(+0)、trades365(+0)，max_exit仍16:38:14.941593、max_create仍16:38:03旧单；11/11样本仓位未退、订单/成交无变化。watch按计划在17:54:20结束采集，未留后台监控任务。
+- **17:55:08最终status**：orders/trades未新增，`order_attempts`自boot：single_position_limit16、strategy_not_focused2（均grid XRP：17:43:54、17:49:22）、market regime data stale1（17:39:25 grid）、signal_conflict1、REGIME_SWITCH20；allocation：ema_trend ETH16条全部`False/single_position_limit/allocation1.0`（17:36:09…17:54:27），grid XRP2条`False/strategy_not_focused/allocation0`；**ema焦点稳定，symbol_not_focused0、FOCUS-ROTATE0**。r241/r242/r243累计改善仍首先应在XRP自然退出后验证真实fill。
+
+#### 三、风控与资金（当前有仓）
+- 17:55:04独立只读probe（`_r244_final_probe.out`）：ACCOUNT_OK、POSITIONS_OK count=1、PENDING_OK0、conditional2、move_order_stop0、PRIVATE_AUTH_BLOCKED=false。XRP-USDT-SWAP long **pos=0.05、avgPx=0.7929、margin≈1.98225、isolated、upl≈−0.018**。
+- 保护单同前live：**SL algo4214406818799792133，sz0.05，trigger0.7815**；**TP algo4214400507378905089，sz0.03，trigger0.8249**。本地conditional saved17:55:07 active2/failed0；position_state saved17:53:48：1仓 XRP long qty0.05、mark≈0.7898、unrealized≈−0.0155、strategy=trend，risk_level=normal。账户USDT eq241.73881361、avail/cash239.77456361、frozen1.96425、upl−0.018。
+- 仍无L0、无暂停、无自动重启；r240账本隔离未修，risk/PNL仅运行口径。当前仓位离交易所SL0.7815尚有距离，按既定保护自然等待，不人工干预/不撤保护/不提前平。
+
+#### 四、异常清单与处置
+- **P0：无新增。** 当前健康/可交易、仓位受SL+TP双live保护。
+- **P2 代理超时突发（已回落，继续观察）**：17:37–17:38突增→代理暂禁/恢复→17:43:40后8条→6/6独立探针成功。未自行切节点/不动.env/密钥/代理配置；若再次持续或触发风控UNKNOWN自锁，沿用既有保护链并上报运营者选择稳定长期节点。r243过滤已避免瞬时stale把ema焦点踢走；本轮同一pid无FOCUS-ROTATE。
+- **P1/P2 r240账本异常（未修，仍后置）**：前轮r240草案仅加 `authoritative_fill or remaining_qty<=0` 时trade_records同步、其自带测试1 passed，但仅覆盖终态记录对齐，**未保留终态snapshot供ghost校验、未补authoritative_fill_ledger最后1.1张出口、未消解ledger_quarantine id2**，可能把order_tracking估算当最终真相而掩盖缺账。本轮未采用该草案、未提交/未装载/未动任何金额；应另立完整r244或后续专项，覆盖终态快照/幂等重放/账单对账/隔离恢复后再上线。今日净PnL/胜率仍标“账本不完整”。
+- **P2量能瓶颈**：当前直接挡住ema_trend的是真实XRP持仓占single_position（16条ema alloc1.0全被此合法限额拦），不是焦点/暂停/EV。仍不放松single_position；空仓后如果仍无fill，继续按实际被拒层取证。
+
+#### 五、本轮动作与证据
+- 本轮只读诊断+监控，无代码/配置/密钥/代理/数据写入更改，无重启（运行仍r243/pid6940）。
+- 证据：`_r244_audit_initial.out`、`_r244_proxy_state.out`、`_r244_proxy_probe.out`、`_r244_watch.out`、`_r244_final_probe.out`、`_r244_postload_audit.out`、`_r244_final_health.out`。前轮r240草案评审仅在r240 worktree内运行其自带1测试作评估，主树未引用该分支。
+
+#### 六、下一步
+1. 继续等待XRP按TP/SL自然退出（不人工干预）；空仓后立即核对r243的ema_trend订单是否从allocation1.0继续穿透EV/成本/churn/风险门并形成真实成交，记录滑点/费用/账本完整性。
+2. 代理保持当前稳定出口观察，超时是否再突发；不再新增工具变更。
+3. r240账本完整闭环仍待专项：不要上线仅补records同步的半成品；对账金额仍以权威账单/未解决隔离为准。

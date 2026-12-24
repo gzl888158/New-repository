@@ -1,0 +1,24 @@
+WATCH_START 2026-12-24T17:11:47.523574 duration=1200s interval=10s base_orders=18587 base_trades=365 base_positions=1
+17:11:47 http=ok ready=True paused=False kill=False hb=2 fresh=True eq=241.76918704080342 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:12:38 http=ok ready=True paused=False kill=False hb=2 fresh=True eq=241.7686819591689 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:13:39 http=ok ready=True paused=False kill=False hb=2 fresh=True eq=241.7686819591689 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:14:39 http=ok ready=True paused=False kill=False hb=2 fresh=True eq=241.77067942432694 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:15:40 http=ok ready=True paused=False kill=False hb=1 fresh=True eq=241.77067942432694 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:16:41 http=ok ready=True paused=False kill=False hb=1 fresh=True eq=241.7691750802387 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:17:41 http=ok ready=True paused=False kill=False hb=2 fresh=True eq=241.77369595953104 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:18:42 http=ok ready=True paused=False kill=False hb=3 fresh=True eq=241.77270000676498 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:19:43 http=ok ready=True paused=False kill=False hb=4 fresh=True eq=241.77118737816244 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:20:44 http=ok ready=True paused=False kill=False hb=4 fresh=True eq=241.77218571867343 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:21:45 http=ok ready=True paused=False kill=False hb=5 fresh=True eq=241.767161935942 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:22:46 http=ok ready=True paused=False kill=False hb=7 fresh=True eq=241.7646522415276 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:23:47 http=ok ready=True paused=False kill=False hb=7 fresh=True eq=241.76214839425884 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:24:48 http=ok ready=True paused=False kill=False hb=8 fresh=True eq=241.75963552172902 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:25:49 http=ok ready=True paused=False kill=False hb=9 fresh=True eq=241.77164778773025 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:26:50 http=ok ready=True paused=False kill=False hb=0 fresh=True eq=241.77315511053317 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:27:51 http=ok ready=True paused=False kill=False hb=1 fresh=True eq=241.77415260249583 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:28:52 http=ok ready=True paused=False kill=False hb=2 fresh=True eq=241.7731609487389 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:29:53 http=ok ready=True paused=False kill=False hb=3 fresh=True eq=241.7721522171869 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:30:54 http=ok ready=True paused=False kill=False hb=4 fresh=True eq=241.7716521360505 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+17:31:55 http=ok ready=True paused=False kill=False hb=4 fresh=True eq=241.7711530369575 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593
+WATCH_DURATION_END
+WATCH_END 2026-12-24T17:31:55.174785

@@ -158,3 +158,40 @@ r235 离线修复完成权威全量 **9570 passed、1 skipped、仅既有 r85 fa
 1. 保持r235/pid23112运行，继续观察偶发API超时与slow I/O是否收敛、真实自然成交开平仓与保护单链路；出现新成交核对OKX/本地journal/ledger。
 2. r236优先：health启动期快照新鲜度/boot-writer校验，避免旧risk_gate让新boot短暂假ready；继续r234b自适应硬门与append有界性专项。
 3. 若认证/权益异常，沿用r233b/r234的fail-closed、health degraded与运营者令牌处置，不擅改阈值/密钥。
+
+---
+
+## 12:12 r236 深化优化：health 就绪增加当前 boot 身份与 risk_gate 新鲜度门
+
+### 【每日巡检日报】2026-12-24（r236 阶段，12:12 快照）
+
+#### 一、结论摘要
+r235 已装载运行（boot 682c030 / pid23112），实盘当前健康、flat。本轮修复 r235 装载验收暴露的 P2 可观测性漏洞：新 boot 极早期 `/api/health` 可能读上一进程遗留的 risk_gate_status 而短暂误报 `ok/trading_ready=true`。r236 新增当前 boot 身份校验 + 时间新鲜度门（timestamp缺失/坏、boot pid不匹配、boot前快照、未来时间、超过180s均 degraded），保留 r234 既有暂停/kill语义与纯函数契约。提交 **0bbf9a0** 已 ff 主树、干净全量 **9579 passed / 1 skipped / 仅既有 r85 failed**、mutation CLEAN；**尚未重启装载，运行仍 r235/pid23112**。
+
+#### 二、运行状态（12:11:58 只读）
+- `/api/health`：HTTP200、status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch_enabled=false、pause_source=none、heartbeat_age=5s、restart_count=0、risk_state_updated_at=12:11:34。
+- boot：commit=682c030、engine pid23112、recorded_at=11:10:33；heartbeat pid23112、status=running。master HEAD=0bbf9a0（r236代码+测试），未装载。
+- 本地状态：position_state 12:11:44 positions={}；conditional active=0 saved12:11:46。orders 18570 条，r235 boot后新增7笔（均 trend 买入，**全部 rejected**：11:24/11:29/11:38/11:41×2/11:49 六笔 `rejected_by_cost`，12:00:10 一笔 `failed`，无 exchange_order_id）；trades 仍363，最新 exit_time=10:03:14回填，无新开/平仓成交；trade_records 无 open。
+- 11:56–12:00 实盘经历短时代理/网络抖动（HTTP401/Timeout/网络恢复撤单0，auto_recovery各步骤延迟）；12:00:11 risk_gate恢复刷新后，12:11 health重新一致。该窗口 auto_recovery 输出间隔一度约3分29秒（risk_gate 11:56:42→12:00:11），flat 无新仓，无资金损失；说明快照新鲜度门确有必要。
+
+#### 三、风控与资金
+- kill_switch_state：enabled=false（10:33:22运营者token解除，保持）；risk_status 12:11:46：current_equity≈241.76554U、is_paused=false、pause_reason=null。无新成交，无浮盈浮亏持仓；账户/权益真实可读。
+- 7笔 trend 尝试中6笔被成本门拒绝、1笔网络失败；未形成挂单/成交或风险敞口。未人工下单、撤单、划转或改仓。
+
+#### 四、异常与问题清单（P0→P3）
+- **P0：无新增。**
+- **P1：无新增；私有鉴权在11:56–57短暂401抖动后自动恢复，r233b门闩在真实code0时清零，后续正常。**
+- **P2（r236 已离线修复）启动期假 ready**：r235装载时 11:10:38–48 health 已 ok/ready，却读旧 pid9752 的 risk_gate.last_update=11:09:59，新 pid23112 的gate直到11:11:54才写出。另11:59:54实测 gate已192s未刷新而旧 health仍ok/ready，12:00:11才刷新。r236要求gate时间戳可解析、boot_fingerprint.recorded_at/heartbeat.start_time pid一致、gate不早于本次boot开始（2s容差）、不未来>5s、年龄≤180s；否则 trading_ready=false 且 reason明确，/api/health自动degraded。kill_switch_state是持久状态不做年龄门。derive_trading_health两参返回保持原契约。
+- **P2/P3既有**：r234b通用自适应硬暂停、调用方通用告警抑制、append文件有界性、自然成交样本（当前0新成交）仍待后续；无新增资金风险。r235运行中的网络抖动/偶发API超时继续观察。
+- P3：无新增。
+
+#### 五、本轮改动与验证结果
+- `0bbf9a0` fix(r236)：新 `dashboard/health_freshness.py`（72行纯函数状态机）；`dashboard/trading_health_view.py` assess 加 boot/heartbeat读取与 freshness字段/ready降级（derive纯函数不动）；新 `tests/unit/test_r236_health_boot_freshness.py` 9例（pre_boot实际时间戳回放、fresh、stale_age、future、pid/metadata fail-closed、timestamp缺失/坏、暂停语义保持）。红9failed→绿9passed；r234+r236 19passed；扩展 health/dashboard/r99/r234共 **129 passed（16.46s）**。
+- 门禁：compile PASS；complexity显式刷新 **600文件/278022 LOC**（+83：新模块72+view接线11，无超长函数增长）；architecture/blocking_rest/dependency/init/order_mutation 全PASS。
+- 主树干净全量（先ff 0bbf9a0、后写本证据，未预引用：`_r236_main_final_regression.txt`）：**1 failed（既有r85多写者）, 9579 passed, 1 skipped, 90 warnings in 547.77s (0:09:07)**；py_mutation_guard marker起点12:02:27 commit0bbf9a0 **CLEAN**。真实快照正演11:59:23 age≈160.97s→freshTrue；>180s将degraded，与上述191s窗口吻合。
+- 证据：`docs/ops/_r236_health_freshness_evidence.out`、`_r236_implementation.out`、`_r236_main_final_regression.txt`。本轮未 stop/start/重启、未改.env/密钥/代理/config/data/truth、未人工动单、未push；运行仍 r235/pid23112，r236未生效。
+
+#### 六、下一步
+1. 保持 r235/pid23112 运行，继续等待自然成交并核对；不紧急重启。
+2. 待用户明确确认维护窗口后装载 r236（0bbf9a0），启动早期核对 `/api/health` 的 risk_state_reason/ready 变化：新gate前 degraded，gate写出后ok；若auto_recovery>180s未刷新则degraded、刷新恢复。
+3. 后续 r237 候选：r234b自适应循环硬门/调用方通用告警去重、append文件有界性专项；持续观察 proxy/API 抖动是否形成新模式。

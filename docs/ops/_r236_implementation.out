@@ -1,0 +1,49 @@
+【r236 深化优化实施与验证】2026-12-24
+
+一、问题
+r235 装载验收暴露 r234 readiness 的启动窗口假阳性：新 boot 于11:10:33启动，11:10:38–48
+/api/health 已 ok/trading_ready=true，却读的是旧进程 pid9752 在11:09:59写下的
+risk_gate_status.json（布尔trading_paused=false）；新引擎真实风险快照至11:11:54才首次导出。
+11:59:54又实测到 gate 192s未刷新而旧 readiness仍ok/ready（12:00:11恢复）。
+根因：r234 health view 只验 gate 存在且布尔false，不验证是否本 boot、是否新鲜。
+
+二、实现（提交 0bbf9a0，基于 master 4f3cb7d）
+- 新 dashboard/health_freshness.py（72行纯函数）：
+  `assess_risk_snapshot_freshness(gate_status,boot_fingerprint,heartbeat,now=None)`：
+  要求 gate.last_update 可解析；boot_fingerprint.recorded_at 与 heartbeat.start_time均可解析且
+  pid一致；gate写于当前boot开始（>2s容差）之后；未来>5s或年龄>180s均不fresh；
+  timestamp缺失/坏、boot metadata缺失、pid mismatch全部 fail-closed。返回
+  risk_state_fresh(bool)/risk_state_age_seconds/risk_state_reason代码。
+  kill_switch_state为跨重启持久状态，不做年龄门，保留既有unknown不ready语义。
+- dashboard/trading_health_view.py::assess_trading_health(data_dir,now=None)：读
+  boot_fingerprint.json/heartbeat.json并合并freshness字段；fresh不为True时trading_ready=False，
+  设置trading_ready_reason；fresh为True时仍由既有derive决定paused/kill/ready，
+  trading_ready_reason=None仅在确ready。未改derive_trading_health(gate,kill)两参行为/返回值。
+  health_routes现有逻辑在trading_ready非True时把status改degraded，不新增路由。
+- scripts/complexity_baseline.json：显式刷新600文件/278022LOC（+83：新模块72+接入11；
+  无冻结函数增长）。不改交易决策/阈值/策略/密钥/配置。
+- 新测试 tests/unit/test_r236_health_boot_freshness.py 9例（含 r235 实际时间戳的 pre-boot 回放、
+  fresh ready、stale_age、timestamp_in_future、metadata/pid mismatch fail-closed、
+  timestamp_missing/坏、旧暂停/kill语义不变）。
+
+三、验证
+- py_compile PASS；git diff --check PASS。
+- 红→绿：实现前新测9failed（缺now参数及新字段）；实现后 test_r236 9passed；
+  test_r234+r236 19passed；扩展 health_checker/health_crash_guard/r99_dashboard_probe_split/
+  dashboard 共 **129 passed（16.46s）**。
+- 结构门禁：complexity PASS（600文件/278022LOC）、architecture PASS（包21/环1）、
+  blocking_rest_guard PASS、order_mutation_audit --check PASS、dependency_guard PASS、
+  init_residue_guard PASS。
+- 真实快照正演（11:59:23，r236模块只读取主树data）：risk_state_age≈160.97s →
+  fresh=True/reason=fresh/trading_ready=True；超过180s自动degraded（该窗口gate在12:00:11更新）。
+- 主树全量（干净主树先ff到0bbf9a0，随后才写本证据/ledger，未预先引用未入库文件；默认环境，
+  marker起点12:02:27 commit0bbf9a0）：**1 failed（既有r85多写者）, 9579 passed, 1 skipped,
+  90 warnings in 547.77s (0:09:07)**；零新增红。py_mutation_guard check **CLEAN
+  启动后零.py/基线保存**（rc=0）。
+
+四、装载边界
+- master 已 ff 至 0bbf9a0；运行 engine 仍 r235 boot682c030/pid23112，r236未装载。
+  本轮未stop/start/重启，未改.env/密钥/代理/config/data/truth，未人工动单，未push。
+- r236只影响/api/health readiness观测，不阻断交易决策；等用户确认维护窗口后按流程装载。
+  装载验收重点：启动早期首个新gate写出前必须看 degraded（pre_boot_snapshot/boot_metadata_missing），
+  新gate写出后自动翻ok；并在后续auto_recovery延迟>180s时正确degraded、刷新后恢复。

@@ -54,6 +54,15 @@ def _base_symbol(symbol: str) -> str:
     return symbol.strip().split("-")[0].upper()
 
 
+_TRANSIENT_REGIME_REJECT_PREFIXES = ("market regime data stale", "gate_error:")
+
+
+def _is_transient_regime_reject(reason: str) -> bool:
+    """瞬时数据/网关失败只说明这一拍不可判断，不构成策略与 regime 结构性不匹配。"""
+    text = str(reason or "").strip().lower()
+    return any(text.startswith(prefix) for prefix in _TRANSIENT_REGIME_REJECT_PREFIXES)
+
+
 class CapitalAdaptiveAllocator:
     """资金自适应自动分配引擎（单一标的 + 单一策略 + 单持仓）。"""
 
@@ -367,9 +376,9 @@ class CapitalAdaptiveAllocator:
 
     def _rotate_regime_blocked_strategy(self, eligible: List[str]) -> List[str]:
         """聚焦策略持续被 regime_gate 否决 → 轮换到与当前 regime 兼容的策略。
-        按 by_strategy[layer=regime_gate] 拒绝累计差分，增量达阈值即移出焦点
-        ``_regime_rotate_window`` 秒（生产实据：trend_bearish 下在焦 scalping 的
-        逆势 long 全被拒，顺势 grid 却被 strategy_not_focused 拦截 → 零成交）。
+        按 by_strategy[layer=regime_gate] 的结构性拒绝累计差分（剔除瞬时数据陈旧/
+        网关异常），增量达阈值即移出焦点 ``_regime_rotate_window`` 秒（生产实据：
+        trend_bearish 下在焦 scalping 的逆势 long 全被拒，顺势 grid 却被拦截 → 零成交）。
         """
         if not eligible:
             return eligible
@@ -377,6 +386,7 @@ class CapitalAdaptiveAllocator:
             from kernel.signal_flow_stats import get_signal_flow_stats
             rejections = (get_signal_flow_stats() or {}).get("rejections") or {}
             by_strategy = rejections.get("by_strategy") or {}
+            by_strategy_reason = rejections.get("by_strategy_reason") or {}
         except Exception as e:
             logger.debug(f"Regime rotation stats unavailable, skip: {e}")
             return eligible
@@ -384,8 +394,14 @@ class CapitalAdaptiveAllocator:
         remaining: List[str] = []
         for strategy in eligible:
             layers = by_strategy.get(strategy) or {}
+            reasons = by_strategy_reason.get(strategy) or {}
             try:
-                count = int(layers.get("regime_gate", 0))
+                raw_count = int(layers.get("regime_gate", 0))
+                transient = sum(
+                    int(v or 0) for reason, v in reasons.items()
+                    if _is_transient_regime_reject(reason)
+                )
+                count = max(0, raw_count - transient)  # r243: 仅结构性 regime 拒绝可轮换焦点
             except (TypeError, ValueError):
                 count = 0
             baseline = self._regime_reject_seen.get(strategy)

@@ -1,0 +1,99 @@
+【r239 自然开仓→保护单→部分退出实证】2026-12-24 13:39–14:05（Asia/Shanghai）
+
+一、样本（r236+r237 装载后新boot pid18492首次自然trend交易）
+- 13:38:57 trend ARB-USDT-SWAP 产生long信号；13:39:01统一sizing qty56.158742 coins/
+  notional6U/margin3U；13:39:13指纹掩码→实际限价buy 52 coins（5.2张）@0.10687。
+- 交易所订单 **4214046094093168641**：13:39:19.581日志Order executed，13:39:20.288 resolve
+  fill_px=0.1068 fill_sz=5.2（coins52），status filled；13:39:21.683 TradeJournal
+  `_open_position`: long ARB @0.1068 qty52 margin2.78 fee0.0028 strategy=trend。
+  这是真实自然开仓，不是模拟/人工下单；boot后唯一成交开仓，之前7笔trend尝试rejected。
+
+二、保护单初始放置（开仓后由引擎自动挂）
+- SL：13:39:28请求/32确认，algoId **4214046535099068418**，sell conditional sz5.2张，
+  slTriggerPx=0.1034，reduceOnly=true，state live。
+- TP：13:39:32/36 algo **4214046671430725633** sz2.0张 tpTriggerPx0.1075；
+  13:39:49/50 algo **4214047122804944897** sz2.6张 tpTriggerPx0.1083；
+  13:40:02/03 algo **4214047561025826817** sz0.6张 tpTriggerPx0.1092。均sell/reduceOnly/live。
+- 初始保护量：SL5.2 + TPs(2.0+2.6+0.6)=5.2张，与初始仓位5.2张一致；第一层保护完整。
+
+三、退出与成交（两段真实减仓，不是“假平仓”）
+- 13:41:01策略TP1市价卖信号；订单 **4214050069555163137** sell market qty20.8 coins，
+  13:41:18成交2.1张/21 coins @0.10695；ledger claim
+  `okx_fill:4214050069555163137:410797269` status **records_synced**，gross_pnl0.00294，
+  fee0.001122975；13:41:21 TradeJournal减仓21，剩31 coins(3.1张)。
+- 13:45:17.738 algo TP（0.1075）触发成交，orderId **4214057955651989505**、algoId
+  **4214046671430725633**、tradeId410798463，sell2.0张/20 coins @0.10749，fee0.0010749；
+  ledger claim `okx_fill:4214057955651989505:410798463` status **records_synced**，
+  gross_pnl0.0136；13:45:17.775 TradeJournal减仓20，**剩余11 coins=1.1张**。
+- trades表新增closed样本 **trade_id4214046094093168641**：direction long、qty41 coins、
+  entry_price0.10681、exit_price0.10749、pnl_usdt **+0.014342125U**、fees **0.002197875U**
+  （仅两笔已实现退出费）、exit_reason **take_profit**、entry_time13:39:21.683、
+  exit_time13:45:17.765、win1；trades总数363→**364**。
+- trade_records仍有同一id的 **open** 记录：quantity **11.0**、price0.10687、filled_price0.10681、
+  fees **0.004974935U**（含开仓费0.00277706+两笔退出费0.002197875）、pnl0.014342125、
+  exit_reason显示`manual`（部分退出后状态字段，待后续审阅；未影响已实现ledger）。
+  因而journal的pnl_usdt是扣除退出费后的已实现口径，未扣开仓费/剩余仓浮盈亏：
+  以累计费用字段简单相减为 **+0.00936719U**；剩余11 coins浮盈独立（14:00 probe upl+0.00781U），
+  不应把trades的+0.014342当最终净收益。
+- 两笔新fill均进入authoritative_fill_ledger并records_synced，无新quarantine；
+  ledger总数7条全部records_synced（旧1条已解决quarantine仅历史XRP，不在新样本）。
+- 14:00 independent OKX probe：真实position longARB pos **1.1张**/avgPx0.10681/
+  margin0.587455U/upl0.00781U；pending普通挂单0；conditional algo3笔。当前尚未全部退出，
+  本样本只完成开仓→初始保护→两段已实现退出，**最终全退/净PnL结算尚待继续观察**。
+
+四、实证发现的P1（自然交易暴露的结构性缺陷）
+- 手动豁免文件 `data/manual_override_positions.json` 仍有旧登记
+  `ARB-USDT-SWAP:short`：qty -22.4、registered_at2026-12-20T23:44:41、note框架外待人工确认。
+  OKX真实账户在本次开仓前ARB为空仓，ARB短仓早已不在；但登记仍留在文件里。
+- 13:39:57 liveness日志：`#129 正解A: ARB-USDT-SWAP 交易所侧重新出现持仓 ⇒ 回到保护集合`
+  （仅按instId在场，不辨方向/归属）。引擎自己刚开的ARB long被误认作手动ARB short的仓位。
+- 此后13:39–13:59共 **579次** `[guard-disposition] … ARB-USDT-SWAP: manual_override 白名单持仓`
+  跳过了引擎自己的保护管理：条件单交易所侧同步认领346次、SL上移同步200次、条件单心跳补挂
+  31次、止盈后止损上移1次、孤儿持仓止损/止盈循环1次。
+- 直接后果：13:41仓位从5.2张减到3.1张、13:45减到1.1张，但交易所SL仍为原5.2张、
+  TPs仍为2.6张+0.6张（均按初始5.2张挂，明显大于当前1.1张）；本地conditional_orders.json
+  同样仍记52/26/6 coins。正常r231保护对账被manual_override guard整条挡住，保护没有随减仓右移。
+  这是比“通用硬门/append”更高优先级的实盘P1：仓位真实存在且自动保护/跟踪失效。
+
+五、立即保护性处置（14:02:32–14:02:36，不改仓位方向/不人工平仓）
+- 先备份 conditional_orders.json到
+  `backups/conditional_orders_pre_r239_rescue_20261224_140232.json`。
+- 独立只读复核：position long1.1张，活跃algo3笔（SL5.2、TP2.6、TP0.6）。
+- 先成功挂新的、按真实剩余的 **SL1.1张@0.1034**：algoId **4214092895580041217**、
+  algoClOrdId `r239SLrescueARBlong01034`、sell conditional/reduceOnly、state **live**；
+  交易所回sCode0，get_algo_orders确认sz1.1后，才撤旧超量SL4214046535099068418（sCode0）。
+- 最终get_algo_orders：新SL1.1@0.1034 live；旧SL不再live；TP2.6@0.1083、TP0.6@0.1092仍live
+  （止盈单未改，仍待r239装载后由引擎按仓位/阶梯重挂）。新SL独立于引擎旧map，是防御性手工保护单，
+  本地conditional_orders.json不认得它；位置仍在时它提供1.1张有效止损。
+- 14:05:16复核：health ok/readytrue/pausedfalse/killfalse/fresh=true；交易所position仍long1.1、
+  upl+0.00506；活跃algo同上新SL+两TP。r236/r237运行正常，风险状态equity≈241.78U。
+- 后续必须清理：若剩余仓位被TP/策略/新SL平掉，需撤掉仍在live的rescue SL/旧TP，避免未来同symbol
+  新仓被残留reduceOnly条件单误触发；待r239装载后由引擎认领/对账。未人工市价平仓/开仓。
+
+六、14:07最终全退与新的记账异常（补充取证）
+- 14:06:58.923引擎日志 `Dynamic stop triggered: ARB-USDT-SWAP initial stop=0.1069 price=0.1069`；
+  14:07:02.321订单 **4214101882899771393** sell ARB成交@0.1069（策略自身动态止损/trailing，
+  并非我们手工rescue SL触发——rescue SL触发价0.1034低于市价，未触发）。
+  14:07:04.675 `Position fully closed: ARB-USDT-SWAP gross0.0008 fee0.0006 net PnL -0.0009,
+  win True, reason stop_loss`。至此自然样本完成 开仓→保护→部分TP→剩余动态止损全退。
+- 全退后14:11只读probe：OKX positions=[]、ARB active algo=[]；我们14:02挂的新rescue SL与旧TP
+  均不再live/已随仓位关闭清理。本地conditional active={}。**未人工市价平仓或再改任何订单。**
+- 但退出后暴露第二条P1/P2记账完整性缺陷（与r239 manual_override根因不同，尚未修）：
+  * 14:07:19/40、14:08:00 ghost账单回填分别pnl0.0008、0.0122、0.0043；重复日志
+    `r228 GHOST QUARANTINE [journal_snapshot_missing] ARB-USDT-SWAP 4214046094093168641:
+    ARB-USDT-SWAP no snapshot`；称未写任何金额，ledger_quarantine新增id2
+    ARB-USDT-SWAP reason=journal_snapshot_missing **resolved=0**，仍待处理。
+  * authoritative_fill_ledger仍只有此样本两笔已同步partial fills（TP1卖出2.1张、TP algo卖出2.0张），
+    没有14:07最后1.1张动态止损的fill记录；7条ledger全records_synced仅指已入账两笔。
+  * trades表同一trade_id行最终为：quantity **52.0**、entry_price0.10681、exit_price **0.10688**、
+    pnl_usdt **0.013466866U**、fees **0.002785715U**、exit_reason **stop_loss**、
+    exit_time **14:07:04.671640**（覆盖/合并了先前部分退出的qty41/pnl0.014342125行）。
+    而trade_records同id最终：status **closed**、quantity **11.0**、pnl0.014342125、
+    fees0.004974935、exit_reason **ghost_close**、close_time14:08:11.818926、
+    **不是在14:07正常全退时关闭**；两表同trade_id的qty/pnl/fees/exit_reason/close_time不一致。
+  * 14:07:45还出现P7-4 get_positions返回empty while1open record→跳过防幽灵；稍后14:08:11
+    ghost_close清理本地open1个；记账/隔离结果未把最后退出完整入ledger。风险上仓位已空、交易安全无碍，
+    但收益归因/复盘/账本完备性受影响，列为后续r240优先项（不得把trades.pnl_usdt或隔离金额当最终真实净收益）。
+- 14:12只读状态：health ok/readytrue/pausedfalse/killfalse/fresh=true；positions本地{}，cond active{};
+  risk equity≈**241.7773509U**、pausedfalse。两笔partial fill ledger records_synced/无新金额写入，
+  quarantine未解决只影响记账完整性，不阻塞引擎；需修复ghost/journalsnapshot核对后再定最终净收益。

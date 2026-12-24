@@ -1,0 +1,70 @@
+【r239 实施：引擎自持反向仓不得被陈旧手动豁免重新捕获】2026-12-24
+
+一、自然实盘样本暴露的问题（详见 `_r239_natural_trade_audit.out`）
+- r238装载后pid18492于13:39真实trend开ARB-USDT-SWAP long5.2张@0.10681；引擎自动挂
+  SL5.2@0.1034+TP2.0@0.1075+TP2.6@0.1083+TP0.6@0.1092（量合计5.2）。
+- 13:41策略TP1成交2.1张剩3.1；13:45 algo TP成交2.0张剩1.1。但旧文件仍有12-20的
+  `ARB:short` manual_override登记（该手动空仓已不在）。13:39:57 liveness看到ARB重新有仓
+  就恢复symbol保护；20分钟内579次guard跳过条件单同步346/SL上移200/补挂31等。
+- 结果：交易所SL仍旧5.2张、TP2.6+0.6张，均未按3.1/1.1当前仓位缩小；本地conditional map也
+  同旧量。手动豁免的symbol粒度+仅按instId在场判据，让“用户手动空仓登记”把“引擎自己的多仓”
+  错当手动仓，阻断r231/r185正常保护对账。旧错误不是记账显示问题，是实盘自动保护实际失效风险。
+
+二、r239代码（提交2fdcfe1，基于master ac807a7；只修这一根因，未改交易/风控阈值）
+- `kernel/manual_override_liveness.py` 新增纯函数
+  `filter_positions_for_manual_liveness(positions, registered_sides, engine_symbols)`：
+  仅当 (a) scheduler的引擎持仓账本engine_book_symbols明确含该symbol，(b) 交易所行方向
+  不匹配该symbol任何已登记手动方向时，才把这一行从“手动豁免在场性”口径剔除；
+  真实同向手动仓、双向同时存在、方向未知、持仓结构异常、engine book不可用/None
+  ⇒ 全部保留，fail-closed不给自动处置放行。Symbol级豁免语义本身未改（只改liveness输入）。
+  残留边界：同向陈旧登记无法靠聚合持仓区分，仍保守保护，需运营者清理白名单或另设归属证据。
+- `orchestration/scheduler/_override_liveness.py`：
+  新增 `positions_for_liveness(scheduler, positions)`，从executor内存中的已归一化手动登记
+  读取symbol→登记side，从global_risk.engine_book_symbols()取引擎归属；异常/不可得原样传回。
+  `liveness_loop` 在 `get_positions_checked()`（仍to_thread）后过滤，再交OverrideLiveness.observe；
+  若过滤只读debug计数。连续确认（现有min_absent_hits）后由既有released/published链摘除
+  ARB的symbol保护，下一轮_sync_manual_override_to_risk_gate发布使保护管理恢复；
+  不新增交易所写调用，不改manual_override文件内容，不改变真实手动仓同一方向保护。
+- `scripts/complexity_baseline.json`：显式刷新 **600文件 / 278124 LOC**（+80：
+  kernel48+scheduler32；无冻结函数长度增长）。复杂度复核PASS。
+- 新 `tests/unit/test_r239_override_engine_owned_liveness.py` 7例：
+  1 引擎多仓+陈旧手动空登记行被忽略；2 真正手动同symbol另一方向仍有present保护；
+  3 同向登记保留；4 engine book未知/方向未知/异常行fail-closed保留；
+  5 scheduler正确读登记侧+engine book；6 liveness loop端到端连续命中后released并
+  protected_symbols移除；7 engine book缺失保持保守保护。
+
+三、验证
+- 红证：初次新测试导入失败（缺filter函数）→实现后 r2397 + 既有r38 16 = **23 passed（6.38s）**。
+- 更广相关集（r231/r185/全局/手动豁免/race/path等13文件）：**157 passed,1 skipped,
+  3 failed仅因worktree未复制被gitignore的live data/manual_override_positions.json**
+  （缺文件环境，不是代码逻辑；同一测试在主树实盘数据存在时按历史全量通过）。
+- py_compile PASS；complexity PASS（600/278124）；architecture_metrics、blocking_rest_guard、
+  dependency_guard、init_residue_guard、order_mutation_audit --check 全PASS。
+- 主树先ff2fdcfe1后干净全量（默认环境、marker起点14:05:04 commit2fdcfe1）：
+  **1 failed（既有r85多写者）, 9590 passed, 1 skipped, 91 warnings in 644.88s (0:10:44)**；
+  零新增红。`_r239_main_final_regression.txt`；py_mutation_guard **CLEAN
+  启动后零.py/基线保存**（rc0）。
+
+四、实盘处置与装载边界（关键）
+- 14:02在r239未装载前先做保护性纠正（详见自然交易证据）：先挂新的 **SL1.1张@0.1034**
+  algoId4214092895580041217（live已验证），再撤旧超量SL4214046535099068418（sCode0）；
+  旧TP2.6/0.6仍live未改。未人工开/平仓，未改杠杆/保证金/阈值，未改whitelist文件。
+- **r239尚未重启装载**：运行仍r236+r237的boot2125f5d/pid18492，继续旧保护逻辑被override跳过；
+  新手挂SL是当前真实有效防御。待用户明确确认维护窗口后重启装载r239，观察liveness两轮内
+  ARB released/解除保护、r231对账把保护量对齐1.1张并认领rescue SL/清理旧TP。
+  若仓位先自然全平，需先手工撤掉未跟踪rescue SL/旧TP，避免残留条件单影响未来新仓。
+- 未修改manual_override_positions.json（ARB短登记仍留待审计），未改业务配置/密钥/代理；未push。
+  本轮发现P1优先于原列“通用自适应硬门/append有界性”，后两项未开工、顺延。
+
+五、14:07后实盘更新（影响装载观察目标）
+- 14:06:58策略自身dynamic stop启动，14:07:02订单4214101882899771393卖出剩余1.1张成交@0.1069，
+  14:07:04日志Position fully closed（gross0.0008/fee0.0006/net -0.0009，reason stop_loss）。
+  14:11 OKX positions=[]、ARB algos=[]；我方rescue SL和旧TP均已不再live，本地conditional active={}。
+  **当前已平仓，r239装载不再有必须立刻接管rescue保护的紧迫性，但仍需装载修复陈旧override自我捕获。**
+- 全退同时暴露**另一项独立P1/P2记账缺陷**（尚未修，建议r240）：ghost回填多次
+  `journal_snapshot_missing`，ledger_quarantine id2 ARB unresolved，authoritative ledger只有两笔
+  partial fills、缺最后1.1张退出；trades行全量qty52/pnl0.013466866/fees0.002785715/stop_loss
+  与trade_records open→ghost_close qty11/pnl0.014342125/fees0.004974935不一致。详情见自然交易证据第六节。
+  此缺陷不影响当前仓位安全（flat），但影响收益归因/账本真实性，列为r240首要候选。
+- 14:12 health ok/readytrue/pausedfalse/killfalse/fresh=true，本地positions{}、condactive{}、
+  risk equity≈241.7773509U。r239仍未装载；本轮未重启、未改密钥/配置/白名单/阈值，未push。

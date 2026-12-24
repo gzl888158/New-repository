@@ -309,3 +309,45 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 1. 保持r236+r237/pid18492运行，继续观察≥10–15分钟健康、gate每30s刷新、L0/paused一致性与自然交易；当前flat无新成交。
 2. 运营者决定长期出口策略（建议把118.166.5.177加白或钉稳定节点；注意台湾2节点5倍率提示），若切回原节点需重新验证稳定性；如认证/权益再次异常则L0应自动保护、health degraded，按既有token流程处置。
 3. 后续r239候选：自然开仓→保护单→退出实证、通用自适应硬门、append有界性专项；当前不额外重启。
+
+---
+
+## 14:16 r239 自然交易实证：ARB真实全周期完成，暴露陈旧手动豁免捕获引擎仓与退出记账隔离
+
+### 【每日巡检日报】2026-12-24（r239 自然交易实证，14:16 快照）
+
+#### 一、结论摘要
+装载r236+r237后出现**首个真实自然trend全周期**：13:39 ARB long开仓→自动SL/TP→13:41策略TP1部分退出→13:45 algo TP再减→14:07策略动态止损全退，交易所最终flat。实证发现并立即处置两项缺陷：**（1）P1 陈旧`manual_override ARB:short`登记在引擎自己开多后被liveness重新当成手动仓，20分钟579次跳过保护同步，交易所旧SL/TP仍按初始5.2张而实际已减到1.1张**；14:02先挂正确1.1张新SL并撤旧超量SL，14:07仓位由引擎动态止损自然全退，当前交易所algos已空。**（2）退出后暴露独立P1/P2记账缺陷：ghost回填三次`journal_snapshot_missing`、ledger_quarantine id2未解决，ledger只有两笔partial fills缺最后1.1张退出，trades与trade_records同trade_id的qty/pnl/fees/exit_reason不一致**。已提交r239代码修复第一条根因（2fdcfe1，未装载），全量9590 passed/仅既有r85；记账缺陷待r240。原列“通用自适应硬门/append有界性”优先级低于本轮实盘P1，尚未开工，顺延。
+
+#### 二、自然样本证据（详细见 `_r239_natural_trade_audit.out`）
+- 开仓：13:39 trend ARB-USDT-SWAP long，订单4214046094093168641 buy限价成交**52 coins=5.2张@0.10681**（日志fill_px0.1068，sizing原56.158742 coins掩码到52），TradeJournal qty52 margin2.78U；真实交易所成交。
+- 初始保护：SL algo4214046535099068418 **5.2张@0.1034**；TP algo4214046671430725633 2.0张@0.1075、4214047122804944897 2.6张@0.1083、4214047561025826817 0.6张@0.1092；均reduceOnly live，量合计5.2张=初始仓位，说明初始保护完整。
+- 第一段退出：13:41策略TP1订单4214050069555163137 sell market成交**2.1张/21coins@0.10695**，ledger claim`okx_fill:4214050069555163137:410797269` records_synced，gross0.00294/fee0.001122975；剩余31coins=3.1张。
+- 第二段退出：13:45 algo TP成交**2.0张/20coins@0.10749**，order4214057955651989505/tradeId410798463，ledger claim`okx_fill:4214057955651989505:410798463` records_synced，gross0.0136/fee0.0010749；剩余11coins=1.1张。trades曾新增closed行qty41、exit_price0.10749、pnl_usdt+0.014342125、fees0.002197875、exit_reason take_profit。
+- 最终退出：14:06:58日志`Dynamic stop triggered: ARB ... initial stop=0.1069 price=0.1069`；14:07:02订单**4214101882899771393** sell ARB成交@0.1069（策略自身动态止损，不是14:02手工rescue SL）。14:07:04日志`Position fully closed gross0.0008 fee0.0006 netPnL -0.0009 winTrue reason:stop_loss`。14:11只读probe：OKX positions=[]、ARB algos=[]；本地positions={}、conditional active={}，当前无仓无残留保护单。
+- Journal口径注意：中间记录pnl_usdt为扣退出费后已实现、不扣开仓费；开仓费在trade_records累计fees字段。最终两表不一致见下，切勿直接引用任一pnl当最终净收益。
+
+#### 三、P1 实盘缺陷与保护性处置
+- 根因：`data/manual_override_positions.json`仍有2026-12-20登记的`ARB-USDT-SWAP:short` qty-22.4（手动仓早已不在，但文件保留）。13:39:57 liveness日志`ARB-USDT-SWAP 交易所侧重新出现持仓 ⇒ 回到保护集合`——只按instId在场，把引擎自开ARB long当成该手动short的在场证据。
+- 后果：13:39–13:59日志共**579次** guard跳过：条件单交易所侧同步346、SL上移同步200、心跳补挂31、止盈后SL上移1、孤儿保护循环1。仓位从5.2→3.1→1.1张时，交易所旧SL仍5.2张、TPs2.6+0.6张，本地conditional map同样记旧量；r231正常对账被manual_override guard整条挡住，自动跟踪/保护实际失效风险。
+- **立即处置（14:02:32–36）**：备份conditional_orders.json；独立probe确认真实long1.1张后，**先成功挂新的reduceOnly SL 1.1张@0.1034，algoId4214092895580041217、algoClOrdId `r239SLrescueARBlong01034`、live已验证**，再撤旧超量SL4214046535099068418（sCode0）。最终交易所新SL1.1 +旧TP2.6+0.6 live；未人工开/平仓或改仓位方向，旧TP暂未改。14:07引擎自然全退后新SL/旧TP均已不在live，当前安全。
+- 14:02–14:13期间health持续ok/readytrue/pausedfalse/killfalse/freshtrue；无L0/暂停。风险equity最终约**241.77735U**，无仓位。
+
+#### 四、退出后的独立记账异常（未修，r240首要）
+- 14:07:19/40、14:08:00 ghost回填分别pnl0.0008/0.0122/0.0043；每次`r228 GHOST QUARANTINE [journal_snapshot_missing] ARB-USDT-SWAP 4214046094093168641: ARB-USDT-SWAP no snapshot`，ledger_quarantine新增**id2 ARB journal_snapshot_missing resolved=0**；日志称未写任何金额。14:08:11 ghost_close清理本地open1个。
+- `authoritative_fill_ledger`仍只有两笔partial fills（TP1卖出2.1张、algo TP卖出2.0张）records_synced，**没有14:07最后1.1张动态止损退出fill**；7条ledger全records_synced不代表整笔交易完整入账。
+- `trades`表同trade_id最终行：quantity52.0、entry0.10681、exit0.10688、pnl_usdt0.013466866U、fees0.002785715U、exit_reason stop_loss、exit_time14:07:04.671640（覆盖/合并先前的qty41/pnl0.014342125行）；`trade_records`同id：status closed、quantity11.0、pnl0.014342125、fees0.004974935、exit_reason **ghost_close**、close_time14:08:11.818926。两表qty/pnl/fees/exit_reason/close_time明显不一致。
+- 当前flat故不影响即时仓位/资金安全，但破坏收益归因/账本真实性；应作为r240首要修复，禁止把0.013466866或0.014342125或隔离金额当最终已核实净收益。已保留所有日志/DB只读证据。
+
+#### 五、本轮改动与验证
+- 代码提交 **2fdcfe1**（基于ac807a7；已ff主树，未重启装载）：`kernel/manual_override_liveness.py`新增纯函数`filter_positions_for_manual_liveness`；`orchestration/scheduler/_override_liveness.py`新增`positions_for_liveness`并在liveness_loop的to_thread持仓查询后过滤。规则：仅当引擎账本engine_book_symbols明确持有该symbol且交易所行方向不匹配任何已登记手动方向，才从手动在场口径剔除该行；同向真实手动仓/双向仓/方向未知/结构异常/engine book不可用均原样保留fail-closed；symbol级处置豁免本身不变。残留边界：同向陈旧登记无法区分，仍保守保护。
+- 新`tests/unit/test_r239_override_engine_owned_liveness.py`7例（陈旧反向行忽略、真实手动still present、同向保留、未知/异常fail-closed、scheduler读取侧、loop端到端释放、engine book缺失保守）；红ImportError→绿r2397+既有r38 16=**23 passed**。更广相关13文件157 passed/1 skipped/仅3failed因worktree缺被忽略live whitelist文件的环境问题。
+- py_compile PASS；complexity显式刷新**600文件/278124 LOC(+80)**复核PASS；architecture/blocking_rest/dependency/init_residue/order_mutation全PASS。
+- 主树先ff2fdcfe1后干净全量（默认环境、marker起点14:05:04 commit2fdcfe1）：**1 failed（既有r85多写者）, 9590 passed, 1 skipped, 91 warnings in644.88s(0:10:44)**；零新增红；py_mutation_guard **CLEAN**。
+- 证据：`_r239_natural_trade_audit.out`、`_r239_implementation.out`、`_r239_rescue_sl.out`、`_r239_probe_live.out`、`_r239_main_final_regression.txt`、`_r239_mutation_marker.json`。
+
+#### 六、异常清单与下一步
+- **P0：无。** 当前flat、L0false、readytrue、无新增资金损失。
+- **P1 已缓解/离线修复未装载**：陈旧手动反向登记自我捕获，r239 2fdcfe1待重启装载验证。当前无仓，不需要紧急接管保护；加载后将观察liveness两轮内ARB released、r231保护同步恢复（对空仓仅验证不再被保护；若有新仓则按真实quantity对账）。暂未获维护窗口重启确认，**未重启**；未改whitelist/密钥/代理/阈值，未push。
+- **P1/P2 待修**：退出ghost记账隔离未解决（见四），列r240首要；修前任何PnL汇总应标注账本不完整。
+- **P2/P3 顺延**：通用自适应硬门、append日志有界性尚未开工；自然交易实证已完成并发现上述问题，优先级让位于真钱安全与账本完整性。

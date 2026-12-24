@@ -81,7 +81,40 @@ CREATE TABLE IF NOT EXISTS ledger_quarantine (
     detail TEXT DEFAULT '',
     claim_key TEXT DEFAULT '',
     created_at REAL NOT NULL,
-    resolved INTEGER NOT NULL DEFAULT 0
+    resolved INTEGER NOT NULL DEFAULT 0,
+    resolved_at REAL,
+    resolution_code TEXT NOT NULL DEFAULT '',
+    resolution_ref TEXT NOT NULL DEFAULT '',
+    resolved_by TEXT NOT NULL DEFAULT '',
+    evidence_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS ledger_runtime_leases (
+    lease_key TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    lease_until REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ledger_apply_plans (
+    plan_key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'ghost_group',
+    symbol TEXT NOT NULL DEFAULT '',
+    trade_id TEXT NOT NULL DEFAULT '',
+    primary_key TEXT NOT NULL DEFAULT '',
+    before_json TEXT NOT NULL DEFAULT '{}',
+    expect_json TEXT NOT NULL DEFAULT '{}',
+    applied_qty REAL NOT NULL DEFAULT 0,
+    applied_gross REAL NOT NULL DEFAULT 0,
+    applied_fee REAL NOT NULL DEFAULT 0,
+    applied_pnl REAL NOT NULL DEFAULT 0,
+    delta_price REAL NOT NULL DEFAULT 0,
+    exit_reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'prepared',
+    revision INTEGER NOT NULL DEFAULT 1,
+    owner TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
 );
 """
 
@@ -100,6 +133,14 @@ _LEDGER_EXTRA_COLUMNS = (
     ("updated_at", "REAL"),
     ("quarantine_reason", "TEXT DEFAULT ''"),
     ("group_id", "TEXT DEFAULT ''"),
+)
+
+_QUARANTINE_EXTRA_COLUMNS = (
+    ("resolved_at", "REAL"),
+    ("resolution_code", "TEXT NOT NULL DEFAULT ''"),
+    ("resolution_ref", "TEXT NOT NULL DEFAULT ''"),
+    ("resolved_by", "TEXT NOT NULL DEFAULT ''"),
+    ("evidence_json", "TEXT NOT NULL DEFAULT '{}'"),
 )
 
 
@@ -184,6 +225,13 @@ class AuthoritativeFillLedger:
                     con.execute(f"ALTER TABLE authoritative_fill_ledger ADD COLUMN {name} {decl}")
                 except sqlite3.OperationalError:
                     # 并发启动另一个进程已完成同一 ALTER；列存在即可。
+                    pass
+        qcols = {r[1] for r in con.execute("PRAGMA table_info(ledger_quarantine)")}
+        for name, decl in _QUARANTINE_EXTRA_COLUMNS:
+            if name not in qcols:
+                try:
+                    con.execute(f"ALTER TABLE ledger_quarantine ADD COLUMN {name} {decl}")
+                except sqlite3.OperationalError:
                     pass
 
     # ── 基础 claim（保留 r228 初版 API，供旧单测/兼容调用） ───────────────
@@ -581,6 +629,144 @@ class AuthoritativeFillLedger:
                 "SELECT * FROM ledger_quarantine WHERE resolved=0 ORDER BY id DESC LIMIT ?",
                 (int(limit),)).fetchall()
             return [dict(r) for r in rows]
+        finally:
+            con.close()
+
+    def resolve_quarantine(self, quarantine_key: str, *, resolution_code: str,
+                           resolution_ref: str = "", evidence: Optional[Dict[str, Any]] = None,
+                           resolved_by: str = "recovery") -> bool:
+        """Explicit recovery only: never clears a case without code + evidence ref."""
+        if not str(quarantine_key or "") or not str(resolution_code or "").strip():
+            return False
+        if not str(resolution_ref or "").strip() and not evidence:
+            return False
+        now = time.time()
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            cur = con.execute(
+                "UPDATE ledger_quarantine SET resolved=1,resolved_at=?,resolution_code=?,"
+                "resolution_ref=?,resolved_by=?,evidence_json=? "
+                "WHERE quarantine_key=? AND resolved=0",
+                (now, str(resolution_code), str(resolution_ref), str(resolved_by),
+                 _dump(evidence), str(quarantine_key)))
+            con.execute("COMMIT")
+            return cur.rowcount == 1
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+
+    # ── r245 W3: runtime lease + durable group plans ─────────────────────────
+    def acquire_lease(self, key: str, owner: str, ttl: float = 30.0) -> bool:
+        """Cross-process advisory lease; expired/dead lease can be taken over."""
+        if not key or not owner:
+            return False
+        now = time.time()
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute(
+                "SELECT owner,lease_until FROM ledger_runtime_leases WHERE lease_key=?",
+                (key,)).fetchone()
+            if row is not None and row["owner"] != owner and float(row["lease_until"]) > now:
+                con.execute("COMMIT")
+                return False
+            con.execute(
+                "INSERT INTO ledger_runtime_leases(lease_key,owner,lease_until,updated_at) "
+                "VALUES(?,?,?,?) ON CONFLICT(lease_key) DO UPDATE SET owner=excluded.owner,"
+                "lease_until=excluded.lease_until,updated_at=excluded.updated_at",
+                (key, owner, now + max(1.0, float(ttl)), now))
+            con.execute("COMMIT")
+            return True
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+
+    def release_lease(self, key: str, owner: str) -> None:
+        con = self._connect()
+        try:
+            con.execute("DELETE FROM ledger_runtime_leases WHERE lease_key=? AND owner=?",
+                        (key, owner))
+        finally:
+            con.close()
+
+    def prepare_group_plan(self, plan_key: str, *, symbol: str, trade_id: str,
+                           primary_key: str, before: Dict[str, Any],
+                           expected: Dict[str, Any], applied_qty: float,
+                           applied_gross: float, applied_fee: float,
+                           applied_pnl: float, delta_price: float,
+                           exit_reason: str = "recovered_close") -> bool:
+        """Persist the complete group before any Journal side effect (idempotent)."""
+        if not plan_key or not trade_id or not primary_key:
+            raise ValueError("group plan requires plan_key/trade_id/primary_key")
+        now = time.time()
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            cur = con.execute(
+                "INSERT OR IGNORE INTO ledger_apply_plans"
+                "(plan_key,kind,symbol,trade_id,primary_key,before_json,expect_json,"
+                "applied_qty,applied_gross,applied_fee,applied_pnl,delta_price,exit_reason,"
+                "status,revision,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'prepared',1,?,?)",
+                (plan_key, "ghost_group", symbol, str(trade_id), primary_key,
+                 _dump(before), _dump(expected), float(applied_qty), float(applied_gross),
+                 float(applied_fee), float(applied_pnl), float(delta_price),
+                 str(exit_reason), now, now))
+            con.execute("COMMIT")
+            return cur.rowcount == 1
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+
+    def get_group_plan(self, plan_key: str) -> Optional[Dict[str, Any]]:
+        con = self._connect()
+        try:
+            row = con.execute(
+                "SELECT * FROM ledger_apply_plans WHERE plan_key=?",
+                (str(plan_key or ""),)).fetchone()
+            return dict(row) if row else None
+        finally:
+            con.close()
+
+    def transition_group_plan(self, plan_key: str, *, from_status: str, to_status: str,
+                               error: str = "") -> bool:
+        """CAS by status + revision; only the winning writer advances the plan."""
+        now = time.time()
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute(
+                "SELECT status,revision FROM ledger_apply_plans WHERE plan_key=?",
+                (plan_key,)).fetchone()
+            if row is None or str(row["status"]) != str(from_status):
+                con.execute("COMMIT")
+                return False
+            cur = con.execute(
+                "UPDATE ledger_apply_plans SET status=?,revision=revision+1,"
+                "last_error=?,updated_at=? WHERE plan_key=? AND status=? AND revision=?",
+                (str(to_status), str(error)[:2000], now, plan_key,
+                 str(from_status), int(row["revision"])))
+            con.execute("COMMIT")
+            return cur.rowcount == 1
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+
+    def record_group_attempt(self, plan_key: str, error: str = "") -> None:
+        con = self._connect()
+        try:
+            con.execute(
+                "UPDATE ledger_apply_plans SET attempts=attempts+1,last_error=?,updated_at=? "
+                "WHERE plan_key=?", (str(error)[:2000], time.time(), str(plan_key)))
         finally:
             con.close()
 

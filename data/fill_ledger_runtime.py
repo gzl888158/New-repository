@@ -11,6 +11,7 @@ import copy
 import json
 import math
 import time
+import uuid
 from typing import Any, Dict, Optional, Tuple
 
 from loguru import logger
@@ -93,6 +94,7 @@ class FillLedgerRuntime:
         # r245: only audit fills observed in this process's recent horizon; older
         # historical gaps belong to the explicit W4 recovery path.
         self._fill_audit_since_ms = pending_runtime_since_default()
+        self._owner_token = f"r245:{uuid.uuid4().hex}"
 
     # ── 公共入口 ─────────────────────────────────────────────────────────
     def _lock_for(self, key: str) -> asyncio.Lock:
@@ -108,46 +110,91 @@ class FillLedgerRuntime:
     async def resume(self, key: str) -> str:
         """幂等推进一个 outbox key；返回最新状态名。"""
         async with self._lock_for(key):
-            row = self.ledger.get(key)
-            if not row:
-                return "missing"
-            status = str(row.get("status") or "")
-            if status in ("applied", "records_synced", "quarantined"):
-                return status
-            payload = _loads(row.get("payload"))
-            if payload.get("op") != "fill":
-                return self._quarantine(key, "unknown_outbox_op",
-                                        f"source={row.get('source')} op={payload.get('op')}",
-                                        symbol=row.get("symbol", ""))
-            if row.get("group_id"):
-                return self._quarantine(key, "unexpected_group_fill",
-                                        "fill outbox row must not carry group_id",
-                                        symbol=row.get("symbol", ""))
-            return await self._resume_fill(row, payload)
+            owner = ""
+            acquire = getattr(self.ledger, "acquire_lease", None)
+            if callable(acquire):
+                owner = f"{self._owner_token}:fill:{key}"
+                if not acquire(f"fill:{key}", owner, 30.0):
+                    return "busy"
+            try:
+                return await self._resume_leased(key)
+            finally:
+                if owner:
+                    self.ledger.release_lease(f"fill:{key}", owner)
+
+    async def _resume_leased(self, key: str) -> str:
+        row = self.ledger.get(key)
+        if not row:
+            return "missing"
+        status = str(row.get("status") or "")
+        if status in ("applied", "records_synced", "quarantined"):
+            return status
+        payload = _loads(row.get("payload"))
+        if payload.get("op") != "fill":
+            return self._quarantine(key, "unknown_outbox_op",
+                                    f"source={row.get('source')} op={payload.get('op')}",
+                                    symbol=row.get("symbol", ""))
+        if row.get("group_id"):
+            return self._quarantine(key, "unexpected_group_fill",
+                                    "fill outbox row must not carry group_id",
+                                    symbol=row.get("symbol", ""))
+        return await self._resume_fill(row, payload)
+
+    async def _resume_group(self, group_id: str) -> str:
+        owner = f"{self._owner_token}:group:{group_id}"
+        lease_key = f"group:{group_id}"
+        acquire = getattr(self.ledger, "acquire_lease", None)
+        if callable(acquire) and not acquire(lease_key, owner, 30.0):
+            return "busy"
+        try:
+            plan = self.ledger.get_group_plan(group_id)
+            if plan is None:
+                rows = self.ledger.get_rows_by_group(group_id)
+                if rows and time.time() - min(_f(r.get("created_at")) for r in rows) > 60:
+                    old_keys = []
+                    for row in rows:
+                        old_keys.append(row["claim_key"])
+                        self.ledger.quarantine(
+                            f"{row['claim_key']}:orphan_ghost_group",
+                            symbol=str(row.get("symbol") or ""),
+                            source=str(row.get("source") or "ghost_bill"),
+                            reason="orphan_ghost_group_after_crash",
+                            detail=f"group={group_id} status={row.get('status')}",
+                            claim_key=row["claim_key"])
+                    return "quarantined"
+                return "waiting_plan"
+            from data.ghost_bill_ledger import resume_ghost_group_plan
+            result = await resume_ghost_group_plan(
+                self.ledger, self.journal, self.storage, group_id)
+            status = str(result.get("status") or "error")
+            return "quarantined" if status == "quarantine" else status
+        finally:
+            if callable(acquire):
+                self.ledger.release_lease(lease_key, owner)
 
     async def recover_all(self, limit: int = 500) -> Dict[str, Any]:
         """启动/周期重放：pending 或 journal_applied 的成交 outbox。"""
         outcomes: Dict[str, int] = {}
         processed = 0
+        seen_groups = set()
         rows = self.ledger.list_outbox(("pending", "journal_applied"), limit=limit)
         for row in rows:
             key = row["claim_key"]
             if row.get("group_id"):
-                # ghost group 的崩溃恢复由 ghost 侧处理；这里不越权改金额。
-                # 超过一个观测窗仍停在中间态＝上一进程在 ghost 组应用中断：只隔离告警，
-                # 绝不凭不完整的 before/expected 猜金额（否则可能二次追加）。
-                if time.time() - _f(row.get("created_at")) > 60:
-                    try:
-                        self.ledger.quarantine(
-                            f"{key}:orphan_ghost_group", symbol=str(row.get("symbol") or ""),
-                            source=str(row.get("source") or "ghost_bill"),
-                            reason="orphan_ghost_group_after_crash",
-                            detail=f"group={row.get('group_id')} status={row.get('status')}",
-                            claim_key=key)
-                        outcomes["quarantined"] = outcomes.get("quarantined", 0) + 1
-                        processed += 1
-                    except Exception as exc:
-                        logger.error(f"r228 orphan ghost group quarantine failed {key}: {exc}")
+                group_id = str(row.get("group_id"))
+                if group_id in seen_groups:
+                    continue
+                seen_groups.add(group_id)
+                try:
+                    status = await self._resume_group(group_id)
+                except Exception as exc:
+                    logger.error(f"r245 group resume error {group_id}: "
+                                 f"{type(exc).__name__}: {exc}")
+                    status = "error"
+                if status == "waiting_plan":
+                    continue
+                outcomes[status] = outcomes.get(status, 0) + 1
+                processed += 1
                 continue
             payload = _loads(row.get("payload"))
             if payload.get("op") != "fill":

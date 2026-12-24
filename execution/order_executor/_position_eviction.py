@@ -496,7 +496,11 @@ class PositionEvictionMixin:
             # 4. 清理trade_journal中的open持仓
             journal_cleaned = False
             if self._trade_journal and symbol in self._trade_journal._open_positions:
-                del self._trade_journal._open_positions[symbol]
+                # r245: use the journal helper so a closed_unsettled lifecycle
+                # snapshot is persisted before the in-memory snapshot is removed.
+                self._trade_journal.mark_position_closed(
+                    symbol, strategy_name, reason="orphaned_cleanup")
+                self._trade_journal._open_positions.pop(symbol, None)
                 journal_cleaned = True
                 logger.info(f"Cleaned trade_journal position: {symbol}")
 
@@ -792,4 +796,3 @@ class PositionEvictionMixin:
             return "market"
 
         return "limit"
-

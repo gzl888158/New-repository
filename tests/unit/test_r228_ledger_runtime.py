@@ -172,11 +172,15 @@ async def test_r228_real_arb_fault_replay_is_truth_and_ghost_rebook_is_noop(tmp_
            "ordId": "4210037261544960001", "tradeId": "410327515"} for i in range(3)],
     ]
     cands = build_bill_candidates_with_raw(raw_bills)
-    # record 已关、snapshot 不存在：即使绕过 executor.fresh 保护直接调helper也绝不写金额
+    # r245：record 已关且内存 snapshot 已删，但持久化终态快照可供 ghost 校验；
+    # 对账一致时只允许零增量 covered（旧代码此处会因 journal_snapshot_missing 隔离），
+    # 不得写任何金额。若快照/账目不符，helper 仍必须 quarantine/skip。
     res = await apply_ghost_bills_with_ledger(
         ledger=ledger, journal=journal, storage=storage, rec=r2, candidates=cands,
         indices=[0, 1, 2, 3], rate=0.1)
-    assert res["status"] in ("quarantine", "skip")
+    assert res["status"] in ("covered", "quarantine", "skip")
+    if res["status"] == "covered":
+        assert res["delta_pnl"] == res["delta_fee"] == res["delta_qty"] == 0.0
     assert _record_row(storage, "ARB-USDT-SWAP", rec["id"])["pnl"] == pytest.approx(-0.096095025)
     assert len(ledger.list_outbox(("records_synced",))) == 2
 

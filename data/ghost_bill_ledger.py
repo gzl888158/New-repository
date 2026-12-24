@@ -155,6 +155,38 @@ def _validate_snapshot(rec: Dict[str, Any], snapshot: Any) -> Optional[str]:
     return None
 
 
+def _validate_terminal_snapshot(rec: Dict[str, Any], snapshot: Any) -> Optional[str]:
+    """A terminal snapshot can only zero-cover a closed record with identical totals."""
+    if str(rec.get("status") or "").lower() != "closed":
+        return "terminal_record_not_closed"
+    tol = max(1e-8, abs(_f(getattr(snapshot, "closed_quantity", 0.0))) * 1e-6)
+    if abs(_f(rec.get("quantity")) - _f(getattr(snapshot, "closed_quantity", 0.0))) > tol:
+        return "terminal_record_quantity_mismatch"
+    if not _close(rec.get("pnl"), getattr(snapshot, "realized_pnl_usdt", 0.0)):
+        return "terminal_record_pnl_mismatch"
+    snap_fees = _f(getattr(snapshot, "entry_fee", 0.0)) + _f(getattr(snapshot, "total_fees", 0.0))
+    if not _close(rec.get("fees"), snap_fees):
+        return "terminal_record_fees_mismatch"
+    rec_reason = str(rec.get("exit_reason") or "")
+    snap_reason = str(getattr(snapshot, "exit_reason", "") or "")
+    if snap_reason and rec_reason != snap_reason:
+        return "terminal_record_exit_reason_mismatch"
+    return None
+
+
+def _resolve_snapshot(journal: Any, symbol: str, record_id: str):
+    """Prefer record-id-scoped snapshot; fall back only to legacy memory lookup."""
+    resolver = getattr(journal, "resolve_position_snapshot", None)
+    if callable(resolver):
+        try:
+            return resolver(symbol, record_id)
+        except Exception as exc:
+            logger.error(f"r245 journal snapshot resolve failed {record_id}: {exc}")
+            return None, "error"
+    snap = getattr(journal, "_open_positions", {}).get(symbol)
+    return snap, ("open" if snap is not None else "missing")
+
+
 def _record_updates_for_snapshot(rec: Dict[str, Any], snapshot: Any, *, price: float,
                                  exit_reason: str, close: bool) -> Dict[str, Any]:
     pnl = _f(snapshot.realized_pnl_usdt)
@@ -303,7 +335,8 @@ async def apply_ghost_bills_with_ledger(*, ledger, journal, storage, rec: Dict[s
     symbol = str(rec.get("symbol") or "")
     if journal is None or storage is None:
         return _quarantine(ledger, rec, "journal_unavailable", "")
-    snapshot = getattr(journal, "_open_positions", {}).get(symbol)
+    record_id = str(rec.get("id") or "")
+    snapshot, snapshot_state = _resolve_snapshot(journal, symbol, record_id)
     plan = classify_matched_bills(ledger, str(rec.get("id") or ""), symbol, candidates, indices)
     plan_keys = [bill_identity(candidates[i])[0] for i in indices]
     if plan["duplicate"]:
@@ -320,6 +353,31 @@ async def apply_ghost_bills_with_ledger(*, ledger, journal, storage, rec: Dict[s
                            f"other indices={plan['applied_for_other']}")
     if snapshot is None:
         return _quarantine(ledger, rec, "journal_snapshot_missing", f"{symbol} no snapshot")
+    if snapshot_state == "terminal":
+        # r245: a full close destroyed the live snapshot in the old code. A durable
+        # terminal snapshot now lets a late repeated bill be verified as a true
+        # zero-increment no-op. New unapplied bills are never guessed onto a
+        # terminal lifecycle here; they wait for the explicit recovery path.
+        if plan["unapplied"]:
+            return _quarantine(
+                ledger, rec, "terminal_snapshot_has_unapplied_bills",
+                f"unapplied indices={plan['unapplied']}; no amounts written")
+        bad = _validate_terminal_snapshot(rec, snapshot)
+        if bad:
+            return _quarantine(
+                ledger, rec, bad,
+                f"record qty={rec.get('quantity')} pnl={rec.get('pnl')} fees={rec.get('fees')} "
+                f"status={rec.get('status')} reason={rec.get('exit_reason')}; "
+                f"snapshot closed_qty={_f(getattr(snapshot, 'closed_quantity', 0.0))} "
+                f"pnl={_f(getattr(snapshot, 'realized_pnl_usdt', 0.0))} "
+                f"fees={_f(getattr(snapshot, 'entry_fee', 0.0)) + _f(getattr(snapshot, 'total_fees', 0.0))} "
+                f"reason={getattr(snapshot, 'exit_reason', '')}")
+        return {"status": "covered", "delta_pnl": 0.0, "delta_fee": 0.0,
+                "delta_gross": 0.0, "delta_qty": 0.0,
+                "snapshot_state": "terminal"}
+    if snapshot_state != "open":
+        return _quarantine(ledger, rec, "journal_snapshot_not_terminal",
+                           f"{symbol} snapshot_state={snapshot_state}")
     bad = _validate_snapshot(rec, snapshot)
     if bad:
         return _quarantine(ledger, rec, bad,

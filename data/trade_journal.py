@@ -10,6 +10,14 @@ from sqlalchemy import text
 
 from data.sqlite_storage import SQLiteStorage
 from data.redis_cache import RedisCache
+from data.ledger_snapshots import (
+    CLOSED_UNSETTLED_STATE,
+    TERMINAL_STATE,
+    LedgerSnapshotStore,
+    TerminalPositionSnapshot,
+    build_snapshot_from_position,
+    replace_snapshot,
+)
 from data.agi_trade_feedback import (
     agi_decision_samples, build_reduced_trade, decode_decision_context,
     feed_direction_calibrator, save_trade,
@@ -82,6 +90,7 @@ class PositionSnapshot:
     mfe_usdt: float = 0.0
     mae_usdt: float = 0.0
     direction_gross_pnl_usdt: float = 0.0
+    record_id: str = ""
 
 @dataclass
 class EquityPoint:
@@ -108,6 +117,9 @@ class TradeJournal:
         self._direction_calibrator = None
         self._trades: Dict[str, TradeRecord] = {}
         self._open_positions: Dict[str, PositionSnapshot] = {}
+        # r245: terminal lifecycle snapshots survive memory deletion/restart.
+        self._ledger_snapshots = LedgerSnapshotStore(sqlite_storage)
+        self._terminal_snapshot_fallback: Dict[str, TerminalPositionSnapshot] = {}
         self._equity_curve: List[EquityPoint] = []
         self._daily_stats: Dict[str, Dict[str, Any]] = {}
         self._signal_history: List[Dict[str, Any]] = []
@@ -171,6 +183,59 @@ class TradeJournal:
     def set_fill_runtime(self, runtime):
         """注入 r228 ledger runtime；不注入时保持旧路径兼容。"""
         self._fill_runtime = runtime
+
+    # ── r245: durable terminal lifecycle snapshots ─────────────────────────
+    def _persist_terminal_snapshot_now(self, snapshot: PositionSnapshot, *, record_id: str,
+                                       exit_price: float, exit_reason: str,
+                                       state: str = TERMINAL_STATE,
+                                       closed_quantity: Optional[float] = None
+                                       ) -> Optional[TerminalPositionSnapshot]:
+        """Persist before projections/memory removal; never block or fabricate closure."""
+        if not record_id:
+            logger.error(f"r245 snapshot skipped: empty record_id for {snapshot.symbol}")
+            return None
+        saved = build_snapshot_from_position(
+            snapshot, record_id=record_id, exit_price=exit_price, exit_reason=exit_reason,
+            state=state, closed_quantity=closed_quantity)
+        try:
+            result = self._ledger_snapshots.save(saved)
+            if result in ("inserted", "existing"):
+                self._terminal_snapshot_fallback.pop(str(record_id), None)
+                return saved
+            logger.error(f"r245 terminal snapshot conflict for {record_id}: result={result}")
+        except Exception as exc:
+            logger.error(f"r245 terminal snapshot persist failed for {record_id}: "
+                         f"{type(exc).__name__}: {exc}")
+        # Trading/close must still complete if the auxiliary store errors. Keep the
+        # exact journal state in memory; ghost will not guess amounts on a restart.
+        self._terminal_snapshot_fallback[str(record_id)] = saved
+        return saved
+
+    def get_terminal_snapshot(self, record_id: str) -> Optional[TerminalPositionSnapshot]:
+        rid = str(record_id or "")
+        if not rid:
+            return None
+        try:
+            stored = self._ledger_snapshots.load(rid)
+        except Exception as exc:
+            logger.debug(f"r245 terminal snapshot read failed for {rid}: {exc}")
+            stored = None
+        if stored is not None:
+            return stored
+        return self._terminal_snapshot_fallback.get(rid)
+
+    def resolve_position_snapshot(self, symbol: str, record_id: str = ""):
+        """Resolve snapshot by stable record id first; never let a new lifecycle hijack it."""
+        rid = str(record_id or "")
+        live = self._open_positions.get(symbol)
+        if live is not None:
+            live_rid = str(getattr(live, "record_id", "") or "")
+            if not rid or not live_rid or live_rid == rid:
+                return live, "open"
+        stored = self.get_terminal_snapshot(rid)
+        if stored is not None:
+            return stored, stored.state
+        return None, "missing"
 
     def set_trade_cost_analyzer(self, analyzer):
         """注入交易成本分析器，用于将资金费率/滑点/点差成本入账（平仓时回填）。"""
@@ -317,6 +382,8 @@ class TradeJournal:
             )
         '''))
 
+        # r245: additive durable lifecycle-snapshot table for terminal/closed records.
+        self._ledger_snapshots.ensure_schema(conn)
         conn.commit()
         conn.close()
 
@@ -566,6 +633,7 @@ class TradeJournal:
                     symbol=symbol,
                     strategy_name=rec.get("strategy_name", ""),
                     direction=direction,
+                    record_id=str(rec.get("id") or ""),
                     quantity=qty,
                     avg_cost=entry_price,
                     mark_price=entry_price,
@@ -928,6 +996,7 @@ class TradeJournal:
             symbol=symbol,
             strategy_name=strategy_name,
             direction=direction,
+            record_id=str(trade_id or ""),
             quantity=quantity,
             avg_cost=price,
             mark_price=price,
@@ -1079,6 +1148,34 @@ class TradeJournal:
                 mae_usdt=mae_usdt,
             )
 
+            matching_open_id = str(matching_open.get("id") or "")
+            if matching_open_id:
+                # r245: this is the no-in-memory-snapshot fallback. Preserve what
+                # happened, but mark it closed_unsettled so ghost never treats
+                # estimated costs as an authoritative terminal snapshot.
+                try:
+                    unsettled = replace_snapshot(TerminalPositionSnapshot(
+                        record_id=matching_open_id, symbol=symbol,
+                        strategy_name=str(trade_record.strategy_name or ""),
+                        direction=rec_direction, quantity=0.0,
+                        closed_quantity=rec_qty, avg_cost=entry_price_val,
+                        entry_fee=float(matching_open.get("fees", 0) or 0.0),
+                        total_fees=float(fees or 0.0),
+                        realized_pnl_usdt=pnl_usdt, gross_pnl_usdt=gross_pnl,
+                        leverage=rec_leverage, opened_at=entry_dt.isoformat(),
+                        terminal_at=exit_dt.isoformat(), exit_price=price,
+                        exit_reason=exit_reason, state=CLOSED_UNSETTLED_STATE,
+                        signal_type=str(trade_record.entry_signal_type or ""),
+                        trace_id=str(trade_record.trace_id or ""),
+                    ))
+                    save_result = await asyncio.to_thread(
+                        self._ledger_snapshots.save, unsettled)
+                    if save_result not in ("inserted", "existing"):
+                        logger.error(f"r245 unsettled snapshot conflict for {matching_open_id}")
+                except Exception as exc:
+                    logger.error(f"r245 unsettled snapshot persist failed for "
+                                 f"{matching_open_id}: {type(exc).__name__}: {exc}")
+
             self._trades[trade_record.trade_id] = trade_record
             if win:
                 self._wins += 1
@@ -1091,7 +1188,6 @@ class TradeJournal:
             await self._save_trade(trade_record)
             # 账本闭环：平仓后必须关闭 trade_records 中的 open 记录，
             # 否则该记录仍停留 open 状态，导致 get_all_open_records 重复匹配、幽灵持仓累积
-            matching_open_id = matching_open.get("id")
             if matching_open_id:
                 # 数据完整性的源缺陷修复：此处之前只写 status/close_time/exit_reason，
                 # 却不回写 pnl 与 filled_price，导致 trade_records 中所有经 TradeJournal
@@ -1221,6 +1317,14 @@ class TradeJournal:
             TradeRecord, self.sqlite_storage, snapshot, exit_price, exit_reason,
             pnl_per_unit, trace_id, remaining_qty,
             mfe_usdt=mfe_override, mae_usdt=mae_override)
+        snapshot.record_id = str(trade_record.trade_id or getattr(snapshot, "record_id", "") or "")
+        if remaining_qty <= 0:
+            # r245: persist the exact terminal state BEFORE trades/trade_records are
+            # projected and before _open_positions[symbol] is deleted below.
+            await asyncio.to_thread(
+                self._persist_terminal_snapshot_now, snapshot,
+                record_id=snapshot.record_id, exit_price=exit_price,
+                exit_reason=exit_reason, state=TERMINAL_STATE)
         self._trades[trade_record.trade_id] = trade_record
 
         # 现金流水：每次部分平仓都实现 pnl 与手续费
@@ -1335,6 +1439,21 @@ class TradeJournal:
             return
         if strategy_name and snapshot.strategy_name != strategy_name:
             return
+        # r245: forced cleanup bypasses normal financial close -> keep an
+        # explicitly unsettled snapshot (never usable as terminal truth).
+        record_id = str(getattr(snapshot, "record_id", "") or "")
+        if not record_id:
+            try:
+                rec = self.sqlite_storage.get_latest_open_record(
+                    symbol, strategy_name or snapshot.strategy_name)
+                record_id = str((rec or {}).get("id") or "")
+            except Exception as exc:
+                logger.debug(f"r245 unsettled snapshot record lookup failed: {exc}")
+        if record_id:
+            self._persist_terminal_snapshot_now(
+                snapshot, record_id=record_id,
+                exit_price=float(snapshot.mark_price or snapshot.avg_cost or 0.0),
+                exit_reason=reason, state=CLOSED_UNSETTLED_STATE)
         self.release_capital_for_strategy(snapshot.strategy_name, snapshot.margin)
         del self._open_positions[symbol]
         logger.info(f"Position marked closed in journal: {symbol} (reason={reason})")

@@ -628,3 +628,17 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 - **W5 PASS（专项范围内生产闭环）**：生产ARB生命周期已由权威3腿/等价聚合对平，trades/trade_records/terminal snapshot三方一致，ledger_quarantine id2按证据恢复，无未解决隔离；新代码独立运行30min无新增账本异常。净额0.014524285为退出gross0.01731减exit fees0.002785715（不含另计entry fee0.00277706；总费用0.005562775）；不将“专项闭环”夸大为对历史365笔的全量重结算审计。
 - 残余：①既有代理超时突发仍可出现account_risk_blind/position_sync_degraded瞬时告警，本次自动恢复且未L0；建议基础设施侧另续观/治理，非r245代码可解决；②XRP多仓未退，继续由交易所SL/TP管理，不人工干预；③W5运行boot为20a5354（代码/初始证据），后续W5文档提交bf76bbe之后若watchdog重启会boot新docs commit但代码不变。
 - 回滚目标：停栈后恢复`backups/trading_pre_r245_apply_20261224_185038.db`（trading sha718c…，同orders/state/config备份）与旧代码（W5前运行501ff34/r243）；当前W5证据已保留，回滚需重新评估。未push远端。
+
+---
+
+## 19:35 r248 空仓后EMA全链路跟踪：连续3个goal rounds仓位均未自然退出，任务转入blocked等待外部行情；未触发下游门，未新增成交
+
+### 【每日巡检日报】2026-12-24（被动等待空仓，19:35 快照）
+
+- **目标状态**：goal `goal-cc37ad9d-f664-4807-bbed-c76d4341bcbf` 连续Round1/2/3（18:46、19:25、19:35快照）观察，同一笔 **XRP-USDT-SWAP long** 始终存在，未发生自然退出/空仓；按goal政策已达“同一阻塞条件连续3个rounds”，标记 **blocked**，具体阻塞=`XRP多仓尚未由交易所TP/SL或策略自然退出，空仓与后续EMA成交跟踪无法发生`。不是技术故障或风险阻断；可人工恢复目标继续轮询。
+- **19:35:39最终health**：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch_enabled=false、risk_state_fresh=true、risk_state_age≈30s、pause_reason=null、restart_count=0。
+- **仓位**：position_state saved19:35:04 count1：XRP long qty0.05、avg_cost0.7929、mark0.7879、unrealized≈−0.025U、strategy=trend、risk_level=normal；conditional saved19:35:31 active2、pending0、failed0（SL4214406818799792133 sz0.05@0.7815 live、TP4214400507378905089 sz0.03@0.8249 live）。自16:33开仓至今仍非flat。当前运行boot20a5354/pid21716（r245 W5装载，非本轮改动）。
+- **订单/成交/门**：orders仍18587、trades仍365（新boot后+0/+0，当前r243+r245整段无新单无新fill）；新boot后至19:35 allocation ema_trend ETH **37条全部False/single_position_limit/allocation1.0**，grid XRP7条False/strategy_not_focused/alloc0；order_attempts capital_focus_single_position_limit37、strategy_not_focused7、signal_conflict1等；无order_placed/fill。因未空仓，**EVGATE、TradeCostAnalyzer、churn、L0真实下单链、费用与新增账本闭环均未到达，无法给终态验证**。
+- **已完成的异常处置**：18:20 UNKNOWN margin误报L0已于18:34:47按授权释放并恢复ok，详见18:45节；并行r245 W5已恢复历史ARB隔离账并使当前unresolved quarantine=0（`ledger_quarantine unresolved=0`，DB只读核验19:35），为后续新成交核对准备就绪。网络监控中无新L0；r245 W5测试/观察由并行工作负责，本报告不冒充。
+- **监控收尾**：19:35:19启动的只读watch在确认第3轮仍持仓后按blocked停止并收集（`_r248_watch_partial.out`仅起始基线，无新增事件）；未留后台任务。audit证据`_r248_audit.out`、`_r248_final_health.out`。
+- **下一步（需恢复目标或用户继续指令）**：待XRP自然退出（SL0.7815/TP0.8249或策略退出），立即核对空仓后首条ema_trend信号：allocation=1.0→EV verdict→TradeCostAnalyzer→churn/decision validation→risk_gate→order placed/filled；然后核对orders/trades/trade_records/authoritative_fill_ledger/ledger_quarantine及真实费用PnL。不人工干涉、不放宽风险阈值；本轮未push。

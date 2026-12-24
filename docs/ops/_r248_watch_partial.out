@@ -1,0 +1,2 @@
+WATCH_START 2026-12-24T19:35:19.944392 duration=1800s interval=5s base_orders=18587 base_trades=365 base_positions=1
+19:35:20 http=ok ready=True paused=False kill=False hb=9 fresh=True eq=241.7502632697713 risk_paused=False pos=['XRP-USDT-SWAP:long'] cond=2 orders=18587(+0) trades=365(+0) max_exit=2026-12-24T16:38:14.941593

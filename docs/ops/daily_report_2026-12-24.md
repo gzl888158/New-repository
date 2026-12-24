@@ -1,4 +1,4 @@
-# 2026-12-24 运维日报
+﻿# 2026-12-24 运维日报
 
 ## 09:09 启动与每日巡检（r233b 99bd8a2 已装载；P1 私网鉴权仍阻断）
 
@@ -642,3 +642,41 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 - **已完成的异常处置**：18:20 UNKNOWN margin误报L0已于18:34:47按授权释放并恢复ok，详见18:45节；并行r245 W5已恢复历史ARB隔离账并使当前unresolved quarantine=0（`ledger_quarantine unresolved=0`，DB只读核验19:35），为后续新成交核对准备就绪。网络监控中无新L0；r245 W5测试/观察由并行工作负责，本报告不冒充。
 - **监控收尾**：19:35:19启动的只读watch在确认第3轮仍持仓后按blocked停止并收集（`_r248_watch_partial.out`仅起始基线，无新增事件）；未留后台任务。audit证据`_r248_audit.out`、`_r248_final_health.out`。
 - **下一步（需恢复目标或用户继续指令）**：待XRP自然退出（SL0.7815/TP0.8249或策略退出），立即核对空仓后首条ema_trend信号：allocation=1.0→EV verdict→TradeCostAnalyzer→churn/decision validation→risk_gate→order placed/filled；然后核对orders/trades/trade_records/authoritative_fill_ledger/ledger_quarantine及真实费用PnL。不人工干涉、不放宽风险阈值；本轮未push。
+
+---
+
+## 20:45 r249 空仓后EMA链路恢复真实成交：r245代码6次自拒定位为取整后名义<5U；修复并装载6d26a12后首条ETH信号全门通过，真实成交0.04张@1561.36、手续费0.00312272U；账本闭环待该仓终端退出后终验
+
+### 【每日巡检日报】2026-12-24（r249 修复/装载/首笔真实成交已证，终端账本仍待退出）
+
+#### 一、结论摘要
+用户20:11报告已手动平仓；只读确认 `position_state count=0`、conditional0，独立probe20:22:18 ACCOUNT_OK/POSITIONS_OK count0/PENDING0/conditional0，USDT eq=241.73484136/avail=cash241.73484136/frozen=0/upl=0，确为flat。r245旧代码pid21716在20:11–20:20连续6笔ema_trend ETH信号均获allocation1.0且通过前置门，却在`_post_reduction_recheck`以“取整后0.003币=4.69U<5U”自拒；根因是r487的抬回最小名义逻辑误用未取整的6.00U判据。r249 `6d26a12`按lot取整后的实际币数/名义判断并仅抬回至最小可成交lot；4新测红→绿，全量9628passed仅既有r85/1skipped、mutation CLEAN、门禁PASS；20:22:44装载boot6d26a12/pid17780/tree_clean。**修复后首条EMA信号evt-my1j8xza-00001于20:23:25生成，20:23:41.922真实提交成功，交易所最终filled 0.04张@1561.36，两笔Taker成交合计0.04张，手续费−0.00312272U；本地trade_records新增open记录、orders.db filled、独立OKX账户/仓位/4张SL/TP保护均已核对。** 该仓至20:44仍在，**trades/authoritative_fill_ledger/trade_lifecycle_snapshots的终端退出闭环尚待TP/SL退出后核对；本报告不把开仓凭证冒充已结算闭环。**
+
+#### 二、空仓→r245六次自拒→r249根因修复
+- **空仓后旧代码六次真实拒绝**（pid21716 boot20a5354，orders rowid18588–18593全rejected、filled0、exchange_order_id=NULL；trades仍365）：
+  - trace `evt-my1iswyd-00080`@20:11:10.783；`evt-my1iua8q-00081`@20:12:10.683；`evt-my1ivpl8-00084`@20:13:24.286；`evt-my1ix11b-00086`@20:14:29.262；`evt-my1j2qgq-00088`@20:18:51.574；`evt-my1j4j4q-00089`@20:20:28.788。全部同一WARNING：`Post-reduction recheck rejected ETH-USDT-SWAP: qty=0.003000 contracts=0.03 notional=4.69(or4.68) min_notional=5.00 (strategy=ema_trend)`。未提交交易所、无成交、无费用，不是风险阈值拒绝；此前allocation已allowed=true/1.0 allow_pool（例如首条20:11:00.871），首条TradeCostAnalyzer PASSED cost0.1100%、breakeven1564.9344、P30 Min profit ok。
+- **根因**：`execution/order_executor/_executor.py::_post_reduction_recheck`旧r487先以未取整`quantity*price`（0.00384263×1562.98≈6.00U）判断是否跌破min_notional；实际向下取整为0.03张=0.003币后名义4.69U<5U，才复查并拒绝自己的结果。原意抬回最小可成交量但判据时机错误。
+- **修复6d26a12**：先由 `_round_quantity_to_lot_checked` 得整手张数并转币数，按**实际将提交的`new_quantity*price`**比较min_notional；低于阈值才向上取整到满足5U的最小lot，再算最终币数；若抬回后仍<5U照旧拒绝/落库/报错（fail-closed）。不放宽5U下限、不增加仓位、不改门槛。
+- **测试证据**：新`tests/unit/test_r249_post_reduction_rounded_notional.py`4例；修复前1failed/3passed（实际实盘0.00384263@1562.98 → old返回None并复现4.69<5告警），修复后4passed；覆盖真实ETH案例/原始低于阈值/无需膨胀不抬回/抬回仍低必须拒绝。相关定向101passed；`test_r146_latency...`一次计时抖动失败15ms>1ms，单测重跑passed，与改动关系仅时间波动。全量**9628passed,1failed仅既有r85 killswitch disk proof,1skipped,90warnings,468.32s**；mutation CLEAN。静态门禁 complexity 602files/279652LOC PASS（基线显式+2）、architecture21包环1、blocking-rest9/敏感41、dependency0、init-residue0、order-mutation65均PASS。证据`_r249_targeted.txt`、`_r249_main_full_regression.txt`、`_r249_mutation_check.txt`、`_r249_gates.txt`。
+
+#### 三、r249装载与观察
+- 20:22:18 flat pre-probe如上；20:22:23备份 trading137269248B quick_check ok tables38、orders28192768B ok、state/config备份齐全（`_r249_backup.out`）。
+- stop.py rc0、确认无栈进程/8080释放；20:22:36启动，READY_AFTER12s，boot指纹**commit6d26a12/pid17780/recorded20:22:44/tree_clean=true/dirty_count0/dirty_py[]/config_dirty[]**。20:22:56 Initial equity241.75/effective241.75；20:23:08 RiskGate export loop started，首个新risk快照后health于20:24:14样本已ok/readytrue。
+- r249 5分钟观察`_r249_load_observation.out`共31样本：前7个pre_boot_snapshot degraded/readyfalse（20:23:03–20:24:04），之后24个ok/healthy/readytrue/fresh、paused0/kill0/dirty0；risk_pausedfalse全程。`new_orders=1`即成交单，trades仍365、pos_count1、cond_active4至20:28:08。后续20:28–20:44 watch持续ok/ready/killfalse/fresh，持仓未退。
+
+#### 四、首条r249 EMA信号逐门证据（trace evt-my1j8xza-00001）
+- **产生/分配**：20:23:25.698 `[ema_trend] ETH-USDT-SWAP base_position 296.20 capped to 3.0 USDT (total_capital241.73, allocation0.4805)`；20:23:25.703 signal long @1563.20 qty0.003 conf0.82；allocation_decisions记录`allowed=true, allocation=1.0, layer=focused_allocation, mode=focused, open_position_count=0, reason=allow_pool, strategy=ema_trend, symbol=ETH-USDT-SWAP`；risk `_compute_unified_position_size`20:23:27.664 boost1.00 qty0.003843 notional6.00 margin3.00；signal_sizing_gate把qty0.003→0.003838。
+- **EV/成本/churn/风控**：该trace无EVGATE veto/风险门/churn或decision-validation拒绝记录，FUNNEL于20:23:29.924 pass并进入订单队列（ORD00000000 priority3）。执行器TradeCostAnalyzer20:23:32.084 **PASSED cost0.1100%, breakeven1563.7325**；P30 Min profit ok notional5.9954 expected_profit0.119909 min_required0.023982(fee0.005995×4)；AntiDebounce volatility1.0→multiplier1.50；成本/审核未缩单，FingerprintMasker qty保持0.003838，price1562.0142→1562.2100。EV/成本等部分门的详细数值未单独落全量JSON，本报告只陈述日志可见的PASSED/无拒绝及实际放行，不夸大为逐项公式重算。
+- **提交与取整**：20:23:38.172 OKX place_order body `instId ETH-USDT-SWAP, side buy, ordType limit, sz 0.04张, tdMode isolated, lever2, clOrdId okxqtematETHSWA1798115015752emat, px1562.21`；20:23:41.922 `Order executed:4214860188836671491, long ETH-USDT-SWAP @1562.2100`。r249修复后0.04张=0.004币名义约6.25U≥5U，复检通过并真实提交（与旧6次拒单对照）。
+- **OKX权威最终结果（20:24:10/29独立私有REST只读get_order/get_fills/get_bills/probe）**：订单`4214860188836671491` state=filled、ordType=limit、side=buy、posSide=net、px=1562.21、sz=0.04、**accFillSz=0.04、avgPx=1561.36**；两笔Taker成交execType=T：0.03张@1561.36 fee**−0.00234204U** tradeId4773585266 billId4214860188870225923；0.01张@1561.36 fee**−0.00078068U** tradeId4773585265 billId4214860188870225922。合计**0.04张=0.004ETH、avgPx1561.36、fee−0.00312272USDT**，名义6.24544U、实际费率0.05%。get_order顶层fillSz仅显示最后一笔0.03、accFillSz0.04，已以accFillSz+两条fills+bills互证。交易无rebate、pnl0（开仓）。
+- **持仓/保护（20:24:10 probe + local）**：OKX POSITIONS_OK count1 `ETH-USDT-SWAP long pos0.04张 avgPx1561.36 upl+0.00212 margin3.12272 isolated`；本地position_state首次saved20:23:59 count1 qty0.04 avg1561.36 mark1561.7 upl+0.00136 margin3.12272；到20:44:07 qty0.04 mark1566.91 upl+0.0222；USDT eq241.73387864/avail/cash238.60899864/frozen3.12488/isoEq3.12169262；无pending。4张条件单全live：TP1 algo4214860538440298497 sz0.01@1570.72(40%)、TP2 4214860669235474433 sz0.02@1582.4384(50%)、TP3 4214860761778597889 sz0.01@1595.7099(10%)、SL4214860607025557505 sz0.04@1550.42；local cond saved20:24:33 active4/pending0/failed0。保护完整、风险normal，无人工下单/撤单/平仓。
+
+#### 五、账本/费用核对（开仓阶段，终态未到）
+- **交易所实际**：0.04张@1561.36，两笔fee合计0.00312272U。**本地orders.db**：rowid18594 trace evt-my1j8xza-00001 exchange_order_id4214860188836671491 status=filled quantity0.004币 filled_quantity0.004币 reject_reasonNULL；price列1563.20是信号参考价，不是提交价；订单日志/交易所px1562.21与trade_records.price1562.21一致。**trade_records**唯一新增open：id4214860188836671491 ETH-USDT-SWAP ema_trend long limit quantity0.004币 price1562.21 filled_price1561.36 leverage2 margin3.12442 fees**0.00312442** statusopen create_time20:23:48.628497 exit_reason暂manual signal_typeema_trend_entry trace一致。日志20:23:44 `_open_position: Position opened long ETH… qty0.0040 margin3.12 fee0.0031`；数量与交易所0.04张×0.1=0.004币一致。
+- **已发现小额估算差（须保留为残余）**：本地margin3.12442按提交限价1562.21×0.004/2算，交易所实际3.12272按成交均价1561.36算，差**0.00170U**；本地fees0.00312442按限价×0.004×0.05%估算，交易所两笔实际合计0.00312272，**本地多计0.00000170USDT**。是正向价格改善下用限价估算而非实际成交费的差异，不影响数量/真实仓位，但严格对账不能称分毫不差。r245 fill completeness对开仓费仅只读审计未自动回写；新开仓尚无terminal snapshot，待在退出时核对最终entry_fee使用哪个数及是否再次出现mismatch。
+- **trades/authoritative ledger**：至20:44 `trades`仍365（新增0，开仓open尚未进closed trades表），authoritative_fill_ledger仍10行全records_synced，未出现新ord/两tradeId/billId条目；ledger_trade_links仍10。r245设计覆盖开仓费/生命周期，终态才写trade_lifecycle_snapshots；当前仅有旧XRP/ARB两条terminal快照，新增ETH open snapshot0，属未终结阶段，不伪称已闭环。ledger_quarantine unresolved0（id1/id2 resolved1），无新隔离；需等TP/SL部分及全平后确认每腿唯一覆盖、records/trades fees(entry+exit)、PnL、terminal hash。当前只确认开仓事实、保护与局部记录一致，**最终账本闭环PENDING_EXIT**。
+- **其他观察项**：①首个新risk快照/health ok于20:24:14样本，而成交20:23:41.922，health在boot后短暂degraded/pre_boot_snapshot并不能证明内存risk未执行；记录为健康信标就绪时序P2，不当作成交已通过health evidence。②`_resolve_fill_info`20:23:42/48报警“fill_sz0.03<requested0.004币”，实际是仅读顶层最后一笔fillSz；它保留请求quantity0.004，交易终态accFillSz0.04+两笔fills0.03/0.01证实际全量，本地order filled0.004/记录正确。该告警原因及读取字段值得后续小修，不造成本次数量少计。③并行r245 W5历史隔离恢复属前序工作，不重复归功。
+
+#### 六、证据与下一步
+- 证据：`_r249_preload_probe.out`、`_r249_backup.out`、`_r249_start.out`、`_r249_load_observation.out`、`_r249_trace_first.out`、`_r249_trace_afterfill.out`、`_r249_exchange_verify.out`、`_r249_postfill_probe.out`、`_r249_fill_trace_log.out`、`_r249_ledger_check.out`、全量/门禁/定向测试输出。运行boot=6d26a12/pid17780，HEAD=6d26a12（报告提交前），主树代码clean。
+- **下一步**：只读watch当前ETH多仓到TP1/TP2/TP3/SL自然退出，逐腿记录订单、fees、gross/PnL、authoritative ledger、records/trades/snapshot与quarantine；如新ema信号加仓或其它策略动作，按实际证据记录，不放宽单仓/风险阈值。到达terminal后补全费用/PnL闭环或报告差异，再判目标是否完成；当前“真实新订单与成交”已实现，**“终端账本闭环”未完成，goal保持active**。

@@ -1,0 +1,54 @@
+【r238 出口固定与 L0 解除闭环】2026-12-24 12:51–13:04（Asia/Shanghai）
+
+一、为什么需要操作代理（P1 前提）
+- 12:28:33 原 r235 进程因出口轮换到未白名单IP导致 risk_margin UNKNOWN=1.0，L0自动armed。
+- 12:41、12:47 多次只读probe均能成功（flat/0挂单/保证金0），但引擎日志持续有出口
+  176.34.33.65 的50110/HTTP401/Timeout。原Clash `GLOBAL`=“2x专线-日本-2”多次拨号出口在
+  176.34.33.65 与16.76.137.47之间轮换（ipify重复实测），只有部分落点被OKX白名单接受。
+  因此“一次probe成功”不等于引擎持续可用，之前合理地没有解除L0。
+
+二、稳定出口探测与固定（操作环境变更，非API密钥变更）
+- 12:51:56读取运行中mihomo外部控制器（Windows named pipe，secret仅在内存/不落盘）：
+  原GLOBAL=2x专线-日本-2。
+- 12:51:56–12:57:02逐节点切换GLOBAL做只读验证：每个候选3次ipify出口 + 用配置中7把key各做一次
+  OKX只读 GET /api/v5/account/balance（无交易写接口，不打印key/secret/token）。
+  结果摘要（详见 `_r238_proxy_candidate_trial.out`）：
+  * 日本-2（原）：egress 176.34.33.65/176.34.33.65/16.76.137.47 轮换，端点不稳定；
+  * 日本-1：18.178.204.202/35.74.250.40，0/7 keys code0；
+  * 日本-3：43.207.42.15 稳定，0/7；
+  * 香港-1/2/3、新加坡-1/2/3、台湾1：0/7成功（部分IP属于已知被拒出口）；
+  * 日本cdn1：仅2/7，且出口/SSL抖动；
+  * **台湾2|5倍率|勿跑大流量：3/3次出口=118.166.5.177，7/7把key均 code0**。
+- 12:57:02将GLOBAL固定到 **“台湾2|5倍率|勿跑大流量”**；FINAL_GLOBAL验证同值。原选择
+  “2x专线-日本-2”已保存在本轮记录，可由运营者按需要切回；该节点计费标注5倍率/勿跑大流量，
+  仅是恢复交易稳定性的临时固定，是否存在更优长期节点由运营者决定。未修改配置订阅、端口、
+  系统代理或密钥，只改变运行中GLOBAL选择并留痕。
+
+三、固定后的持续稳定窗口与二次只读 probe
+- 固定后旧连接在12:57:16出现最后一次 NETWORK-DOWN→同刻NETWORK-RECOVERED；此后
+  **12:57:20–13:02:28** 的trading日志（仅统计带时间戳行，640行）中
+  HTTP401=0、50110=0、OKX-50110注记=0、TimeoutError=0、NETWORK-DOWN=0、私网通道恢复日志=0。
+  期间出口ipify重复均118.166.5.177。
+- 13:02:34 probe1：ACCOUNT_OK=True，totalEq≈241.4802869；USDT eq/cashBal/avail=241.7474350、
+  frozen0、upl0；POSITIONS_OK count0、PENDING_OK count0、conditional algo0、move_order_stop0；
+  PRIVATE_AUTH_BLOCKED=False。
+- 13:02:53 probe2（间隔19秒，新客户端）：同样 ACCOUNT_OK=True、USDT eq/avail=241.7474350、
+  frozen0、POSITIONS/PENDING/algo全0；egress三次均118.166.5.177。两次均独立只读，无写接口。
+- 满足本轮预设门槛：连续≥5分钟引擎日志无鉴权/网络错误 + 连续两次probe flat/保证金0。
+
+四、按运营者授权令牌流程解除12:28 L0
+- 13:03:25 调用 `POST /api/kill_switch/toggle`：enable=false，confirm_token=环境
+  `KILLSWITCH_DISABLE_TOKEN`（未打印/未落盘），Authorization=DASHBOARD_TOKEN（未打印），
+  request_id=**r238-l0-release-9479541b28d0**，by=ops_agent_r238。
+  HTTP200；API回 `success=true, immediate=false, enabled=false`，命令入队。
+- 13:04:06 engine消费：control_audit显示同rid `source=dashboard result=applied:proof_verified`；
+  kill_switch_state enabled=false；13:04:07脚本轮询确认磁盘生效（SLEPT42s）。
+  这是r235控制面修复后的正常 queued→applied 路径（非直接改JSON）。
+- 解除后health连续3次：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、
+  kill_switch_enabled=false、restart_count=0。即 **health由degraded→ok** 已实测。
+- 本轮token仅用于运营者授权的L0解除，未用于其它修改；无人工下单/撤单/划转/改仓。
+
+五、证据原文
+- 节点试选 stdout：`_r238_proxy_candidate_trial.out`（含各候选egress及code计数）；
+- 两次稳定probe：`_r238_probe_stable1.out` / `_r238_probe_stable2.out`；
+- 解除请求响应：`_r238_release_l0.out`；原始runtime选择由mihomo cache保留。

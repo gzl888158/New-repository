@@ -1,0 +1,36 @@
+﻿13:05:09 startup=watchdog_start/main=/dash= health=unavailable
+13:05:13 startup=watchdog_start/main=/dash= health=unavailable
+13:05:17 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=70.22 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=3
+13:05:18 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=71.77 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=4
+13:05:20 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=73.28 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=6
+13:05:21 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=74.81 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=8
+13:05:23 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=76.33 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=9
+13:05:24 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=77.85 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=1
+13:05:26 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=79.4 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=2
+13:05:27 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=80.91 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=4
+13:05:29 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=83.42 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=5
+13:05:31 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=85.24 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=8
+13:05:33 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=87.23 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=0
+13:05:35 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=89.27 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=2
+13:05:37 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=91.54 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=4
+13:05:39 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=93.26 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=6
+13:05:41 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=94.84 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=8
+13:05:43 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=96.37 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=9
+13:05:44 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=97.91 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=1
+13:05:46 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=99.43 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=2
+13:05:47 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=100.96 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=4
+13:05:49 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=102.52 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=5
+13:05:50 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=104.04 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=7
+13:05:52 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=105.56 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=8
+13:05:53 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=107.08 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=0
+13:05:55 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=108.6 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=1
+13:05:56 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=110.13 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=3
+13:05:58 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=111.65 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=4
+13:06:00 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=113.17 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=6
+13:06:01 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=114.69 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=7
+13:06:03 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=116.22 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=9
+13:06:04 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=117.73 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=0
+13:06:06 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=119.25 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=2
+13:06:07 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=120.78 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=3
+13:06:09 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=122.29 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=5
+13:06:10 startup=running/main=True/dash=True health=degraded ready=False fresh=False age=123.81 reason=pre_boot_snapshot readyReason=pre_boot_snapshot kill=False pid=6

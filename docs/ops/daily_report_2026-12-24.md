@@ -269,3 +269,42 @@ r237 修复 r236 新鲜度门与现有长恢复循环之间的耦合：将 `risk
 2. 稳定性达标后再次只读probe与日志窗口复核；再按运营者授权令牌解除12:28的L0，观察health从degraded→ok。
 3. 用户明确确认维护窗口后，再走完整停栈/备份/启动装载r236+r237并观察；当前不紧急重启。
 4. 后续候选：代理固定出口/白名单探测、通用自适应硬门、append有界性与自然成交验证。
+
+---
+
+## 13:10 r238 执行闭环：固定稳定出口→两次probe确认→解除L0→维护装载r236+r237→观察PASS
+
+### 【每日巡检日报】2026-12-24（r238 执行闭环，13:10 快照）
+
+#### 一、结论摘要
+已按给定顺序完成：**①固定代理到稳定出口 118.166.5.177（Taiwan2）→②连续5分钟引擎日志0鉴权/网络错误 + 两次独立只读probe均flat/保证金0→③按运营者token流程成功解除12:28 L0，health degraded→ok→④在维护窗口备份/停栈/独立复核/启动，一次性装载r236（0bbf9a0）+r237（82be03f），boot 2125f5d/engine pid18492/tree_clean；r236在首gate写出前正确degraded(pre_boot_snapshot)，13:06:35新gate后自动ok；r237独立导出约每30s，观察16/16样本ok。当前运行健康、flat、L0 false、可交易，未触发回滚。**
+
+#### 二、稳定性前提与代理固定（非API密钥变更）
+- 原GLOBAL=“2x专线-日本-2”出口在176.34.33.65与16.76.137.47间轮换，前者不在白名单导致反复50110/UNKNOWN；故之前一次probe成功仍拒绝解除L0。
+- 通过运行中mihomo named-pipe read-only/逐节点验证（每候选3次egress+7把key各一次只读 GET account/balance，无写交易接口、无打印凭据）：日本-1/3、香港1–3、新加坡1–3、台湾1等均非全7成功；日本cdn1仅2/7且SSL抖动；**台湾2|5倍率|勿跑大流量：3/3 egress=118.166.5.177、7/7 keys code0**。
+- 12:57:02将运行中GLOBAL固定为“台湾2|5倍率|勿跑大流量”；固定前选择“2x专线-日本-2”已留档可回退。该节点有5倍率/勿跑大流量提示，仅作临时稳定出口；长期可把118.166.5.177加白/选更合适节点后由运营者决定。未改订阅/端口/系统代理/密钥。
+- 12:57:20–13:02:28带时间戳日志640行：HTTP401/50110/TimeoutError/NETWORK-DOWN/私网通道恢复日志均**0**；13:02:34与13:02:53两次独立只读probe：ACCOUNT_OK、USDT eq/avail=241.7474350383、frozen0、margin占用0、positions/pending/algo全0。满足“出口稳定后”条件。
+
+#### 三、12:28 L0解除与health恢复
+- 13:03:25调用运营者授权端点 `/api/kill_switch/toggle` enable=false，使用环境KILLSWITCH_DISABLE_TOKEN/ DASHBOARD_TOKEN（不打印不落盘），request_id=`r238-l0-release-9479541b28d0`，by=ops_agent_r238；API回success/immediate=false，命令入队。
+- 13:04:06 engine消费：control_audit同rid `source=dashboard result=applied:proof_verified`；13:04:07轮询kill_switch_state确认enabled=false，slept42s。未直接改JSON，未手动动仓。
+- 解除后health连续3次：status=ok/ready=true/paused=false/kill=false/restart0。**health实测由degraded→ok**。
+
+#### 四、维护装载（备份→停栈→复核→启动）与实验验收
+- 备份（SQLite online backup API）：`trading_pre_r236_r237_apply_20261224_130432.db` 136,404,992B quick_check ok35表；`orders_pre_r236_r237_apply_...db` 28,106,752B ok1表；附conditional_orders/kill_switch_state状态副本。回滚目标上一稳定代码682c030+本轮备份。
+- 13:04:49 stop.py rc0：停前在途单0；6进程全部退出；清app.lock/heartbeat/startup；8080释放；独立Get-CimInstance应用python0/端口无LISTEN。13:05:06 Start-Process Hidden启动launcher23476。就绪约8s（13:05:17 startup=running/mainTrue/dashTrue）。
+- 新boot指纹：**commit=2125f5d（r236+r237代码）、engine pid=18492、recorded_at=13:05:12、tree_clean=true/dirty_count0/dirty_py[]/config_dirty[]**；无dirty docs启动CRITICAL。核心进程 watchdog6412→17956，main1900→18492，dashboard11832→2156。
+- **r236实测**：13:05:17–13:06:29 health=degraded/readyfalse/freshfalse/reason=pre_boot_snapshot（risk_state_age70s→142s，旧gate13:04:06来自r235）；13:06:35.262新boot首次写出risk_gate；13:06:49 health=**ok/readytrue/pausedfalse/killfalse/fresh=true/reason=fresh/readyReason=null/restart0**。证明首gate前不再假ready、新gate后自动恢复。
+- **r237实测**：13:05:34.927日志 RiskGate export loop started；新boot gate时间戳：13:06:35.262→13:07:05.270→13:07:35.270→13:07:45.142(auto兼容额外写)→13:08:05.306→13:08:35.328→13:08:47.546→13:09:05.334→13:09:35.338→13:10:05.326；独立任务每约30s稳定写，相邻最大间隔≤30s，gate age观察窗8.27–29.59s，远小于180s。
+- 观察窗13:07:33–13:10:04共16样本×10s：16/16 HTTP status=ok/trading_engine=healthy/readytrue/killfalse/fresh=true/restart0/hb age0–10s；risk_eq≈241.76552U恒稳、risk_paused=false；pos_count0、cond_active0、orders仍18570且max_create=12:00:10（新boot后0订单）、trades363无新成交。13:10:08/23复核同健康；uptime≈300s。
+- 新boot13:05:06–13:10:02日志：RiskGate export loop started1、TimeoutError5（孤立偶发，未持续、未使health降级）；HTTP401/50110/auth_circuit_open/NETWORK-DOWN均0。装载验收PASS，未回滚。
+
+#### 五、改动/证据
+- 环境操作：mihomo GLOBAL由2x日本-2改为台湾2；12:28 L0按token解除；执行维护停启装载r236+r237。代码/文档HEAD=2125f5d启动时clean；未改业务阈值/策略/config/密钥。
+- 新增证据：`_r238_proxy_pin_and_l0_release.out`、`_r238_load_acceptance.out`、`_r238_proxy_candidate_trial.out`、`_r238_probe_stable1/2.out`、`_r238_release_l0.out`、`_r238_backup.out`、`_r238_stop.out`、`_r238_start.out`、`_r238_startup_health.out`、`_r238_load_observation.out`（后述文件提交在本段文档同批）。
+- r236/r237代码全量证据分别见`_r236_main_final_regression.txt`（9579 passed/仅既有r85）与`_r237_main_final_regression.txt`（9583 passed/仅既有r85）；本轮装载为完整维护流程，备份/门禁齐全。
+
+#### 六、下一步观察
+1. 保持r236+r237/pid18492运行，继续观察≥10–15分钟健康、gate每30s刷新、L0/paused一致性与自然交易；当前flat无新成交。
+2. 运营者决定长期出口策略（建议把118.166.5.177加白或钉稳定节点；注意台湾2节点5倍率提示），若切回原节点需重新验证稳定性；如认证/权益再次异常则L0应自动保护、health degraded，按既有token流程处置。
+3. 后续r239候选：自然开仓→保护单→退出实证、通用自适应硬门、append有界性专项；当前不额外重启。

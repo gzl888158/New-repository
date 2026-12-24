@@ -1,0 +1,66 @@
+【r238 维护装载验收：r236+r237（master 2125f5d）】2026-12-24 13:04–13:10（Asia/Shanghai）
+
+一、准入与备份
+- 稳定出口pinned `台湾2|5倍率|勿跑大流量`, egress118.166.5.177；12:57:20–13:02:28
+  timestamped日志640行，HTTP401/50110/TimeoutError/NETWORK-DOWN/私网恢复日志均0。
+- 两次独立只读OKX probe（13:02:34/13:02:53）均ACCOUNT_OK、USDT eq/avail=241.7474350383、
+  frozen=0、margin used est0、positions/pending/conditional/move_order_stop全0；认证正常。
+- 13:03:25经运营者token端点解除12:28 L0；13:04:06 applied:proof_verified，13:04:07磁盘生效，
+  health ok/ready true/kill false。详见 `_r238_proxy_pin_and_l0_release.out`。
+- 维护前主树git clean HEAD=2125f5d（包含r236 0bbf9a0与r237 82be03f代码及docs）。
+- SQLite online backup API（只读源）：
+  * backups/trading_pre_r236_r237_apply_20261224_130432.db 136,404,992B, quick_check=ok,35 tables；
+  * backups/orders_pre_r236_r237_apply_20261224_130432.db 28,106,752B, quick_check=ok,1 table；
+  * 状态副本 conditional_orders/kill_switch_state *_pre_r236_r237_apply_20261224_130432.json。
+
+二、停栈→独立复核→启动（完整维护窗口）
+- 13:04:49 stop.py rc0：停栈前在途单普查0笔；通知6进程全部退出；清理app.lock/heartbeat/
+  startup_status；8080端口已释放；脚本确认无本系统残留进程。
+- 独立复核：Get-CimInstance过滤okx_quant_trading python=0；无8080 LISTENING。
+- 13:05:06 Start-Process Hidden启动 start.py launcher pid23476（`_r238_start.out`）。
+- 13:05:09 watchdog包装6412→17956，main包装1900→engine **18492**；13:05:12 dashboard11832→2156；
+  launcher后续退出。engine boot_fingerprint：commit=**2125f5d**/pid=18492/recorded_at=13:05:12/
+  **tree_clean=true, tree_digest=clean, dirty_count=0, dirty_py=[], config_dirty=[]**；
+  说明r236+r237已随干净主树一次性装载（不再有dirty docs启动CRITICAL）。
+- 启动就绪：13:05:17 `_r238_startup_health.out`记录 startup=running/main=True/dash=True，
+  `/api/health` HTTP200，trading_engine=healthy，heartbeat age个位数；启动耗时约8秒。
+
+三、r236 实测：首gate前 degraded，不假ready；新gate写出后自动ok
+- 13:05:17–13:06:29逐样本：status=**degraded**、trading_ready=false、risk_state_fresh=false、
+  risk_state_reason=**pre_boot_snapshot**、trading_ready_reason=pre_boot_snapshot，
+  risk_state_age从70.22s递增至142.33s；旧gate last_update=13:04:06.877（上一r235进程所写）。
+  此时进程heartbeat已healthy、L0已false，但r236正确阻止了旧快照造成假ready。
+- 13:05:34.927 日志 `RiskGate export loop started`（r237独立任务上线）。
+- 13:06:35.261826 新boot pid18492首次写出risk_gate_status（initial60s计时到点），
+  trading_paused=false/global paused=false，health翻为 fresh=true/age约14s。
+- 13:06:49 `/api/health`：**status=ok / trading_engine=healthy / trading_ready=true /
+  trading_paused=false / kill_switch_enabled=false / risk_state_fresh=true /
+  risk_state_reason=fresh / trading_ready_reason=null / restart_count=0**。
+  即r236上线前后观测符合设计：旧快照 read→degraded；本boot新gate→ok。
+
+四、r237 实测：独立导出按约30s刷新（另auto_recovery仍有兼容写入）
+- 13:06:35.262 → 13:07:05.270 → 13:07:35.270 → 13:07:45.142 → 13:08:05.306 →
+  13:08:35.328 → 13:08:47.546 → 13:09:05.334 → 13:09:35.338 → 13:10:05.326（HTTP health）。
+- 可辨认的独立risk_gate_export任务在:35/:05每30s写入；auto_recovery兼容路径偶有额外写入
+  (:45/:47等)，但所有相邻变化最大间隔≤30s，gate age在观察窗始终8.27–29.59s，远低于180s。
+  说明把导出解耦后，即使重恢复步骤忙，健康快照也不会被拖旧。
+
+五、装载后观察（13:07:33–13:10:04，16 samples ×10s，`_r238_load_observation.out`）
+- 16/16样本: HTTP status=ok、trading_engine=healthy、trading_ready=true、kill_switch_enabled=false、
+  risk_state_fresh=true/reason=fresh、restart_count=0、heartbeat age 0–10s。
+- risk_eq恒约241.76552U，risk_paused=false；position_state pos_count=0；conditional active0；
+  orders total/maxrowid18570，max_create_time仍12:00:10（新boot后0新订单）；trades363无新成交。
+- 13:05:06–13:10:02 timestamped日志：RiskGate export loop started1；TimeoutError5（孤立偶发，
+  未持续、未使health/ready降级）；**HTTP401=0、50110=0、auth_circuit_open=0、NETWORK-DOWN=0**。
+- 13:10:08/13:10:23最终只读：health ok/readytrue/pausedfalse/killfalse/fresh=true，risk eq≈241.765517U，
+  heartbeat pid18492 running，uptime≈300s，positions={}，conditional active0。
+- 结论：**r236+r237装载验收PASS**。先前12:28 L0解除与health degraded→ok已在正常运营者令牌路径下完成；
+  当前稳定交易观察窗继续。
+
+六、回滚/边界
+- 如新boot后续异常，代码回滚目标为上一稳定 **682c030**（r235），数据库/状态恢复本轮备份；
+  代理固定选择为运行态环境变更，不在git/DB备份内。当前未触发回滚。
+- 本轮改动：仅环境代理GLOBAL选择、按授权token解除L0、正常stop/start维护装载已全量通过的r236+r237；
+  未改密钥/API白名单/config阈值/风控规则，未人工下单/撤单/划转/改仓，未push。
+- 仍待运营者决定的长期事项：台湾2节点有“5倍率/勿跑大流量”计费提示，仅为稳定出口临时固定；
+  可将118.166.5.177加入长期白名单/钉更合适节点后，再由运营者决定是否切回2x日本节点。

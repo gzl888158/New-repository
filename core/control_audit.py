@@ -57,7 +57,7 @@ class ControlCommandGate:
         self._replay()
 
     def _replay(self):
-        """启动时从审计日志回放已处理的 request_id。"""
+        """启动时从审计日志回放已处理的 request_id（queued:* 只是入队通知，不算已处理）。"""
         try:
             if not os.path.exists(self._audit_path):
                 return
@@ -72,7 +72,7 @@ class ControlCommandGate:
                         continue
                     rid = rec.get("request_id")
                     ts = rec.get("ts")
-                    if rid and isinstance(ts, (int, float)):
+                    if rid and isinstance(ts, (int, float)) and not str(rec.get("result", "")).startswith("queued:"):
                         self._seen[rid] = float(ts)
         except OSError:
             pass
@@ -108,4 +108,3 @@ class ControlCommandGate:
             except OSError:
                 pass
         return record
-

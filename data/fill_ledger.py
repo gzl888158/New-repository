@@ -14,6 +14,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 _ACTIVE_STATES = ("pending", "journal_applied")
 _DONE_STATES = ("applied", "records_synced")
+# r245: order_tracking/algo callers persist the exchange's order-level aggregate.
+# A ghost bill or /trade/fills row is a single fill detail. The old "any row with
+# the same ordId is a duplicate" rule silently swallowed a later leg of a
+# multi-fill order. Aggregate sources keep order-level dedupe; detail sources may
+# coexist for the same ordId as long as the fill identity differs.
+_AGGREGATE_SOURCES = frozenset({"algo", "order_tracking"})
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS authoritative_fill_ledger (
@@ -127,6 +133,30 @@ def _fee_abs(bill: Dict[str, Any]) -> float:
         return abs(float(str(fee or "0").split(" ")[0]))
 
 
+def fill_fact_kind(source: str) -> str:
+    """Return aggregate/detail for a ledger source (existing rows need no migration)."""
+    return "aggregate" if str(source or "") in _AGGREGATE_SOURCES else "detail"
+
+
+def _details_cover_aggregate(rows: Sequence[Dict[str, Any]], *, coin_qty: float,
+                             gross: float, fee: float) -> Tuple[bool, str]:
+    """Whether persisted detail facts economically equal the incoming aggregate."""
+    if not rows or float(coin_qty or 0.0) <= 0:
+        return False, "missing_detail_or_aggregate_quantity"
+    qty = sum(float(r.get("coin_qty") or 0.0) for r in rows)
+    gross_sum = sum(float(r.get("gross_pnl") or 0.0) for r in rows)
+    fee_sum = sum(float(r.get("fee") or 0.0) for r in rows)
+    qty_tol = max(1e-8, abs(float(coin_qty)) * 1e-6)
+    money_tol = max(1e-7, abs(float(gross or 0.0)) * 1e-6, abs(float(fee or 0.0)) * 1e-6)
+    if abs(qty - float(coin_qty)) > qty_tol:
+        return False, f"detail_qty={qty:.10f} aggregate_qty={float(coin_qty):.10f}"
+    if abs(gross_sum - float(gross or 0.0)) > money_tol:
+        return False, f"detail_gross={gross_sum:.10f} aggregate_gross={float(gross or 0.0):.10f}"
+    if abs(fee_sum - float(fee or 0.0)) > money_tol:
+        return False, f"detail_fee={fee_sum:.10f} aggregate_fee={float(fee or 0.0):.10f}"
+    return True, ""
+
+
 class AuthoritativeFillLedger:
     """单事务幂等认领；API fail-closed，未认领不得进入权威财务写入。"""
 
@@ -185,10 +215,13 @@ class AuthoritativeFillLedger:
                       coin_qty: float = 0.0, payload: Optional[Dict[str, Any]] = None,
                       strategy_name: str = "", direction: str = "", exit_reason: str = "",
                       trade_record_id: str = "", group_id: str = "") -> Tuple[bool, Dict[str, Any]]:
-        """先持久认领再记账。同一 ordId 的既有行（任何来源/状态）也视为重复。
+        """先持久认领再记账；r245 区分订单聚合事实与逐笔 detail 事实。
 
-        返回 (created, row)。created=False 时 row 可能是精确 key 的既有行，也可能是
-        同 ordId 已覆盖该订单的其他 key 行（``_duplicate_of`` 指向它的 claim_key）。
+        返回 (created, row)。created=False 时 row 可能是精确 key 的既有行，
+        也可能是同一 ordId 已覆盖的 aggregate/detail 行（``_duplicate_of``
+        指向它的 claim_key）。仅按 ordId 的旧去重仍用于 aggregate 来源；
+        detail 来源允许多笔不同 tradeId 的 fill 共存。aggregate 与已有 detail
+        不能对平时 row 带 ``_coverage_conflict``，调用方不得再按估算入账。
         """
         if not key or not symbol:
             raise ValueError("claim key and symbol are required")
@@ -202,14 +235,41 @@ class AuthoritativeFillLedger:
                 con.execute("COMMIT")
                 return False, dict(row)
             if ord_id:
-                dup = con.execute(
+                siblings = [dict(r) for r in con.execute(
                     "SELECT * FROM authoritative_fill_ledger WHERE symbol=? AND ord_id=? "
-                    "AND claim_key<>? ORDER BY created_at LIMIT 1",
-                    (symbol, ord_id, key)).fetchone()
-                if dup:
+                    "AND claim_key<>? ORDER BY created_at",
+                    (symbol, ord_id, key)).fetchall()]
+                aggregates = [r for r in siblings
+                              if fill_fact_kind(r.get("source", "")) == "aggregate"]
+                details = [r for r in siblings
+                           if fill_fact_kind(r.get("source", "")) == "detail"]
+                incoming_kind = fill_fact_kind(source)
+                duplicate = None
+                conflict = None
+                if incoming_kind == "aggregate":
+                    if aggregates:
+                        duplicate = aggregates[0]
+                    elif details:
+                        covered, why = _details_cover_aggregate(
+                            details, coin_qty=coin_qty, gross=gross, fee=fee)
+                        if covered:
+                            duplicate = details[0]
+                            duplicate["_covered_by_details"] = len(details)
+                        else:
+                            conflict = details[0]
+                            conflict["_coverage_conflict"] = why
+                else:
+                    if aggregates:
+                        duplicate = aggregates[0]
+                    elif trade_id:
+                        same_trade = [r for r in details
+                                      if str(r.get("trade_id") or "") == str(trade_id)]
+                        if same_trade:
+                            duplicate = same_trade[0]
+                if duplicate is not None or conflict is not None:
                     con.execute("COMMIT")
-                    out = dict(dup)
-                    out["_duplicate_of"] = dup["claim_key"]
+                    out = dict(duplicate if duplicate is not None else conflict)
+                    out["_duplicate_of"] = out["claim_key"]
                     return False, out
             con.execute(
                 "INSERT INTO authoritative_fill_ledger"
@@ -239,6 +299,7 @@ class AuthoritativeFillLedger:
         try:
             con.execute("BEGIN IMMEDIATE")
             seen: set = set()
+            seen_ord_trade: set = set()
             keys = []
             for e in entries:
                 key = str(e.get("claim_key") or "")
@@ -249,18 +310,36 @@ class AuthoritativeFillLedger:
                     con.execute("ROLLBACK")
                     return False, [], {"reason": "duplicate_in_group", "claim_key": key}
                 seen.add(key)
+                ord_trade = (str(e.get("ord_id") or ""), str(e.get("trade_id") or ""))
+                if ord_trade[0] and ord_trade[1] and ord_trade in seen_ord_trade:
+                    con.execute("ROLLBACK")
+                    return False, [], {"reason": "duplicate_fill_in_group",
+                                       "ord_id": ord_trade[0], "trade_id": ord_trade[1]}
+                if ord_trade[0] and ord_trade[1]:
+                    seen_ord_trade.add(ord_trade)
                 row = con.execute("SELECT * FROM authoritative_fill_ledger WHERE claim_key=?",
                                   (key,)).fetchone()
                 if row:
                     con.execute("ROLLBACK")
                     return False, [], dict(row)
                 if e.get("ord_id"):
-                    dup = con.execute(
+                    siblings = [dict(r) for r in con.execute(
                         "SELECT * FROM authoritative_fill_ledger WHERE symbol=? AND ord_id=? "
-                        "AND claim_key<>?", (e["symbol"], e["ord_id"], key)).fetchone()
-                    if dup:
+                        "AND claim_key<>?", (e["symbol"], e["ord_id"], key)).fetchall()]
+                    aggregate = next((r for r in siblings
+                                      if fill_fact_kind(r.get("source", "")) == "aggregate"), None)
+                    if aggregate is not None:
                         con.execute("ROLLBACK")
-                        return False, [], dict(dup)
+                        return False, [], aggregate
+                    if e.get("trade_id"):
+                        same_trade = next(
+                            (r for r in siblings
+                             if fill_fact_kind(r.get("source", "")) == "detail"
+                             and str(r.get("trade_id") or "") == str(e.get("trade_id"))),
+                            None)
+                        if same_trade is not None:
+                            con.execute("ROLLBACK")
+                            return False, [], same_trade
                 keys.append(key)
             for e in entries:
                 con.execute(

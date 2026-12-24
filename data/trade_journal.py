@@ -174,6 +174,11 @@ class TradeJournal:
                 result = await runtime.recover_all()
                 if result.get("processed"):
                     logger.info(f"r228 fill ledger outbox recovered: {result}")
+                # r245 W2: independently reconcile recent OKX fills, catching any
+                # close path that did not enter the authoritative ledger.
+                audit = await runtime.audit_recent_fills()
+                if audit.get("applied") or audit.get("gaps") or audit.get("entry_fee_mismatch"):
+                    logger.warning(f"r245 fill completeness audit: {audit}")
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -1223,6 +1228,18 @@ class TradeJournal:
                                allow_early_close: bool = False, authoritative_fill: bool = False,
                                strict_quantity: bool = False):
         snapshot = self._open_positions[symbol]
+        # r245 W2: once the ledger runtime is wired, a pure model-estimated
+        # close may not destroy the snapshot or mutate projections. Real closes
+        # must arrive through conditional algo / order_tracking / ghost ledger
+        # claims (or the bill-backed record_external_close path, which carries
+        # an explicit pnl_override). Refusing here leaves the position open for
+        # the authoritative fill (or the bill-backed ghost path) to settle once.
+        if (not authoritative_fill and pnl_override is None
+                and getattr(self, "_fill_runtime", None) is not None):
+            logger.error(
+                f"r245 NON_AUTHORITATIVE_CLOSE_REFUSED {symbol} qty={quantity} "
+                f"reason={exit_reason}; awaiting authoritative fill")
+            return False
 
         # traceID 贯穿：平仓若未携带新 traceID，回退到快照开仓时的 traceID
         if not trace_id:

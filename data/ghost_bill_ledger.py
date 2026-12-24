@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from loguru import logger
 
-from data.fill_ledger import okx_bill_key
+from data.fill_ledger import fill_fact_kind, okx_bill_key
 from data.trade_journal import QuantityOverclaimError
 
 
@@ -66,6 +66,18 @@ def _row_trade_id(ledger, row: Dict[str, Any]) -> str:
     return rid
 
 
+def _bucket_existing_row(plan: Dict[str, Any], idx: int, ledger, row: Dict[str, Any],
+                         record_id: str) -> None:
+    status = str(row.get("status") or "")
+    if status in ("applied", "records_synced"):
+        rid = _row_trade_id(ledger, row)
+        plan["applied_for_this" if rid == str(record_id) else "applied_for_other"].append(idx)
+    elif status == "quarantined":
+        plan["quarantined"].append(idx)
+    else:
+        plan["pending"].append(idx)
+
+
 def classify_matched_bills(ledger, record_id: str, symbol: str,
                            candidates: Sequence[Any], indices: Sequence[int]) -> Dict[str, Any]:
     """把已匹配的账单分成 applied_for_this/unapplied/pending/conflict 等桶。"""
@@ -81,38 +93,45 @@ def classify_matched_bills(ledger, record_id: str, symbol: str,
         seen.add(key)
         row = ledger.get(key)
         if row is not None:
-            status = str(row.get("status") or "")
-            if status in ("applied", "records_synced"):
-                rid = _row_trade_id(ledger, row)
-                plan["applied_for_this" if rid == str(record_id) else "applied_for_other"].append(idx)
-            elif status in ("pending", "journal_applied"):
-                plan["pending"].append(idx)
-            elif status == "quarantined":
-                plan["quarantined"].append(idx)
-            else:
-                plan["pending"].append(idx)
+            _bucket_existing_row(plan, idx, ledger, row, record_id)
             continue
-        # 同订单（ordId）可能先由 algo/order_tracking 的 fill ledger 行覆盖。
+        # 同订单（ordId）的 aggregate 由 algo/order_tracking 建行，覆盖整单；
+        # detail 行（ghost_bill/fills）可同 ordId 多笔，只按 tradeId/key 判同一笔。
         if ord_id:
             rows = ledger.get_rows_by_ord(symbol, ord_id)
             if rows:
-                terminal = [r for r in rows if r.get("status") in ("applied", "records_synced")]
-                active = [r for r in rows if r.get("status") in ("pending", "journal_applied")]
-                bad = [r for r in rows if r.get("status") == "quarantined"]
-                rids = {_row_trade_id(ledger, r) for r in terminal}
-                if terminal and active:
-                    plan["pending"].append(idx)
-                elif active:
-                    plan["pending"].append(idx)
-                elif terminal:
-                    if rids == {str(record_id)}:
-                        plan["applied_for_this"].append(idx)
-                    elif str(record_id) in rids and len(rids) == 1:
-                        plan["applied_for_this"].append(idx)
+                aggregates = [r for r in rows
+                              if fill_fact_kind(r.get("source", "")) == "aggregate"]
+                details = [r for r in rows
+                           if fill_fact_kind(r.get("source", "")) == "detail"]
+                raw = _raw_bill(candidate) or {}
+                trade_id = str(raw.get("tradeId") or raw.get("trade_id") or "")
+                same_fill = next(
+                    (r for r in details
+                     if trade_id and str(r.get("trade_id") or "") == trade_id), None)
+                if same_fill is not None:
+                    _bucket_existing_row(plan, idx, ledger, same_fill, record_id)
+                elif aggregates:
+                    terminal = [r for r in aggregates
+                                if r.get("status") in ("applied", "records_synced")]
+                    active = [r for r in aggregates
+                              if r.get("status") in ("pending", "journal_applied")]
+                    bad = [r for r in aggregates if r.get("status") == "quarantined"]
+                    rids = {_row_trade_id(ledger, r) for r in terminal}
+                    if terminal and active:
+                        plan["pending"].append(idx)
+                    elif active:
+                        plan["pending"].append(idx)
+                    elif terminal:
+                        if rids == {str(record_id)} or (
+                                str(record_id) in rids and len(rids) == 1):
+                            plan["applied_for_this"].append(idx)
+                        else:
+                            plan["applied_for_other"].append(idx)
+                    elif bad:
+                        plan["quarantined"].append(idx)
                     else:
-                        plan["applied_for_other"].append(idx)
-                elif bad:
-                    plan["quarantined"].append(idx)
+                        plan["unapplied"].append(idx)
                 else:
                     plan["unapplied"].append(idx)
             else:

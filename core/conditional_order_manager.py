@@ -930,6 +930,11 @@ class ConditionalOrderManager:
                 payload={"op": "fill", "fill_data": fill_data},
                 strategy_name=strategy_name, direction=str(side or ""), exit_reason=exit_reason)
             if not created:
+                if row.get("_coverage_conflict"):
+                    logger.warning(
+                        f"r245 algo aggregate coverage pending: {symbol} ordId={ord_id} "
+                        f"{row.get('_coverage_conflict')}")
+                    return None
                 status = str(row.get("status") or "")
                 if status in ("pending", "journal_applied") and not row.get("group_id"):
                     logger.info(f"r228 algo fill duplicate -> resume outbox: {row.get('claim_key')} status={status}")

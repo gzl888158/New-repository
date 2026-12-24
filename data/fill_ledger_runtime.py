@@ -16,6 +16,10 @@ from typing import Any, Dict, Optional, Tuple
 from loguru import logger
 
 from data.trade_journal import QuantityOverclaimError
+from data.fill_completeness import (
+    audit_recent_closing_fills,
+    pending_runtime_since_default,
+)
 
 
 def _loads(text: Any) -> Dict[str, Any]:
@@ -86,6 +90,9 @@ class FillLedgerRuntime:
         self.journal = journal
         self.storage = getattr(journal, "sqlite_storage", None)
         self._locks: Dict[Tuple[int, str], asyncio.Lock] = {}
+        # r245: only audit fills observed in this process's recent horizon; older
+        # historical gaps belong to the explicit W4 recovery path.
+        self._fill_audit_since_ms = pending_runtime_since_default()
 
     # ── 公共入口 ─────────────────────────────────────────────────────────
     def _lock_for(self, key: str) -> asyncio.Lock:
@@ -154,6 +161,13 @@ class FillLedgerRuntime:
             outcomes[status] = outcomes.get(status, 0) + 1
             processed += 1
         return {"processed": processed, "outcomes": outcomes}
+
+    async def audit_recent_fills(self, limit: int = 100,
+                                 fills: Optional[Any] = None,
+                                 since_ms: Optional[int] = None) -> Dict[str, int]:
+        """r245 W2: reconcile recent OKX closing fills against the claim ledger."""
+        return await audit_recent_closing_fills(
+            self, fills=fills, limit=limit, since_ms=since_ms)
 
     # ── 状态读取 ─────────────────────────────────────────────────────────
     def _read_db_state(self, record_id: str) -> Dict[str, Any]:

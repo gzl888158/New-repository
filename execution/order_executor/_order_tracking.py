@@ -141,6 +141,14 @@ class OrderTrackingMixin:
                 direction=str(fill_data.get("direction") or ""),
                 exit_reason=str(fill_data.get("exit_reason") or ""))
             if not created:
+                if row.get("_coverage_conflict"):
+                    # r245: detail fills exist for this order but do not equal the
+                    # aggregate yet. Never add the aggregate on top; the fill
+                    # completeness sweep will claim the remaining authoritative fills.
+                    logger.warning(
+                        f"r245 order_tracking aggregate coverage pending: {symbol} "
+                        f"ordId={exchange_order_id} {row.get('_coverage_conflict')}")
+                    return "coverage_pending"
                 status = str(row.get("status") or "")
                 if status in ("pending", "journal_applied") and not row.get("group_id"):
                     return await runtime.resume(row["claim_key"])

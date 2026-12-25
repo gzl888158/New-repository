@@ -131,3 +131,34 @@
 - 健康实测（21:46:58）：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch_enabled=false、risk_state_fresh=true、heartbeat_age=2s、watchdog_phase=running。
 - 日志观察（21:44:00 起，约 3 分钟）：Traceback=0；ERROR/CRITICAL 均为已知噪音/外部风险：启动前权益种子守卫（1 次）、框架外手动 BTC-USDT-SWAP long 0.04 持仓与 manual_override 白名单所有权冲突告警（告警不自动处置）、#129 豁免无持仓放开 12 symbol、order_synchronizer full sync TimeoutError（代理超时 1 次）、manual_override 条件单认领跳过。未出现新代码相关错误。
 - 待观察：后续 completeness 恢复腿的 exit_reason 是否落为 take_profit/stop_loss；外部手动 BTC 仓位风险由操作者自担（系统仅告警）。
+
+
+---
+
+【每日巡检日报】2026-12-25（r258 链路合理化深化）
+
+一、结论摘要
+系统运行安全健康（21:47 装载 r257 后 pid=20300，22:38 实测 health=ok/ready=true/kill_switch=false）。本轮只读审计全链路出场归因，定位并修复「ghost/账单恢复路径统一写死 recovered_close」缺口（提交 987f97c，未重启装载）：近 14 天 117 笔（除 sync）中 45 笔（38.5%）为通用 recovered_close，现按账单 ordId 匹配 algo 历史还原 take_profit/stop_loss；混合/未知/异常保持 recovered_close。
+
+二、运行状态
+- 引擎 pid=20300（boot 1a9729e，tree_clean）；22:38 /api/health status=ok、trading_engine=healthy、trading_ready=true、risk_state_fresh=true、heartbeat_age=0s。
+- 21:44 重启后至 23:00 无新成交（无 LATENCY 样本）；最近两笔平仓为 21:01 ETH、21:25 BTC（旧代码，authoritative_fill_recovery），r257 映射待自然事件触发观察。
+
+三、风控与资金
+- 14 天（除 sync）exit_reason：recovered_close 45（+0.4205）、stop_loss 35（-1.3332）、profit_lock_breakeven 11（+0.0422）、authoritative_fill_recovery 9（-0.1354）、take_profit 7（+0.1589）、dynamic_tp2_sl_uplift_stop 6、ghost_close 3、其余 4；通用恢复标签合计 46.2%。
+- 未改风控阈值/资金/杠杆/密钥/DB；未重启；未 push。
+
+四、异常与问题清单
+- P2（本轮修复）ghost/账单恢复路径 recovered_close 归因缺失：三入口（_ghost_bill_accumulation、ghost_bill_ledger、pnl_reconciler）全部硬编码 recovered_close；已统一改为按 raw bill ordId → get_algo_order_history(state=effective) actualSide 映射，失败 fail-closed。
+- P1（既有）执行链延迟：22:38 前仍为代理超时/慢 fetch_open_orders 问题，r257 装载后暂无新订单样本，待 r212 专项。
+- P2（观察）profit_lock 保本早退（11 笔 avg_cap 14.5%）待 B3 回放；get_fills None 6.9%；3 条历史 pending_fill。
+
+五、本轮改动与验证结果
+- 提交 987f97c：归因模块迁至 kernel（避免 risk→data 新耦合）并新增 resolve_bill_exit_reason；ghost 回填/ledger/pnl_reconciler 透传 exit_reason；修复非 ledger 路径 updates 被 bill_updates 覆盖的问题。
+- 测试：tests/unit/test_r258_recovered_close_exit_reason.py 8 例；r258+r257+r174+r228+pnl_bill_size_cap 47 passed；扩展定向（ghost/reconcil/recovored/bill/exit_reason）312 passed。
+- 门禁：complexity PASS（607 文件/280281 LOC，基线显式刷新 +81）；architecture PASS（risk 不新增 data 依赖）；blocking_rest/dependency/init_residue PASS。
+- 全量回归（_r258_full_regression.txt）：2 failed / 9672 passed / 1 skipped / 962.81s；2 红均为既有环境问题（r85 既有；test_223 本机 Py3.12.4 -X utf-8 生效），与 r258 无关。
+
+六、今日计划
+- 待确认：是否重启装载 r258（与 r257 一并观察恢复腿与 ghost 回填的真实 exit_reason）。
+- 自主闭环：r212 执行链延迟专项；B3 出场结构回放；get_fills None 重试/告警；历史 pending_fill 清理评审。

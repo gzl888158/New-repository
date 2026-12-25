@@ -1,0 +1,32 @@
+【r258 链路合理化深化：统一出场归因（ghost/账单恢复路径 recovered_close → 真实 TP/SL），只读审计 + 代码/测试/门禁，未改阈值/参数/资金/DB】
+窗口：2026-12-25 22:30–23:20（Asia/Shanghai）。基线 HEAD fa6ef7d（r257 已装载，引擎 pid 20300 运行中，health=ok/ready=true/kill_switch=false）。
+
+一、链路口径审计（只读）
+- 14 天 trades（排除 sync）117 笔 exit_reason 分布：recovered_close 45（38.5%，+0.4205）、stop_loss 35（-1.3332）、profit_lock_breakeven 11（+0.0422）、authoritative_fill_recovery 9（-0.1354）、take_profit 7（+0.1589）、dynamic_tp2_sl_uplift_stop 6（-0.0190）、ghost_close 3、其余 4。通用恢复标签仍占 46.2%（54/117）。
+- r257 已修 completeness 认领平仓腿（authoritative_fill_recovery）；剩余最大缺口为 ghost/账单回填链路的 recovered_close（45 笔）。该链路三处入口：`_ghost_bill_accumulation._close_ghosts_with_bill_backfill`（r174）、`data/ghost_bill_ledger.apply_ghost_bills_with_ledger`（r228，硬编码 recovered_close）、`risk/pnl_reconciler`（`_reconcile_closed_records` 与 `_reconcile_open_positions` 幽灵内联回填）。
+- 证据可行性：`build_bill_candidates_with_raw` 已把原始 OKX bill 挂在候选第 8 位（r228），bill 带 `ordId`（ghost_bill_ledger.bill_identity 已在消费）；同一 ordId 可经 `get_algo_order_history(symbol, state="effective")` 的 `actualSide` 映射 tp→take_profit / sl→stop_loss（r257 同一口径）。
+- r257 装载后观察：21:44 重启后尚无新成交（最新两笔 ETH/BTC ema_trend 平仓 21:01/21:25 发生在旧代码），r257 映射尚未被自然事件触发，待观察。
+
+二、本轮实现（r258）
+- `kernel/exit_reason_attribution.py`（由 data/ 迁入 kernel，避免 risk→data 新增耦合）：保留 r257 `resolve_algo_exit_reason`；新增 `resolve_bill_exit_reason(client, symbol, candidates, indices, fallback, cache)`：提取匹配账单原始 `ordId`，一次性拉取该 symbol 的 effective algo 历史并缓存；全部映射到同一原因才改写，混合 tp/sl、无 ordId、查不到、异常一律 fail-closed 返回 fallback（recovered_close），不阻塞金额/不臆造。
+- `execution/order_executor/_ghost_bill_accumulation.py`：幽灵账单回填命中后先解析真实原因；ledger 路径透传 `exit_reason`；非 ledger 路径修复 `updates` 拷贝时被 bill_updates 的 recovered_close 覆盖的问题，统一落解析结果。
+- `data/ghost_bill_ledger.py`：`apply_ghost_bills_with_ledger(..., exit_reason="recovered_close")` 透传到 `_apply_delta_group`（claim 行 + group plan）与 `_zero_increment_close`；默认值保持旧行为，plan 重放继续用 plan 内 exit_reason。
+- `risk/pnl_reconciler.py`：`_reconcile_closed_records` 回填时解析；`_reconcile_open_positions` 幽灵内联回填改用 with_raw 候选并解析（`_match_ghost_close_bill` 返回 `(updates, idxs)`）。
+- `data/fill_completeness.py`：r257 导入路径改为 `kernel.exit_reason_attribution`（行为不变）。
+- 测试：`tests/unit/test_r258_recovered_close_exit_reason.py` 8 例（resolver 5：sl/tp/混合/缺失与异常/缓存；集成 3：ghost 回填落 stop_loss、混合保持 recovered_close、ledger 路径透传 take_profit）。r258 8 + r257 4 + r174 7 + r228 13 + pnl_bill_size_cap 15 = 47 passed；扩展定向（ghost/reconcil/recovored/bill/exit_reason）312 passed。
+
+三、静态门禁
+- complexity_freeze PASS（607 文件 / 280281 LOC；基线显式刷新 +81 LOC：归因模块迁 kernel 并新增账单解析 111 行、ghost/reconciler/ledger 透传约 24 行、净增 81；提交信息留痕）。
+- architecture_metrics PASS（包 21 / 环 1；risk 不再新增 data 依赖，归因模块位于 kernel）。
+- blocking_rest_guard PASS（存量 9）、dependency_guard PASS（反向边 0）、init_residue_guard PASS（违规 0）。
+
+四、全量回归（_r258_full_regression.txt）
+- **2 failed, 9672 passed, 1 skipped, 90 warnings in 962.81s**（tests/ 排除 capital_integration）。
+- 失败1（既有已知红）tests/unit/test_r85_killswitch_disk_proof_375.py：L0 状态文件第二写点 qbot/live_runner.py，与 r258 无关。
+- 失败2 tests/unit/test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode：本机 Python 3.12.4 下 `-X utf-8` 实际置 sys.flags.utf8_mode=1（r257 已实证，测试前提不成立），与 r258 无关。
+- 新增 8 例全部通过；r257/r174/r228/pnl_bill_size_cap 相邻面 47 passed；扩展定向 312 passed。
+
+五、边界与后续
+- 未改策略阈值/网格参数/风控阈值/资金分配/杠杆/密钥/DB；未重启（装载须用户确认）；未 push。
+- 待观察：r257 恢复腿 exit_reason 是否落 take_profit/stop_loss；r258 需下次重启装载后观察 ghost 回填是否落真实 TP/SL（混合/手动仍保留 recovered_close）。
+- 仍待专项：执行链延迟 P1（代理超时/慢 fetch_open_orders）；profit_lock 保本早退（B3 回放）；get_fills None 6.9% 告警增强；3 条历史 pending_fill 清理。

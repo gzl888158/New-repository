@@ -162,3 +162,34 @@
 六、今日计划
 - 待确认：是否重启装载 r258（与 r257 一并观察恢复腿与 ghost 回填的真实 exit_reason）。
 - 自主闭环：r212 执行链延迟专项；B3 出场结构回放；get_fills None 重试/告警；历史 pending_fill 清理评审。
+
+
+---
+
+【每日巡检日报】2026-12-25（r259 执行链路优化：热路径线程池隔离）
+
+一、结论摘要
+系统运行安全健康（pid=20300，r257 代码运行中）。本轮针对执行链路尾延迟做合理化优化：实证 13:40 SUI 订单 post_risk 段 15.3s 停顿源于默认 ThreadPoolExecutor 被后台慢 REST（fetch_open_orders 7.2s）占满，订单热路径 to_thread 排队；已提交 3fdca9a 为订单热路径建立专用 4 线程池（order-crit），66 处 to_thread 卸载迁入专用池，可选指纹上下文查询加 1s 超时上限。未重启装载。
+
+二、运行状态
+- 引擎 pid=20300（boot 1a9729e，运行 r257）；本轮未重启；health 保持 ok/ready=true。
+- 本轮为代码+测试+门禁+全量回归，不改实盘阈值/参数/资金/密钥/DB。
+
+三、风控与资金
+- 未触及风控阈值/资金/杠杆/DB；账本口径不变。
+
+四、异常与问题清单
+- P1（本轮修复）执行链尾延迟：今日 56 条 LATENCY total p50=6.3s/p95=15.5s/max=38s；最慢 evt-my2kazt2-00024（SUI）post_risk 13:40:56.479→13:41:11.796 15.3s，同窗口 fetch_open_orders 7.203s、position sync/account pending TimeoutError；该段唯一 to_thread 为本地 SQLite 持久化 ⇒ 默认线程池饱和。修复：新增 execution/order_executor/_critical_io.py 专用池（max_workers=4, order-crit），热路径 66 处迁入（校验/Agent审计/RiskGate/下单/成交解析/预检/TP-SL/信号处理/资金检查/平仓守卫），后台长轮询保留默认池；stop() 关闭专用池；非执行器测试替身回退 asyncio.to_thread。
+- P2（本轮修复）可选指纹上下文无超时：_load_mask_context 的 instrument_info/price_band 查询加 asyncio.wait_for(timeout=1.0)，超时 fail-open 跳过，不再拖住下单。
+- P1（残留，网络侧）submit 段 OKX place_order 代理延迟 30s 级（profit_lock 平仓）；属网络/代理，非本轮线程池问题。
+- 其余观察项：profit_lock 保本早退 B3；get_fills None 6.9%；3 条历史 pending_fill；r258（recovered_close 归因）待装载。
+
+五、本轮改动与验证结果
+- 提交 3fdca9a：_critical_io.py 新模块 + 10 个执行器文件 66 处卸载迁移 + _load_mask_context 1s 超时 + 门禁测试同步（r97/r102 AST 谓词识别 critical_to_thread、r153 接受新写法）。
+- 测试：新增 test_r259_critical_io_isolation.py 4 例（专用池线程名/替身回退/默认池占满时专用池 2s 内完成/慢客户端下 mask context 1s 超时）；r259+r97+r102+r153 105 passed；执行器定向 235 passed；涉及 to_thread 静态断言的 23 个测试文件全通过。
+- 门禁：complexity PASS（608 文件/280345 LOC，基线显式刷新 +64）；architecture/blocking_rest/dependency/init_residue PASS。
+- 全量回归（_r259_full_regression.txt）：2 failed / 9676 passed / 1 skipped / 982.91s；2 红均为既有环境问题（r85 既有；test_223 Py3.12.4 -X utf-8 生效），与 r259 无关。
+
+六、今日计划
+- 待确认：是否重启装载 r258+r259（重启后观察 LATENCY post_risk/pretrade 尾延迟是否收敛、是否出现 Agent/RiskGate TIMEOUT、专用池 stop 后无泄漏）。
+- 自主闭环：submit 段网络延迟专项；B3 出场结构回放；get_fills None 告警；历史 pending_fill 清理。

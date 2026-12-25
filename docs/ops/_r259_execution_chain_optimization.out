@@ -1,0 +1,33 @@
+【r259 执行链路优化：订单热路径线程池隔离 + 可选指纹上下文 1s 超时上限；只读取证 + 代码/测试/门禁，未改阈值/参数/资金/DB】
+窗口：2026-12-25 23:10–00:10（Asia/Shanghai）。基线 HEAD 34af716（r258 已提交未装载；引擎 pid=20300 运行 r257，health=ok/ready=true）。
+
+一、只读取证（为什么改这里）
+- 今日 56 条 [LATENCY] 样本：total p50=6.3s / p95=15.5s / max=38s；pretrade p50=3.6s / p95=12s / max=20.9s；post_risk p95=6.2s / max=17.9s；submit max=31s（profit_lock 平仓）。
+- 最慢样本 evt-my2kazt2-00024（SUI trend，13:40:50→13:41:16）：post_risk 段 13:40:56.479（anti_debounce 完成）→ 13:41:11.796（指纹掩码）之间 15.3s 无订单链自身日志；同窗口内 `order_persistence slow patrol I/O fetch_open_orders run=7.203s`（13:41:00.062）、`Failed to sync positions: TimeoutError`（13:41:00.635）、`Failed to update pending orders: TimeoutError`（13:40:56.798）。该段唯一 to_thread 调用为 `_persist_order_client_id`（SQLite 本地写）⇒ 根因是默认 ThreadPoolExecutor（min(32, cpu+4)）被后台慢 REST 占满，订单热路径 to_thread 排队 ~15s。
+- 同族风险：`_run_intelligent_agent_audit`（2s 超时）与 `_run_risk_gate`（5s 超时）、`_precheck_margin_and_positions`、`_submit_order`（place_order 30s 超时）都在默认池上，一旦排队会被误判超时/拒单。
+- 另：`_load_mask_context`（r191 指纹混淆上下文，注释明确 fail-open）对 `get_instrument_info_async`（缓存 1h）与 `get_price_limit_async`（缓存 30s）无超时上限；价格带缓存过期时遇代理抖动可拖住整条下单链。
+
+二、本轮实现（r259）
+- 新模块 `execution/order_executor/_critical_io.py`（61 行）：`CriticalIoMixin` 持有专用 `ThreadPoolExecutor(max_workers=4, thread_name_prefix="order-crit")`，懒创建；`critical_to_thread(owner, fn, *args, **kwargs)` 对 OrderExecutor 实例走专用池，对非 mixin 测试替身回退 `asyncio.to_thread`（既有单测桩零改动）；`shutdown_critical_io()` 在 `OrderExecutor.stop()` 收尾关闭。
+- 热路径替换（66 处，均为 `asyncio.to_thread(...)` → `critical_to_thread(self, ...)`，不改业务语义/参数/超时）：
+  - `_executor.py` 24 处：数量/名义校验、IntelligentAgent 审计、clordid 持久化、缩减后复检、下单提交、成交解析/回填、超时处理、RiskGate 裁决、并发上限、保证金/持仓预检、平仓幽灵检查；
+  - `_capital_checks.py` 5 处（确认生命周期/查挂单/余额迁移）、`_signal_handling.py` 9 处（handle_signal/孤儿风控/动态止损/止盈动作/ATR）、`_tp_sl_management.py` 6 处（SL/TP 挂单）、`_partial_fill.py` 6 处、`_position_eviction.py` 5 处（含 set_leverage/杠杆复核）、`_order_placement.py` 7 处、`_close_qty_guard.py` 4 处、`_post_only_requote.py` 3 处、`_close_qty_spot.py` 1 处。
+  - 边界：`_order_tracking.py`（长轮询）/`_reconciliation.py`/`_ghost_*`/`_execution_stats.py`/`_capital_lock.py` 等后台循环保留默认池，避免长轮询反占专用池。
+- `_load_mask_context`：`get_instrument_info_async` 与 `get_price_limit_async` 各加 `asyncio.wait_for(..., timeout=1.0)`，超时按既有 fail-open 分支跳过，可选上下文不再拖住下单。
+- 门禁同步：`test_r97_blocking_reads_off_loop.py` 与 `test_r102_call_sites_off_loop.py` 的 AST 卸载谓词扩展识别 `critical_to_thread`（仍可证伪、仍禁止裸调用）；`test_r153_l4_account_snapshot.py` 接受 `critical_to_thread(self, self._get_account_info_cached)` 写法。
+- 新测试 `tests/unit/test_r259_critical_io_isolation.py` 4 例：专用池线程名 order-crit；非执行器 owner 回退默认池；默认池被占满时专用池 2s 内完成；慢客户端下 `_load_mask_context` 1s 超时返回且不阻塞（实测总耗时 <2.5s）。
+
+三、定向测试与静态门禁
+- 定向：r259 4 + r97/r102/r153 105 passed；执行器相关 `-k` 定向 235 passed（仅修门禁前 1 例失败，修后通过）；涉及 to_thread 静态断言的 23 个测试文件全量复跑通过。
+- 门禁：complexity PASS（608 文件 / 280345 LOC，基线显式刷新 +64＝新模块 61 行 + 11 个 import 行 + mixin 继承 1 行 + stop 钩子 1 行；提交信息留痕）；architecture PASS（包 21 / 环 1，无新增跨包边）；blocking_rest PASS（存量 9）；dependency PASS（反向边 0）；init_residue PASS（违规 0）。
+
+四、全量回归（_r259_full_regression.txt）
+- **2 failed, 9676 passed, 1 skipped, 115 warnings in 982.91s**（tests/ 排除 capital_integration）。
+- 失败1（既有已知红）tests/unit/test_r85_killswitch_disk_proof_375.py：L0 状态文件第二写点 qbot/live_runner.py，与 r259 无关。
+- 失败2 tests/unit/test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode：本机 Python 3.12.4 下 `-X utf-8` 实际置 sys.flags.utf8_mode=1（r257/r258 已实证，测试前提不成立），与 r259 无关。
+- 新增 4 例全部通过（9672 → 9676）。
+
+五、边界与后续
+- 未改策略阈值/网格参数/风控阈值/资金分配/杠杆/密钥/DB；未重启（r258+r259 装载须用户确认）；未 push。
+- 待观察（装载后）：LATENCY breakdown 中 post_risk/pretrade 尾延迟是否收敛；是否出现 `IntelligentAgent audit_signal TIMEOUT` / `RiskGate TIMEOUT`；专用池线程是否泄漏（stop 后应为 0）。
+- 仍待专项：submit 段 OKX place_order 代理延迟（30s 级，网络侧）；profit_lock 保本早退 B3 回放；`get_fills None` 告警增强；3 条历史 pending_fill 清理。

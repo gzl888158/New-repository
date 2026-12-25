@@ -23,6 +23,7 @@ from kernel.pnl_bill_matching import (
     match_bills,
 )
 from data.ghost_bill_ledger import apply_ghost_bills_with_ledger
+from kernel.exit_reason_attribution import resolve_bill_exit_reason
 
 BILL_CACHE_TTL_SEC = 120
 BILL_MAX_PAGES = 3
@@ -54,6 +55,7 @@ class GhostBillBackfillMixin:
             self._consumed_ghost_bill_keys = consumed_persistent
         consumed: set = set()
         ghost_closed = recovered = quarantined = 0
+        reason_cache: Dict[Any, str] = {}
         ledger = self._get_ghost_fill_ledger()
         for key, recs in ghost_groups.items():
             for rec in recs:
@@ -72,6 +74,10 @@ class GhostBillBackfillMixin:
                     )
                 if matched:
                     bill_updates, bill_gross, bill_fee, bill_px, _n_bills, matched_indices = matched
+                    exit_reason = await asyncio.to_thread(
+                        resolve_bill_exit_reason, getattr(self, "okx_client", None),
+                        str(rec.get("symbol") or ""), candidates, matched_indices,
+                        str(bill_updates.get("exit_reason") or "recovered_close"), reason_cache)
                     if ledger is not None:
                         _qty = _finite(rec.get("quantity", 0), 0.0)
                         rate = (target_sz / _qty) if target_sz and _qty > 0 else 0.0
@@ -79,7 +85,7 @@ class GhostBillBackfillMixin:
                             _res = await apply_ghost_bills_with_ledger(
                                 ledger=ledger, journal=getattr(self, "_trade_journal", None),
                                 storage=self.sqlite_storage, rec=rec, candidates=candidates,
-                                indices=matched_indices, rate=rate)
+                                indices=matched_indices, rate=rate, exit_reason=exit_reason)
                         except Exception as _ledger_err:
                             logger.error(f"r228 ghost ledger apply exception: {type(_ledger_err).__name__}: {_ledger_err}")
                             _res = {"status": "quarantine", "reason": "ghost_ledger_exception",
@@ -97,7 +103,6 @@ class GhostBillBackfillMixin:
                             await self._notify_ghost_quarantine(rec, _res)
                         continue
                     bill_net = _finite(bill_updates.get("pnl"), 0.0)
-                    exit_reason = str(bill_updates.get("exit_reason") or "recovered_close")
                     # r224: ghost候选来自扫描开始时的open快照。若期间r218/algo权威部分平已经
                     # 更新了同id记录，绝不能用旧快照的pnl/fees再加整组bills（会把已入账的SL
                     # 再计一次）。请求的账单已在本轮由_match_ghost_bill标记消费，故只无增量收口
@@ -164,9 +169,10 @@ class GhostBillBackfillMixin:
                     margin = _finite(rec.get("margin", 0), 0.0)
                     if margin > 0:
                         updates["pnl_percent"] = accumulated_pnl / margin * 100
-                    for field in ("close_time", "exit_reason", "filled_price"):
+                    for field in ("close_time", "filled_price"):
                         if bill_updates.get(field):
                             updates[field] = bill_updates[field]
+                    updates["exit_reason"] = exit_reason
                     # 账单的 slippage_cost 只是本段价差，不是新增滑点；累计成本
                     # 已由历史部分平仓写入，重复叠加会二次扣减净额。
                     self.sqlite_storage.update_trade_record(rec.get("id"), updates)

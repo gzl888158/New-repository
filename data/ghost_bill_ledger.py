@@ -314,9 +314,8 @@ def _record_updates_for_snapshot(rec: Dict[str, Any], snapshot: Any, *, price: f
 
 
 async def _zero_increment_close(ledger, journal, storage, rec: Dict[str, Any], snapshot: Any,
-                                price: float) -> Dict[str, Any]:
+                                price: float, exit_reason: str = "recovered_close") -> Dict[str, Any]:
     symbol = str(rec.get("symbol") or "")
-    exit_reason = "recovered_close"
     qty = _f(snapshot.quantity)
     try:
         moved = await journal.record_external_close(
@@ -567,7 +566,7 @@ async def resume_ghost_group_plan(ledger, journal, storage, group_id: str) -> Di
 
 async def _apply_delta_group(ledger, journal, storage, rec: Dict[str, Any], snapshot: Any,
                              symbol: str, candidates: Sequence[Any], plan: Dict[str, Any],
-                             rate: float) -> Dict[str, Any]:
+                             rate: float, exit_reason: str = "recovered_close") -> Dict[str, Any]:
     indices = list(plan["unapplied"])
     total_sz = sum(_f(candidates[i][6]) for i in indices)
     if rate <= 0 or not math.isfinite(rate) or total_sz <= 0:
@@ -609,7 +608,7 @@ async def _apply_delta_group(ledger, journal, storage, rec: Dict[str, Any], snap
             "gross": _f(c[3]), "fee": abs(_f(c[4])), "size": _f(c[6]), "px": _f(c[5]),
             "coin_qty": _f(c[6]) / rate, "payload": common,
             "strategy_name": str(rec.get("strategy_name") or ""),
-            "direction": str(rec.get("side") or ""), "exit_reason": "recovered_close",
+            "direction": str(rec.get("side") or ""), "exit_reason": exit_reason,
             "trade_record_id": trade_id,
         })
     created, rows, conflict = ledger.enqueue_ghost_group(entries, group_id=group_id)
@@ -622,7 +621,7 @@ async def _apply_delta_group(ledger, journal, storage, rec: Dict[str, Any], snap
         group_id, symbol=symbol, trade_id=trade_id, primary_key=primary,
         before=before, expected=expected, applied_qty=delta_qty,
         applied_gross=delta_gross, applied_fee=delta_fee_abs,
-        applied_pnl=delta_net, delta_price=px, exit_reason="recovered_close")
+        applied_pnl=delta_net, delta_price=px, exit_reason=exit_reason)
     if not plan_created:
         return _quarantine(ledger, rec, "group_plan_conflict",
                            f"plan {group_id} already exists with different content", keys)
@@ -648,7 +647,8 @@ async def _apply_delta_group(ledger, journal, storage, rec: Dict[str, Any], snap
 
 async def apply_ghost_bills_with_ledger(*, ledger, journal, storage, rec: Dict[str, Any],
                                         candidates: Sequence[Any], indices: Sequence[int],
-                                        rate: float) -> Dict[str, Any]:
+                                        rate: float,
+                                        exit_reason: str = "recovered_close") -> Dict[str, Any]:
     """r228 ghost 回填主入口：返回 status=applied/covered/quarantine/skip。"""
     symbol = str(rec.get("symbol") or "")
     if journal is None or storage is None:
@@ -710,6 +710,7 @@ async def apply_ghost_bills_with_ledger(*, ledger, journal, storage, rec: Dict[s
             return {"status": "skip", "reason": "already_flat"}
         # 无新增金额/成交：保留既有最终均价（若已写），避免用已入账旧账单价格覆盖。
         return await _zero_increment_close(
-            ledger, journal, storage, rec, snapshot, _f(rec.get("filled_price")) or px)
+            ledger, journal, storage, rec, snapshot, _f(rec.get("filled_price")) or px,
+            exit_reason=exit_reason)
     return await _apply_delta_group(ledger, journal, storage, rec, snapshot, symbol,
-                                    candidates, plan, rate)
+                                    candidates, plan, rate, exit_reason=exit_reason)

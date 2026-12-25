@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from loguru import logger
 
 from data.fill_ledger import fill_fact_kind
-from data.exit_reason_attribution import resolve_algo_exit_reason
+from kernel.exit_reason_attribution import resolve_algo_exit_reason
 
 
 RECOVERY_EXIT_REASON = "authoritative_fill_recovery"

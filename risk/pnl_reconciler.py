@@ -5,7 +5,7 @@ PnL对账模块
 """
 import asyncio
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
 
@@ -21,6 +21,7 @@ from kernel.pnl_bill_matching import (
 from kernel.pnl_bill_matching import (
     finite as _finite,
 )
+from kernel.exit_reason_attribution import resolve_bill_exit_reason
 from kernel.spot_holdings import (
     fetch_spot_holdings,
     is_spot_symbol,
@@ -208,6 +209,7 @@ class PnLReconciler:
                     consumed.add(_key_to_idx[_k])
             if len(self._consumed_bill_keys) > 50000:  # 集合上限保护
                 self._consumed_bill_keys = set()
+            reason_cache: Dict[Any, str] = {}
             for rec in records:
                 checked += 1
                 try:
@@ -235,6 +237,10 @@ class PnLReconciler:
                             (_c[0], _c[2].isoformat(), round(_c[3], 8), round(_c[4], 8))
                         )
                     updates, total_pnl, total_fee, px, n_bills = build_updates(rec, candidates, idxs)
+                    if str(updates.get("exit_reason") or "") == "recovered_close":
+                        updates["exit_reason"] = await asyncio.to_thread(
+                            resolve_bill_exit_reason, self.okx_client, rec.get("symbol", ""),
+                            candidates, idxs, "recovered_close", reason_cache)
                     if px <= 0:
                         # 有 pnl 但 px=0：疑似 OKX 数据缺失或账单错位，告警但不阻断回填
                         logger.warning(f"Suspicious bill for {rec['symbol']} {rec['id'][:16]}...: "
@@ -314,12 +320,13 @@ class PnLReconciler:
                             earliest_ts_ms=str(int(earliest.timestamp() * 1000)),
                             max_pages=3,
                         )
-                        ghost_candidates = build_bill_candidates(bills or [])
+                        ghost_candidates = build_bill_candidates_with_raw(bills or [])
                 except Exception as e:
                     logger.debug(f"Ghost bill candidates fetch skipped: {e}")
 
             # 现货记录在 /account/positions 里天然不存在，唯一可信凭证是现金余额
             spot_holdings = await self._spot_holdings_for(groups)
+            reason_cache: Dict[Any, str] = {}
 
             for key, recs in groups.items():
                 local = sum(_finite(r.get("quantity", 0), 0.0) for r in recs)
@@ -367,11 +374,17 @@ class PnLReconciler:
                     ghost_count += 1
                     logger.warning(f"Ghost position detected: {rec['symbol']} {key[1]} qty={qty} (id={rec['id'][:16]}...)")
                     # 判幽灵前先尝试用真实平仓账单回填 pnl；未命中才落 pnl=0 交 _reconcile_closed_records 兜底
-                    bill_updates = self._match_ghost_close_bill(
+                    matched_ghost = self._match_ghost_close_bill(
                         rec, key[1], ghost_candidates, ghost_consumed,
                         await self._bill_size_target(key[0], qty)
                     ) if ghost_candidates else None
-                    if bill_updates:
+                    if matched_ghost:
+                        bill_updates, ghost_idxs = matched_ghost
+                        bill_updates["exit_reason"] = await asyncio.to_thread(
+                            resolve_bill_exit_reason, self.okx_client, key[0],
+                            ghost_candidates, ghost_idxs,
+                            str(bill_updates.get("exit_reason") or "recovered_close"),
+                            reason_cache)
                         bill_updates.setdefault("close_time", datetime.now().isoformat())
                         self.sqlite_storage.update_trade_record(rec["id"], {
                             "status": "closed", **bill_updates,
@@ -403,9 +416,10 @@ class PnLReconciler:
 
     def _match_ghost_close_bill(self, rec: Dict[str, Any], norm_side: str,
                                 candidates: List[Any], consumed: set,
-                                target_sz: Optional[float] = None) -> Optional[Dict[str, Any]]:
-        """判幽灵前用近期平仓账单尝试回填（命中返回 updates，未命中 None）；与 _ghost_bill_backfill.py
-        语义一致，consumed 集合去重避免多条 open 记录抢同一次账单。"""
+                                target_sz: Optional[float] = None
+                                ) -> Optional[Tuple[Dict[str, Any], List[int]]]:
+        """判幽灵前用近期平仓账单尝试回填（命中返回 (updates, 账单索引)，未命中 None）；
+        与 _ghost_bill_backfill.py 语义一致，consumed 集合去重避免多条 open 记录抢同一次账单。"""
         if norm_side not in ("long", "short"):
             return None
         created = rec.get("create_time")
@@ -430,7 +444,7 @@ class PnLReconciler:
                 f"Ghost close backfilled inline from bills: {rec.get('symbol')} "
                 f"{str(rec.get('id', ''))[:16]}... pnl={total_pnl:.4f} ({n_bills} bill(s))"
             )
-            return updates
+            return updates, idxs
         except Exception as e:
             logger.debug(f"Inline ghost bill match failed for {rec.get('id')}: {e}")
             return None

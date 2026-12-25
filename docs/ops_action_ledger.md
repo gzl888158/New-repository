@@ -3844,3 +3844,12 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **⑤ 验证**：CONFIG OK（`load_config` 解析 `trend.confidence_threshold=0.65`）；complexity_freeze **PASS**（605 文件／279936 LOC，与基线一致）；architecture_metrics **PASS**（包 21／环 1）；trend 相关定向 **130 passed**；全量回归 **2 failed／9647 passed／1 skipped（493s）**，2F 与基线一致（py-mutation-guard UTF-8、r85 killswitch），新增可归因 **0**。备份 `backups/config_pre_r200_winrate_20261225_143043.yaml`（sha256 E58333…），回滚点 83bab5b。
 - **⑥ 未装载**：engine pid 29248 仍跑 r199（boot 8b710c5），需用户授权 stop→start。24h 观察：trend 笔数与胜率、0.65 门槛下是否仍有成交；trend 30d 净利转正即保留，否则回滚 0.35。
 - **⑦ 下轮待办（用户选「下轮再排查」）**：trend MFE 捕获 38.4% 的出场结构问题——`profit_lock.breakeven_pct 0.4%` 早于 trend `staged_tp.by_strategy` TP1 1.0% 触发是主要嫌疑，需只读定位后另立改方案。
+
+## 2026-12-25 14:46 r200 装载验收（stop→start；engine pid 23960／boot f8c526a／tree_clean；用户「立即重启装载 r200」授权）
+
+- **① 停止链**：`"" | stop.py` rc=0，输出「无本项目残留进程，8080 端口已释放／可以安全启动」；独立复核 `RESIDUE_COUNT=0`。
+- **② 启动链**：`Invoke-CimMethod Win32_Process Create`（CurrentDirectory=仓库根、直调 venv python start.py），WMI pid=19300 rc=0。
+- **③ 装载事实**：6 进程；`/api/health` HTTP 200（dashboard=running／kill_switch=false／pause_reason=null／trading_engine=healthy）；heartbeat pid=**23960** uptime 50s／20 线程／running；boot_fingerprint commit=**f8c526a** tree_clean=true config_dirty=[]（r200 `trend.confidence_threshold 0.35→0.65` 已装载）。
+- **④ 观察窗（14:42–14:45，约 240s）**：boot 后约 40s 由 `pre_boot_snapshot` 过渡为 ready（属预期），终态 http=200／status=ok／engine=healthy／ready=true／paused=false／kill=false／fresh=true／restart=0。日志 boot 后 1390 行：**ERROR=1**（`execution.order_synchronizer._full_sync_orders` TimeoutError，既有代理超时噪音）、**Traceback=0**、CRITICAL=14 全为已知噪音（#486 权益种子未经账户确认×1、#129 manual_override 连续豁免 ARB/CRML/JELLYJELLY/MMT/NIGHT 等多条）。
+- **⑤ 持仓**：position_state 仅 1 条 `XRP-USDT-SWAP long qty=0.07 strategy=grid status=active`，属 grid（唯一正期望家族），非 r200 新开。
+- **⑥ 生效依据与观察口径**：config 已随 boot 重载 f8c526a。24h 观察 trend 笔数与胜率、0.65 门槛下是否仍有成交；trend 30d 净利转正即保留，反向则回滚 0.35（回滚点 83bab5b／`backups/config_pre_r200_winrate_20261225_143043.yaml`）。

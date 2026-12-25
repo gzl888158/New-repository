@@ -35,3 +35,12 @@
 - 健康实测（02:21:53）：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch_enabled=false、risk_state_fresh=true、risk_state_age=6.51s、heartbeat_age=7s、watchdog_phase=running；heartbeat pid=24272。
 - 日志观察（02:20:24 起约 2 分钟）：Traceback=0；ERROR/CRITICAL 均为已知噪音/外部风险：boot 脏树指纹告警（docs 行尾，已清理）、#486 启动权益种子守卫、手动白名单 BTC-USDT-SWAP 跳过与 r179 所有权冲突告警（仅告警不自动处置）、#129 豁免无持仓放开 12 symbol。无新代码错误。
 - 待观察：regime 输出是否带 range_quality/range_metrics（oscillation_harvest 仍禁用，仅新增字段）；首笔订单 LATENCY（r259）；r257/r258 恢复腿 exit_reason。
+
+
+八、r261 启用震荡策略（02:30–03:00）
+- 变更：config.yaml strategies.oscillation_harvest.enabled: false → true；首轮全量回归暴露小账户门禁红灯（	est_small_account_growth_gate::test_enabled_strategies_respect_micro_size：oscillation_harvest 声明杠杆 3 > 21U 阶段硬边界 2），已将 leverage: 3 → 2 对齐门禁（实际有效杠杆由 tier 配置 ≤2 决定），未放行例外。
+- 生效参数：1H、lookback 96、min_range_quality=0.45（r260）、exit_range_quality=0.25（r260）、min_signal_quality=0.5、min_regime_confidence=0.4、min_band_touch_count=2、bollinger 双确认、adaptive=true、leverage=2、max_concurrent=2、capital_allocation=0.15、SL 2%/TP 4%、cooldown 300s、loop 60s。
+- 启用后 enabled 策略：grid、trend、ema_trend、donchian_breakout、oscillation_harvest、funding_rate_enhancer、volatility_breakout_filter；sniper、bollinger_mean_reversion 仍禁用。
+- 校验：yaml 解析通过；定向 19 passed（小账户门禁 7 + r260 9 + oscillation 3）；complexity/architecture/blocking_rest PASS（无 Python 改动）；全量回归首轮 3 failed/9684 passed（1 新红已修），复跑 2 failed/9685 passed/1 skipped/963.59s（2 红均为既有环境问题 r85/test_223）。
+- 装载：运行中引擎不热加载新增策略，需重启生效（待用户确认）；重启前实盘零变化。回滚预案：恢复 enabled: false 并重启。
+- 风险提示：该策略历史仅 7 笔样本（+0.27，胜率 28.6%）；启用后由 r260 区间质量门槛 + 既有质量/冷却约束把关，重启后观察 low_range_quality 拦截占比、首笔成交 exit_reason、AGI range_bound 进攻是否切换至 oscillation_harvest。

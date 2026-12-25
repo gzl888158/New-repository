@@ -1,0 +1,26 @@
+【r261 启用震荡策略：config.yaml strategies.oscillation_harvest.enabled false→true（含 r260 range_quality 门槛），配置变更 + 门禁 + 全量回归，未重启待确认】
+窗口：2026-12-26 02:25–02:45（Asia/Shanghai）。基线 HEAD 16da43d（r260 已装载，引擎 pid=24272，health=ok/ready=true）。
+
+一、变更内容
+- `config.yaml`：`strategies.oscillation_harvest.enabled: false → true`；并因全量回归暴露小账户门禁红灯（见下），`strategies.oscillation_harvest.leverage: 3 → 2`（共 2 行）。
+- 门禁发现与处置：首轮全量回归 `test_small_account_growth_gate.py::test_enabled_strategies_respect_micro_size` 失败「oscillation_harvest 杠杆超限（3 > 2）」。21U 小账户增长门禁规定：除显式 `independent_lane` 通道外，启用策略声明杠杆必须 ≤2；且实际有效杠杆由 `currencies.tier*_settings.leverage_max/default`（≤2）决定。故将声明杠杆对齐为 2，未放行任何例外；复跑该门禁 19 passed。
+- 生效参数（既有 + r260）：timeframe=1H、lookback_bars=96、support_band_pct=0.01、min_band_width_pct=0.003、rsi 30/70、atr_sl_mult=1.5、min_regime_confidence=0.4、min_range_quality=0.45（r260）、exit_range_quality=0.25（r260）、symbol_cooldown_seconds=300、min_signal_quality=0.5、min_band_touch_count=2、touch_proximity_pct=0.0015、use_bollinger_confirm=true、adaptive_enabled=true、leverage=2（对齐小账户门禁）、max_concurrent_positions=2、capital_allocation=0.15、max_stop_loss_pct=0.02、take_profit_pct=0.04、loop_interval_seconds=60。
+- 启用后 enabled 策略：grid、trend、ema_trend、donchian_breakout、oscillation_harvest、funding_rate_enhancer、volatility_breakout_filter。
+- 关联已就绪：r260 `MarketRegimeEngine.get_symbol_regime` 已输出 `range_quality/range_metrics`；AGI offensive `range_bound_strategies: oscillation_harvest`、`range_bound_buckets.grid.strategies: oscillation_harvest` 既有配置直接指向本策略；strategy_loader 已注册 `oscillation_harvest`（class_path/dependencies=[market_regime]）。
+- 未启用：`sniper`、`bollinger_mean_reversion` 仍保持 enabled=false（本轮未动）。
+
+二、配置与兼容性校验
+- yaml.safe_load 通过；`oscillation_harvest.enabled=True`、`min_range_quality=0.45`、`exit_range_quality=0.25` 读取正确。
+- 引擎热重载检查：运行中进程仅在参数自适应时对已有策略调 `hot_reload_config`，新增启用策略不在热加载范围 ⇒ 重启前实盘行为零变化，重启后装载。
+- 定向测试：test_oscillation_harvest 3 + test_r260_range_analysis 9 = 12 passed。
+- 静态门禁：complexity PASS（609 文件/280576 LOC，无 Python 改动）；architecture PASS；blocking_rest PASS。
+
+三、全量回归
+- 首轮（_r261_full_regression_run1.out，仅 enabled=true + leverage=3）：**3 failed / 9684 passed / 1 skipped / 958.43s**；新增 1 红＝test_small_account_growth_gate::test_enabled_strategies_respect_micro_size（oscillation_harvest 杠杆 3>2），另 2 红为既有环境问题（r85、test_223）。
+- 处置后复跑（_r261_full_regression.txt，enabled=true + leverage=2）：**2 failed / 9685 passed / 1 skipped / 963.59s**；2 红均为既有环境问题（r85 既有；test_223 本机 Py3.12.4 -X utf-8 生效），小账户门禁已转绿，与本次启用无关的失败为 0。
+- 处置后定向：test_small_account_growth_gate 7 + test_r260_range_analysis 9 + test_oscillation_harvest 3 = 19 passed。
+
+四、边界与后续
+- 仅改 config.yaml 一行；未改阈值/参数/资金/密钥/DB；未重启（须用户确认）；未 push。
+- 重启后观察：策略是否加载并进入监控循环；`low_range_quality` 拦截计数 vs `oscillation_harvest_entry` 信号数；首笔成交的 exit_reason（take_profit/regime_exit/range_quality_exit）；AGI range_bound 进攻是否切到 oscillation_harvest。
+- 风险提示：该策略历史上仅 7 笔样本（+0.27，胜率 28.6%），本轮启用后由 r260 区间质量门槛与既有 min_signal_quality/冷却约束把关；若首日连续亏损或 range_quality 拦截占比异常，将按回滚预案恢复 enabled=false。

@@ -193,3 +193,12 @@
 六、今日计划
 - 待确认：是否重启装载 r258+r259（重启后观察 LATENCY post_risk/pretrade 尾延迟是否收敛、是否出现 Agent/RiskGate TIMEOUT、专用池 stop 后无泄漏）。
 - 自主闭环：submit 段网络延迟专项；B3 出场结构回放；get_fills None 告警；历史 pending_fill 清理。
+
+
+八、r258+r259 重启装载与观察（用户确认后执行，2026-12-26 00:22–00:25）
+- 停机：stop.py 优雅退出（launcher 壳 [21144,25232] 清理，在途单普查 0 笔，6 进程退出）；独立复核相关 python=0、8080 无 LISTENING（仅 TIME_WAIT）。
+- 启动：WMI Win32_Process.Create 脱离会话启动 start.py；startup phase=running、main_ready/dashboard_ready=true、elapsed=10s、launcher_pid=28480、parent_pid=7368。
+- 指纹：boot commit=4b49624（含 r258 987f97c + r259 3fdca9a）、pid=7592；boot 时 tree_clean=false dirty_count=1，唯一脏文件 docs/ops/_r259_full_regression.txt（行尾差异、无代码/配置差异），启动后已 checkout 还原，工作树现干净。
+- 健康实测：00:24:56 status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch_enabled=false、risk_state_fresh=true、risk_state_age=3.46s、heartbeat_age=9s、watchdog_phase=running；heartbeat pid=7592。
+- 日志观察（00:22:55 起约 2 分钟）：Traceback=0；ERROR/CRITICAL 均为已知噪音/外部风险：boot 脏树指纹告警（上述 docs 文件，已清理）、#486 启动权益种子守卫、手动白名单 BTC-USDT-SWAP 跳过与 r179 所有权冲突告警（仅告警不自动处置）、#129 豁免无持仓放开 12 symbol、position sync TimeoutError 1 次（代理超时）。无 LATENCY 样本、无 Agent/RiskGate TIMEOUT、无新代码错误。
+- 待观察：首笔订单的 LATENCY breakdown（post_risk/pretrade 尾延迟是否收敛）、completeness 恢复腿 exit_reason（r257）、ghost 回填 exit_reason（r258）、专用池 stop 无泄漏（r259）。

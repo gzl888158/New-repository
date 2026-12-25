@@ -52,3 +52,35 @@
 - **原r253 XRP三条隔离（id5/6/7）已解决且重启后未被重放/回退**：目标trade_records/trades/terminal snapshot rev2 cdd838…、wrong claim reversed、真实两腿records_synced/links2均保持；全库ledger仍有 reversed1、records_synced34（含后来交易），原3条resolved仍1，证明r254恢复在feb3553运行下稳定。
 - **新P1 id8/9/10全部CRML-USDT-SWAP，非r254 XRP恢复回退/非同一根因**：停机窗口09:34:07.869（ts1798162447869）外部/交易所侧一笔sell市价平仓以**同一order `4216451531329482755`、execTypeT、subType2、clOrdId空**分成三笔fill：trade375906 qty4@3.1316 gross+.0272 fee.0062632；trade375907 qty9@3.1316 gross+.0612 fee.0140922；trade375908 qty179@3.1316 gross+1.2172 fee.2802782。三腿共192张，gross合计+1.3056，exit fees合计.3006336；这是只读OKX fills证据`_r256_crml_evidence.out`（未做账单二次核验/未写恢复）。本地engine down期间没有snapshot/fill处理；09:36:51重启后ghost/orphan cleanup先把UUID record`0c7cdea0-3e7b-4bc6-b0f4-e5669d3afaa1`标closed qty13、filled_price0、exit_reason orphaned_cleanup、pnl仍0.9369218；fill completeness把最大fill179写到record/trade（trade qty179 gross1.2172 fee.2802782 realized.9369218），随后post-apply校验发现record已经closed orphaned_cleanup与原open期望不一致产生id8 `post_apply_state_mismatch`并quarantine ledger；另外9和4两个fill因已无live snapshot/无覆盖产生id9/id10 `uncovered_closing_fill_without_snapshot`。结果CRML实际已平但本地投影仍缺9+4两腿经济值、trade/record数量/状态不一致。**全库unresolved恢复后0，现为3（id8/9/10 CRML）；ledger状态 quarantined1（id8 claim179）、records_synced34、reversed1。**
 - **影响/未完成边界**：这是新出现的独立账本完整性P1，必须专项对账恢复与修复“停机窗口真实成交+启动orphaned_cleanup+fill恢复”竞态；本轮未改CRML任何金额/投影，不宣称全库无隔离。资金/持仓方面当前CRML交易所实际无仓，无已证未保护仓；BTC两仓保护经P0恢复+r255观察live，不因新账本P1而隐瞒。建议下一步r256按授权只读取证CRML全部fills/bills/进入腿费用，明确192张真实生命周期与UUID record/trade/ledger关系后白名单恢复并补回归。未人工交易/改阈值/密钥/代理，未push。
+
+---
+
+## 12:24 r256外部手动成交归属修复与权威恢复：CRML完整11腿还原、BTC/INIT外部fill不写账，隔离14→0（装载观察追加）
+
+### 一、12:01复核与只读取证
+- 12:01:06引擎仍feb3553/pid9320健康ok，原r253 XRP稳定。全库未解决隔离从日报先前的3增至**14**：原CRML id8/9/10 + 新BTC id75 + INIT id546–555十条。r256只读取证，无人工交易。
+- **CRML是完整外部/手动回合，不是bot策略成交**：只读OKX fills/bills抓到同一账户全部11腿（`_r256_authoritative_fills_bills.json`，SHA256最终`31aa3f2cf272cf3eccacad684f4ba3d91cd43699233f96ce5b34b88c19093954`）：
+  - 8腿BUY入场均@3.1248、ord`4216409853705039873`，trade375024–375031；量[32,24,32,32,32,4,4,32]=**192**，入场费合计**0.2999808**；首腿ts1798161205778→本地**09:13:25.778**。
+  - 3腿SELL退出均@3.1316、ord`4216451531329482755`，trade375906 qty4 gross+.0272 fee.0062632；375907 qty9 gross+.0612 fee.0140922；375908 qty179 gross+1.2172 fee.2802782；合计退出**192**、gross**+1.3056**、exit fees**0.3006336**；末腿本地**09:34:07.869**。
+  - **全部11腿原始clOrdId显式为空字符串**（OKX UI/手动外部订单）；bills逐腿billId/ordId/tradeId/sz/px/pnl/fee与fills吻合。CRML于09:13:43登记`manual_override_positions`（操作者框架外，自动平仓已关闭）；r254 pre-backup显示原record为sync镜像open192、无trade/snapshot/ledger。09:34:07操作者外部平仓发生在引擎停机窗口。
+- **启动竞态复现链**：09:36:51.512重启fill completeness不看manual override/外部clOrdId，把最大SELL179当bot平仓，journal部分减仓remaining13；09:36:51.779 position sync判定交易所已无CRML并移除；09:36:51.886 orphaned cleanup把record错标closed qty13/filled0/reason orphaned_cleanup；同时mark_position_closed写`closed_unsettled` snapshot rev1 hashf899c014…（closed179/remaining13/exits仅179）；09:36:52.771 fill runtime post-apply发现closed+orphaned_cleanup≠expected open产生id8 post_apply_state_mismatch并quarantine179 claim；其余9和4两腿09:36:52.878/.888因live snapshot已被移除报id9/id10 uncovered gap。实际经济并非只剩179/13，而是完整外部手动回合192。
+- **BTC id75**：原始fill ord`4216490469737869313` trade`3349785699` side SELL、fillSz4.32合约→0.0432BTC、fillPx49520.9、gross+3.42144、fee原始**-0.427860576**（quarantine detail log四舍五入.427861），ts1798163618809=本地09:53:38.809，clOrdId显式空字符串；bill同腿吻合。它对应已被r255保护观察的外部/manual BTC cross long4.32，09:53由操作者平仓，不是engine isolated0.02仓位，且本地无相应trade/snapshot/ledger claim。r245仅凭正fillPnl+无snapshot报gap，是外部手动成交的**误报隔离**，不得写入bot金额。
+- **INIT id546–555**：同一外部order`4216750360759087105`的10腿SELL（trade107887192–107887201），OKX原始clOrdId全部为空，bills逐腿匹配；raw fillSz协议张数经ctVal得quarantine detail coin qty，全部是外部手动成交的同样误报；本地无INIT record/ledger claim。另有外部ETH/SOL/GPRO等fills在证据索引中但当前无对应隔离，不擅自写账。
+
+### 二、防复发修复与测试（提交2c21d27）
+- `data/fill_completeness.py`新增 `_explicitly_external_fill(raw)`：只有原始raw**明确包含`clOrdId`字段且值为空**才判定外部/手动，在计入checked/任何snapshot归属/enqueue/quarantine前直接skipped。引擎订单/条件子单始终有client id（XRP实际algo child为`O…`）；历史fixtures缺少key按unknown不误判。这样外部CRML append/payments、外部BTC/INIT都不得被bot completeness认领、也不得产生假隔离；no snapshot/positive PnL本身不再是bot ownership证明。
+- 新`tests/unit/test_r256_external_fill_ownership.py`3例：CRML实际179腿即使有bot snapshot也不partial close；无snapshot外部腿不报gap；非空algo child id仍须按覆盖规则处理。新`test_r256_recovery_evidence.py`2例：11腿CRML精确费用/净额、BTC及INIT外部身份；改BTC fee则RecoveryRefused。
+- 定向（r256证据/归属 + r245 + r254 + r228 ledger）**18 passed**；全量最终**9648 passed、1 failed仅既有r85、1 skipped、89 warnings、806.95s**；mutation **CLEAN**；complexity605files/279936LOC PASS，其它静态gates全RC0；compile通过。证据最终SHA以apply报告`31aa3…`为准。
+
+### 三、白名单恢复（r256_recover_manual_external_quarantines.py）
+- 12:22:48完整备份`backups/trading_pre_r256_apply_20261225_122248.db`138633216B quick_checkok、orders28336128B及state/config；12:22:5x stop成功 ENGINEZERO端口8080释放。停机后再次抓取11 CRML +1 BTC +10 INIT fills/bills和外部索引，dry `ready_for_apply`。
+- **原状强校验**：recordclosed qty13/orphaned_cleanup/filled0、trade partial179、closed_unsettled snapshot f899…、partial link applying179、ledger q179quarantined/post_apply_state_mismatch；q9/q4无ledger；无active ledger claims；目标隔离keys精确；BTC fill/账单值绑定且无engine ledger/本地同期平仓记录。任何变动拒绝。隔离副本双跑先selftest：apply recovered、第二次already_recovered且副本SHA256不变、unresolved0。
+- **单事务apply生产成功**，12:24前后`status=recovered changed=true`，报告`docs/ops/_r256_recovery_apply.out`：
+  1. 保留/修正已存在179 claim为records_synced并归属UUID record，原applying link修成records_synced真实值；新增375906(4)/375907(9)两条records_synced claims及links；最终目标3 claims、3 links，合计qty192/gross1.3056/exitfee.3006336/realized**1.0049664**。
+  2. trades/trade_records/closed_unsettled snapshot修正为完整外部手动回合：qty**192**、entry_price3.1248、exit_price3.1316、gross**+1.3056**、exit fees**0.3006336**、entry fee**0.2999808**、total fees**0.6006144**、realized(gross−exit fees)**+1.0049664**、再扣入场费经济净额**+0.7049856**。record/trades.pnl=1.0049664、pnl_percent=1.6750512%、trade.pnl ratio=.0016750512、win1/direction_realized1、exit_reason**manual**、entry_time09:13:25.778000、exit_time09:34:07.869000；terminal snapshot rev1 hash**`5bd0666283bb36bd753a653f24d1e6257ceb2f134e357fbac111cf0e372e42ea`**、state terminal、remaining0、last reason manual。明确按外部操作者回合记录、非bot策略胜率贡献需报表口径区分。
+  3. 原id8/9/10解`R256_AUTHORITATIVE_RECOVERY`，绑定truth/11fills证据；id75解`R256_EXTERNAL_FILL_NOT_ENGINE_OWNED`且**不写金额**；额外INIT id546–555按原始(ordId,tradeId)+空clOrdId逐一解`R256_EXTERNAL_FILL_NOT_ENGINE_OWNED`，同样不写账。共影响目标4+INIT10=14隔离。
+  4. 仅允许6张相关表（ledger/links/snapshot/trades/records/quarantine）变化，其他表行指纹必须不变；ledger总数+2、links总数+2、snapshot总数不变，status counts恢复前quarantined1/records_synced35/reversed1→后recordssynced38/reversed1、quarantined0。其它历史资产/设置/阈值未改。
+- **恢复后生产实查**：quick_check ok、`ledger_quarantine unresolved=0`（14→0）、ledger records_synced38/reversed1、目标CRML三腿/合计/记录/snapshot逐项由报告post-check验证；重放只读`already_recovered changed=false`。备份/状态输出见`_r256_state_after.out`、`_r256_recovery_apply.console.txt`、`_r256_recovery_replay.out`。
+
+### 四、装载与观察
+- 恢复报告/文档提交后以新提交干净start，追加最终boot/health/保护/新隔离检查结果到本文件末尾。安装新代码后真实外部fill应skipped，不再产生隔离；最终是否清零以追加实测为准。未人工下单/平仓、未改阈值/密钥/代理，未push；提交2c21d27及随后docs。

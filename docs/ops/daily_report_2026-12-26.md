@@ -1,0 +1,28 @@
+# 每日巡检日报 2026-12-26
+
+【每日巡检日报】2026-12-26（r260 震荡行情分析策略深化增强）
+
+一、结论摘要
+系统运行安全健康（pid=7592，boot 4b49624，r258+r259 已装载）。本轮为震荡行情分析补齐可解释的区间质量评分：新增只读模块 `services/range_analysis.py`（支撑/阻力、区间宽度、边界触及、Kaufman 效率比、ADX、布林带宽、价格位置 → `range_quality∈[0,1]`），由 `MarketRegimeEngine.get_symbol_regime` 附加透传（不改既有 regime 分类判据）、AGI `fused_regime_data` 透传，并由震荡策略 `oscillation_harvest` 消费（低质量拦截/置信度加权/质量崩塌离场）。提交 73af820，未重启装载；策略仍禁用，实盘行为零变化。
+
+二、运行状态
+- 引擎 pid=7592（boot 4b49624，含 r258/r259），health=ok/ready=true；本轮未重启。
+- 今日 regime 更新 86 条：range_bound 67（78%）、trend_bullish 19；震荡分析为高频场景。
+
+三、风控与资金
+- 未改既有 regime 分类/置信度公式、策略阈值/网格/风控/资金/杠杆/密钥/DB；`oscillation_harvest` 仍 enabled=false。
+
+四、异常与问题清单
+- P2（本轮修复）震荡行情分析缺少区间结构证据：range_bound 仅 `confidence=0.5+|directional|*0.3`，无法区分健康震荡与趋势前夜；已新增 range_quality 及明细。
+- P2（本轮修复）震荡策略无区间质量门控与区间崩塌保护：`min_regime_confidence=0.4` 对 range_bound（恒 ≥0.5）空转；已接 min_range_quality=0.45 拦截与 exit_range_quality=0.25 离场。
+- 既有待办：profit_lock 保本早退 B3 回放；`get_fills None` 告警；3 条历史 `pending_fill` 清理。
+
+五、本轮改动与验证结果
+- 提交 73af820：`services/range_analysis.py`（203 行，fail-closed、5s TTL + K 线时间戳失效）；`market_regime_engine.py` +6 行附加字段；`core/_agent_market_regime.py` +1 行透传；`oscillation_harvest_strategy.py` +22 行消费；`config.yaml` 增 `min_range_quality: 0.45`、`exit_range_quality: 0.25`。
+- 测试：`tests/unit/test_r260_range_analysis.py` 9 例；r260 9 + oscillation 3 + market_regime_engine 49 = 61 passed。
+- 门禁：complexity PASS（609 文件/280576 LOC，基线显式刷新 +231）；architecture/blocking_rest/dependency/init_residue PASS。
+- 全量回归（_r260_full_regression.txt）：2 failed / 9685 passed / 1 skipped / 963.39s；2 红均为既有环境问题（r85 既有；test_223 Py3.12.4 -X utf-8 生效），与 r260 无关。
+
+六、今日计划
+- 待确认：是否重启装载 r260（分析字段透传 + 策略消费；策略禁用下仅新增输出字段）。
+- 自主闭环：range_quality 与真实区间收益回放校准；profit_lock 保本早退 B3；`get_fills None` 告警；历史 pending_fill 清理。

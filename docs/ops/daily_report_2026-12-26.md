@@ -26,3 +26,12 @@
 六、今日计划
 - 待确认：是否重启装载 r260（分析字段透传 + 策略消费；策略禁用下仅新增输出字段）。
 - 自主闭环：range_quality 与真实区间收益回放校准；profit_lock 保本早退 B3；`get_fills None` 告警；历史 pending_fill 清理。
+
+
+七、r260 重启装载与观察（用户确认后执行，02:20–02:22）
+- 停机：stop.py 优雅退出（在途单普查 0 笔，6 进程退出，launcher 壳 [7368,28480] 清理）；独立复核相关 python=0、8080 无 LISTENING。
+- 启动：WMI Win32_Process.Create 脱离会话启动 start.py；startup phase=running、main_ready/dashboard_ready=true、elapsed=10s、launcher_pid=16108。
+- 指纹：boot commit=4c82737（含 r260 73af820）、pid=24272；boot 时 tree_clean=false dirty_count=1 仅 docs/ops/_r260_full_regression.txt 行尾差异（dirty_py=[]、config_dirty=[]），启动后已还原，工作树干净。
+- 健康实测（02:21:53）：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch_enabled=false、risk_state_fresh=true、risk_state_age=6.51s、heartbeat_age=7s、watchdog_phase=running；heartbeat pid=24272。
+- 日志观察（02:20:24 起约 2 分钟）：Traceback=0；ERROR/CRITICAL 均为已知噪音/外部风险：boot 脏树指纹告警（docs 行尾，已清理）、#486 启动权益种子守卫、手动白名单 BTC-USDT-SWAP 跳过与 r179 所有权冲突告警（仅告警不自动处置）、#129 豁免无持仓放开 12 symbol。无新代码错误。
+- 待观察：regime 输出是否带 range_quality/range_metrics（oscillation_harvest 仍禁用，仅新增字段）；首笔订单 LATENCY（r259）；r257/r258 恢复腿 exit_reason。

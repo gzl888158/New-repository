@@ -55,6 +55,12 @@ from risk.equity_flow_guard import (
 from risk.manual_position_alerts import (
     maybe_alert_manual_position_risk as _manual_risk_alert_impl,
 )
+# r204：场地净仓 vs 引擎台账持仓的超额识别（只告警不改减仓；判据与限频在模块内，
+# 本文件只留一行装配，守住复杂度冻结基线）。
+from risk.venue_excess_watch import (
+    alert_venue_excess as _alert_venue_excess,
+    build_watcher as _build_venue_excess_watcher,
+)
 
 # #230 处置回执的封闭词汇表：只有 `submitted:` 算真动作（与 #180 缓解预算、#142 拒单归因
 # 同一把尺子），`skipped/rejected/failed` 都必须逐条留痕，不许再发明「成功」的同义词（③ 口径）。
@@ -181,6 +187,7 @@ class GlobalRiskControl:
         # r175（T1.2）：上进程退出时是否有引擎持仓（停机窗缺口重锚的资格凭据）。
         self._boot_prior_positions_empty = _read_positions_empty(
             str(_ext_cfg.get("position_state_path", DEFAULT_POSITION_STATE_PATH)))
+        self._venue_excess_watcher = _build_venue_excess_watcher(config, _ext_cfg)  # r204
         self._external_trade_tracker = ExternalTradeTracker(
             okx_client,
             boot_ts=self._boot_ts,
@@ -1631,7 +1638,8 @@ class GlobalRiskControl:
                                 logger.warning(f"Reducing {symbol} by {excess_ratio*100:.0f}% due to single symbol limit")
                                 await self._reduce_position(pos, excess_ratio)
 
-        # #231：缓存框架外持仓未实现盈亏，供 _check_account_risk 扣除
+        # r204：场地净仓 > 引擎台账持仓的框架外超额只告警（不减仓）；#231 缓存框架外浮盈亏
+        _alert_venue_excess(parsed_positions, self._venue_excess_watcher)
         self._foreign_unrealized_pnl = foreign_upl
 
     async def _check_consecutive_losses(self):

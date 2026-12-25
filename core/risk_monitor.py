@@ -711,6 +711,8 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
         的押注，也分不出单边与对冲。改以权益为分母后，0.6/0.8/0.9 重新表示「六成/八成/九成
         权益押在同一方向上」，多空对冲会显著拉低分数，只有单边满权益敞口才打满。
         权益未知 → 回退旧计数比并打 legacy_no_equity 标记（宁可高估，不可低估）。
+        r204：品种数 <2 ⇒ 相关性无定义，判 N/A（score=0.0 / INFO，details.reason=
+        single_symbol_na）——单品种组合下的 1.0000 是结构性数值，不是测到的相关风险。
         真实收益率相关系数 ρ 已在 `risk/correlation_risk.py` 的 L1 预交易门里实现并生效；
         本维度要消费同一份 ρ 矩阵需注入该组件，登记为 #154-b 后续项，不与本轮口径修复混做。
         """
@@ -735,6 +737,29 @@ class RealTimeRiskMonitor(RiskMitigationMixin):
             short_count = len(positions) - long_count
             details["total_positions"] = len(positions)
             details["same_direction_count"] = max(long_count, short_count)
+
+        # r204（#154-c）：相关性只有「≥2 个品种」时才有定义。单品种组合下同向敞口占比
+        # 结构性打满——2026-12-25 15:36:15 一笔手动 XRP 超额仓把 value 顶到 1.0000，误武装
+        # L0 KillSwitch。此处判 N/A（0.0 / INFO）并显式记账，不再用 1.0 冒充测到的风险。
+        symbols = {str(getattr(p, "symbol", "") or "") for p in positions}
+        symbols.discard("")
+        if len(symbols) < 2:
+            return RiskScore(
+                dimension=RiskDimension.CORRELATION,
+                score=0.0,
+                level=RiskAlertLevel.INFO,
+                value=0.0,
+                threshold=self._thresholds[RiskDimension.CORRELATION].get("critical", 0.8),
+                details={
+                    **details,
+                    "symbols": sorted(symbols),
+                    "same_side_notional": 0.0,
+                    "skipped": True,
+                    "reason": "single_symbol_na",
+                    "scoring": "n/a",
+                },
+                timestamp=time.time(),
+            )
 
         same_side_notional = max(long_notional, short_notional)
         equity = self._get_equity()

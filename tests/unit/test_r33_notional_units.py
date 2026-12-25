@@ -260,11 +260,15 @@ def test_hedged_book_scores_lower_than_one_sided_book():
 
 
 def test_correlation_saturates_only_at_full_equity_exposure():
-    """只有同向名义 ≥ 权益时才允许打满 1.0（阈值 0.8 emergency 才有 USDT 含义）。"""
-    pos = _snapshot(XRP)
-    pos.notional_usd = EQUITY * 1.2
-    pos.margin = pos.notional_usd / pos.leverage
-    score = _monitor([pos])._check_correlation_risk()
+    """只有同向名义 ≥ 权益时才允许打满 1.0（阈值 0.8 emergency 才有 USDT 含义）。
+
+    r204：单品种组合判 N/A（见 test_r204_*），打满必须发生在 ≥2 个品种的书上。
+    """
+    book = [_snapshot(ETH), _snapshot(XRP)]
+    for pos in book:
+        pos.notional_usd = EQUITY * 0.6
+        pos.margin = pos.notional_usd / pos.leverage
+    score = _monitor(book)._check_correlation_risk()
     assert score.score == pytest.approx(1.0)
     assert score.details["same_side_notional"] == pytest.approx(EQUITY * 1.2)
 

@@ -3629,6 +3629,14 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **④ 验证**：CONFIG OK（grid.min_signal_quality=0.35；ConfigConsistencyGuard 报「较基线下降 22.2%」为预期漂移 WARNING）；grid 相关单测 **409 passed**；全量回归 **2 failed／9396 passed／1 skipped（504s）** 与基线完全一致（仅 py-mutation-guard UTF-8、r85 killswitch 两项既有），新增可归因 **0**；提交 7efa51c，guard PASS。
 - **⑤ 预期与风险**：买侧门槛 0.35、卖侧 0.45，grid 当前质量 0.42–0.48 可部分通过，交易频率应回升；grid 30 天胜率 60%/PF1.89 为正期望，但低波动下单笔利润可能 < 手续费，需观察「成交数 vs 净 PnL」是否同向改善。未装载——engine pid 24336 仍跑 r197（boot 8bb6dd2），需用户授权 stop→start。若恢复过度（滥开低质量单），回滚至 0.45。
 
+## 2026-12-25 r199 交易量提量（config-only，实际 4 项 + 1 项定位纠错；commit 07edb53；用户「执行 P1 五项」）
+
+- **① 诊断依据（10 日账本 + 今日 120879 行日志）**：日均 6–20 笔、中位约 10 笔，仅占 `daily_max_trades: 24` 的 42%。今日 FUNNEL 拒单 top：`regime_gate` 577（regime 431/trend 76/reversal 70）、`capital_focus_single_position_limit` 73、`stress_gate_open_block` 51、`capital_focus_strategy_not_focused` 39、`position_capacity_full` 15；关键词 `signal rejected` 2819、`cooldown` 1531、`Low volatility` 1494、`rebuild suppressed` **629 vs Grid built 71（9:1）**。grid 5 币评估量 ARB 2049/XRP 1913/SUI 1664/ETH 1137/BTC 720 次，但 7 天仅成交 7 笔 → 被三道冷却锁死。
+- **② 改动（4 项生效）**：`strategies.grid.signal_cooldown` **10.0→5.0**（消费点 `_grid_strategy.py:247`）；`strategies.grid.post_exit_cooldown` **300→90**（`_grid_strategy.py:145`，运行时另有 ×0.5–2 动态倍数 `_grid_order.py:197-199`，实际 45–180s）；`strategies.grid.grid_rebuild_cooldown_seconds` **120→45**（`_grid_strategy.py:338`）；`trading.max_daily_trades_per_symbol` **3→6**（全局单币日限，策略级 `grid.max_daily_trades_per_symbol=5` 保持，实际取 min）。
+- **③ 定位纠错（第 5 项撤销）**：原计划 `same_symbol_cooldown_minutes 10→5` 改完后 `load_config` 返回 `grid.same_symbol_cooldown_minutes=None`，grep 证实该键**仅被 `spot_martingale_strategy.py:91` 消费**（且 `spot_martingale.enabled=false`），位于 spot_martingale 节点而非 grid/focused。已回滚为 10，避免无效/误导改动。**教训：改 config 前必须先确认消费点，不能按字段名猜归属。**
+- **④ 验证**：CONFIG OK（signal_cooldown=5.0／post_exit_cooldown=90／grid_rebuild_cooldown_seconds=45／trading.max_daily_trades_per_symbol=6）；grid+cooldown 单测 **514 passed**；全量回归 **2 failed／9647 passed／1 skipped（507s）**，2F 与基线一致（py-mutation-guard UTF-8、r85 killswitch），新增可归因 **0**。备份 `backups/config_pre_r199_volume_20261225_140000.yaml`，回滚点 9ed49ec，提交 07edb53（guard PASS；首提交因 message 含 `/` 被 guard 拒，改写后通过）。
+- **⑤ 预期与风险**：目标日均 10→20–25 笔。**核心风险：7 天各策略净利几乎全负**（ema_trend -0.016／trend -0.185／grid -0.167／HLS -0.626），单纯提量可能放大亏损。观察口径：24h 内若「笔数上升但净 PnL 继续下滑」，立即回滚 r199 并转攻出场质量（r197 staged_tp 效果）。未装载——需用户授权 stop→start。
+
 ## 2026-12-21 r199 条件单主链修复＋引擎归属宽限＋20x 强平阈值校准（执行前方案留痕；用户已授权装载）
 
 - **① 授权与边界**：用户「深度检查本地量化，完善优化」；r199 开发、定向测试完成后，用户明确选择「授权装载（推荐）」。回退点 `5190be2`（装载前 boot／engine pid 33508），候选提交 `bcb147a`；不改 `.env`／密钥／资金划转口径／手动仓，不 push，按正常 stop→start 全栈重启。

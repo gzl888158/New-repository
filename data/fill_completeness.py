@@ -124,6 +124,17 @@ def _closing_like_without_snapshot(raw: Dict[str, Any], fact: ClosingFillFact) -
     return "fillPnl" in raw and abs(fact.gross_pnl) > 0.0
 
 
+def _explicitly_external_fill(raw: Dict[str, Any]) -> bool:
+    """r256: OKX UI/manual fills have an explicit empty clOrdId.
+
+    Engine orders/algo children always carry a client id. Missing key is treated
+    as unknown legacy fixture, not external. Never let an external operator fill
+    close/account a bot snapshot or raise an engine ledger gap merely because
+    the same symbol also has an engine position.
+    """
+    return "clOrdId" in raw and not str(raw.get("clOrdId") or "").strip()
+
+
 def _fact_covered(ledger: Any, fact: ClosingFillFact) -> bool:
     """Exact key or an aggregate row for this order covers the fact."""
     row = ledger.get(fact.claim_key)
@@ -203,6 +214,9 @@ async def audit_recent_closing_fills(runtime: Any, *, fills: Optional[Sequence[D
             continue
         seen.add(fact.claim_key)
         if since_ms and fact.ts_ms and fact.ts_ms < since_ms:
+            result["skipped"] += 1
+            continue
+        if _explicitly_external_fill(raw):
             result["skipped"] += 1
             continue
         result["checked"] += 1

@@ -90,3 +90,36 @@
 - 前段正常启动预热后，**17个样本http=ok / enginehealthy / readytrue / pausedfalse / risk_statefresh / killfalse**；**没有新ledger row（created_at>boot epoch为空）、unresolved始终0、ledger records_synced38/reversed1、quick_checkok**；CRML DB修复在重启后保持：trade qty192/pnl_usdt1.0049664/fees.3006336/exit manual，terminal关闭192/hash5bd066…完整一致。原XRP恢复、r255保护也保持。观察期间new_orders0（orders_total18640、max_create09:58:22）、restart0、dirty0、killfalse。日志无新r245 FILL GAP/LEDGER QUARANTINE；真实外部成交在修复后无新隔离，修复后的归属过滤与证据由测试及最终0验证。
 - **后段degraded/paused为操作者在观察内新开的另一笔外部手动BTC cross，并非r256恢复导致**：12:27:03 probe账户只有bot BTC isolated0.02；12:32:19 probe实际已有**新外部manual BTC cross long5.96张 avg49247、upl+6.5858**及外部pending sell限价5.96@49445，bot仓仍只有BTC isolated0.02。12:30日志保证金对账失败：account used约63.7 vs strategy ledger4.9535、framework external0、delta约−58.7；总杠杆仓含pending约28x，以及order reconciliation orders0/positions2（实际2仓、本地managed仅1），故自动risk pause（trading_pausedtrue/risk_pausedtrue/readyfalse，kill_switch仍false、engine仍healthy、fresh true、restart0）。最终12:35:01 probe：USDT eq249.2195/avail185.52394/frozen63.69558/upl+4.0197；实际两仓仍为上述external cross5.96（avg49247,upl+4.0528）与bot isolated0.02（avg49510.4,upl−0.03908）；PENDING1 external sell5.96@49445；ALGO仅2张bot保护均live：SL`4216501071159996417` sell0.02 trigger49008.3、TP`4216500991568883713` sell0.02 trigger49807.4；PRIVATE_AUTH_BLOCKEDfalse。该新cross并非由之前r254 P0保护的那笔4.32张（已在09:53被操作者平仓），本轮没有误撤的止损，r255正确未替新外部仓挂单、未动其仓位/限价；按框架外/operator风险边界未再人工给新仓加SL，也未绕过自动pause。全10分钟样本ok17、其余为启动预热或上述外部仓导致paused/degraded（paused_true35、killtrue0、dirty_nonzero0）。**因此最终状态不是全绿ready，而是账本完整清零、engine健康但被新外部敞口自动暂停新增交易；需操作者处理新external cross或其保护/使对账恢复，不能把此暂停归因于CRML账本或声称持续ready。**
 - 证据：`_r256_load_observation.console.txt`、`_r256_post_start_probe.out`、`_r256_final_probe_1240.out`、`_r256_final_probe.out`、`_r256_start.out`；12:35最终health/degraded实测与文档记录一致。未人工交易/平仓/新挂保护外部仓、未改阈值/密钥/代理，未push。r256任务账本目标完成；新的外部实盘风险按操作者边界如实告警。
+
+---
+
+【每日巡检日报】2026-12-25（r257 交易核心及全链路深化）
+
+一、结论摘要
+系统运行安全、健康、可交易（health=ok / ready=true / paused=false / kill_switch=false / restart_count=0）；本轮完成全链路只读取证并修复「完整性补扫认领平仓腿丢失真实出场原因」缺口（提交 c771c88，未重启装载）。待人工决策：是否重启引擎装载 r257；另有执行链延迟（p95 15.5s，代理超时）与 profit_lock 保本早退（MFE 捕获 14.5%）两项待专项。
+
+二、运行状态（20:41 只读快照）
+- 进程/就绪：引擎 pid 24300/29716 运行中，boot 00ebd11、dirty=0；/api/health status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、watchdog_phase=running。
+- 心跳/数据新鲜度：heartbeat_age=4s；risk_state_age=7.69s、risk_state_fresh=true。
+- 持仓：trade_records open=1（ETH-USDT-SWAP ema_trend long 0.004 @1617.41，18:43 开）；另有 3 条 2026-10/11 历史 pending_fill（grid ARB/SUI）长期未收口（待清理评审，未改 DB）。
+- 成交/绩效（近 14 天，排除 sync）：grid 34 笔 +0.2171、ema_trend 17 笔 -0.0162、trend 39 笔 -0.1694、high_leverage_scalp 27 笔 -0.6257（已禁用）；30 天 grid 221 笔 +21.7392、trend 70 笔 -0.0772、ema_trend 53 笔 -0.0172。
+
+三、风控与资金
+- current_equity=247.1185、effective_peak=247.1629、current_drawdown=0.018%、daily_pnl=-0.0332、consecutive_losses=0、is_paused=false、kill_switch_enabled=false。
+- 账本：authoritative_fill_ledger records_synced=49 / reversed=1 / excluded_external=1；ledger_quarantine 未解决 0（resolved=0 计数）；无新增 FILL GAP/隔离。
+
+四、异常与问题清单
+- P1（既有，r211 已登记）执行链延迟：今日 56 条 LATENCY 样本 total p50=6.3s/p95=15.5s/max=38s；ema_trend pretrade p95=20.9s；profit_lock submit max=31s；E2E 超 500ms 告警 39 次。根因证据为代理 127.0.0.1:7897 抖动/超时（TimeoutError、fetch_open_orders 7.2s/15.1s、ClientConnectorError）。建议 r212 网络/轮询专项，本轮未改超时/重试。
+- P2（本轮修复）出场归因丢失：近 14 天 117 笔中 recovered_close=45（38.5%）+ authoritative_fill_recovery=7（6.0%）为通用恢复标签；今日 completeness 补扫认领 10 次平仓腿，实证 SUI 13:35 completeness 13:35:49 先认领写 generic，algo 路径 13:35:51 到达时 duplicate skipped reason=sl。修复：新增 data/exit_reason_attribution.py，按 ordId/ordIdList 匹配 get_algo_order_history(state=effective) 的 actualSide（tp→take_profit、sl→stop_loss），查询失败 fail-closed 保留通用标签。
+- P2（观察，未改参数）profit_lock 保本早退：14 天 profit_lock_breakeven 11 笔 +0.0422，avg_mfe=0.0304、avg_cap=14.5%；profit_lock_audit 实例 BTC peak +0.41% → close +0.15%。属参数/结构取舍，待 B3 回放后决策。
+- P3（观察）fill completeness get_fills 返回 None 23/332（6.9%）fail-closed 跳过；3 条历史 pending_fill 僵尸记录；recovered_close 45 笔真实原因还原需账单 ordId→algo 历史链（后续项）。
+
+五、本轮改动与验证结果
+- 提交 c771c88：fix(r257) 出场归因修复 + 测试 tests/unit/test_r257_recovered_exit_reason.py（4 例）；复杂度基线刷新 280143→280200（+57 LOC：新模块 51 行 + fill_completeness 6 行钩子，607 文件不变）。
+- 定向：r257+r254+r256 共 10 passed；静态门禁全部 PASS（complexity/blocking_rest/dependency/architecture/init_residue）。
+- 全量回归（_r257_full_regression.txt）：3 failed / 9663 passed / 1 skipped / 808.82s。3 红均与 r257 无关：①r85 既有红（qbot/live_runner.py 第二写点）；②test_338 全量期实盘引擎并发重写 clock_skew_status.json 导致 mtime 对比失败，单独复跑 PASS；③test_223 本机 Python 3.12.4 下 `-X utf-8` 实际生效（utf8_mode=1），测试前提不成立。
+- 未重启（按 AGENTS.md 重启须用户确认）；未改策略阈值/网格参数/风控阈值/资金/杠杆/密钥/DB；未 push。
+
+六、今日计划
+- 待确认项：是否重启装载 r257（重启后观察 completeness 恢复腿 exit_reason 是否落为 take_profit/stop_loss）。
+- 自主闭环项：r212 网络/轮询专项（代理超时与慢 fetch_open_orders 的缓存/节流/超时收敛）；B3 出场结构回放（profit_lock 保本触发 vs MFE 捕获）；recovered_close 归因链补齐。

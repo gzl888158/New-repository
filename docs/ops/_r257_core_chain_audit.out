@@ -1,0 +1,47 @@
+【r257 交易核心全链路深化审计（只读取证 + 出场归因修复；主树 clean，不改交易阈值/参数/资金/DB）】
+窗口：2026-12-25 20:30–20:45（Asia/Shanghai）。基线 HEAD 00ebd11（boot 00ebd11 / clean）；引擎 pid 24300/29716 运行中。
+
+一、运行与风控（只读快照 20:41）
+- /api/health：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch=false、restart_count=0、risk_state_fresh=true、heartbeat_age=4s。
+- risk_status：current_equity=247.1185、effective_peak=247.1629、current_drawdown=0.018%、daily_pnl=-0.0332、consecutive_losses=0、is_paused=false。
+- 账本：authoritative_fill_ledger records_synced=49/reversed=1/excluded_external=1；ledger_quarantine resolved=0 未解决 0（id1 为历史 resolved=1 旧行）；trade_records closed=824/open=1/pending_fill=3。
+- 当前持仓：ETH-USDT-SWAP ema_trend long 0.004 @1617.41（18:43 开，open）。
+- 历史遗留：3 条 pending_fill（ARB 2026-10-26、SUI 2026-10-27、SUI 2026-11-03，grid）长期未收口；不影响当前 open 仓位口径，列入待清理观察项，本轮未改 DB。
+
+二、信号→执行链延迟（今日 56 条 [LATENCY] 样本 + 39 条 E2E 告警）
+- 全策略 total：p50=6281ms、p95=15562ms、max=37922ms。
+- trend n=41：pretrade p50=3625ms/p95=9422ms/max=12218ms；post_risk p95=6250ms/max=17922ms；submit p95=6688ms/max=12156ms。
+- ema_trend n=9：pretrade p50=5031ms/p95=20938ms；post_risk p95=5734ms；total p50=8906ms/p95=20984ms。
+- profit_lock n=4：submit max=30984ms、total max=37922ms。
+- E2E 超 500ms SLA 告警 39 次：p50=2300ms、p95=12705ms、max=15228ms。
+- 根因证据：13:40:56–13:41:12 与 18:42:44–18:43:02 慢单窗口内出现 `Failed to sync positions: TimeoutError`、`Failed to update pending orders: TimeoutError`、`order_persistence slow patrol fetch_open_orders run=7.203s / 15.094s`、`ClientConnectorError: Cannot connect to host www.okx.com:443`（本地代理 127.0.0.1:7897 抖动/超时）。属 r211 审计已列 P1「r212 网络/轮询专项」，本轮不改执行链超时/重试/缓存参数。
+
+三、出场归因（核心缺口，本轮修复）
+- 近 14 天 trades（排除 sync）117 笔：recovered_close=45（38.5%）、authoritative_fill_recovery=7（6.0%）——合计 44.4% 为通用恢复标签，丢失 TP/SL/profit_lock 真实原因。
+- 今日 fill completeness：audit 成功 309 次、`get_fills returned None` 23 次（6.9%，fail-closed 跳过）、`recovered missing closing leg` 10 次。
+- 实证竞态（SUI 13:35）：13:35:28 TP1 成交 4 张后 SL 上移至 0.5909；13:35:49 completeness sweep 先认领剩余 6 张平仓腿并写成 `authoritative_fill_recovery`；13:35:51 algo 路径到达时已是 `duplicate skipped ... reason=sl`。ETH 14:27、XRP 18:35 同类。
+- r257 修复：新增 `data/exit_reason_attribution.py::resolve_algo_exit_reason`，completeness 认领平仓腿前按 ordId/ordIdList 匹配 `get_algo_order_history(state=effective)`，actualSide tp→take_profit、sl→stop_loss；查不到/异常保持原通用标签（fail-closed，不阻塞金额）；`signal_type` 仍保留 `authoritative_fill_recovery` 作来源追溯。
+- 测试：`tests/unit/test_r257_recovered_exit_reason.py` 4 例 + r254/r256 相邻面共 10 passed。
+
+四、利润锁定与出场结构（只读观察，未改参数）
+- 近 14 天 exit_reason：stop_loss 35 笔 -1.3332（其中 high_leverage_scalp 已禁用 22 笔 -1.0104）；profit_lock_breakeven 11 笔 +0.0422、avg_mfe=0.0304、avg_cap=0.145；take_profit 7 笔 +0.1589；grid_layer_exit 1 笔 +0.0246。
+- profit_lock_audit 最近样本：BTC 05:23 entry 49510.4/peak 49713.9(+0.41%)/close 49584.6(+0.15%)；ETH 00:01 peak +0.51% → close +0.11%。当前 breakeven_pct=0.004、breakeven_exit_pct=0.001、trailing_activation_mfe_pct=0.01：MFE 未到 1% 前由保本线保护，0.4% 即触发保本退出，捕获率偏低属参数/结构取舍，需 B3 回放验证后再动，本轮不改。
+
+五、策略经济性（近 14 天，排除 sync）
+- grid n=34 pnl=+0.2171 avg_cap=0.497；ema_trend n=17 pnl=-0.0162 avg_cap=0.595；trend n=39 pnl=-0.1694 avg_cap=0.216；high_leverage_scalp n=27 pnl=-0.6257 avg_cap=0.227（配置 enabled=false，已停）。
+- 30 天累计：grid n=221 pnl=+21.7392；trend n=70 pnl=-0.0772；ema_trend n=53 pnl=-0.0172。
+
+六、结论与后续
+- 本轮已完成：出场归因缺口修复（代码提交 c771c88，测试+门禁+全量回归，见 _r257_full_regression.txt）。
+- 未改动：策略信号阈值、网格参数、风控阈值、资金分配、杠杆、密钥、DB 数据。
+- 待办：①r212 网络/轮询专项（代理超时/慢 fetch_open_orders 致执行链 p95 15.5s）；②B3 出场结构回放（保本触发与 MFE 捕获）；③get_fills None 的重试/告警增强；④3 条历史 pending_fill 清理评审；⑤recovered_close（45 笔）真实原因还原（需账单 ordId→algo 历史链）。
+
+七、门禁与全量回归（r257，提交 c771c88）
+- compileall：data/fill_completeness.py、data/exit_reason_attribution.py、tests/unit/test_r257_recovered_exit_reason.py 通过。
+- 定向：r257 4 例 + r254 3 例 + r256 3 例 = 10 passed。
+- 静态门禁：complexity_freeze PASS（607 files / 280200 LOC，基线已显式刷新：+57 LOC＝新归因模块 51 行 + fill_completeness 6 行钩子）；blocking_rest_guard PASS（存量 9）；dependency_guard PASS（反向边 0）；architecture_metrics PASS（包 21/环 1）；init_residue_guard PASS（违规 0）。
+- 全量回归（tests/ 排除 capital_integration）：**3 failed, 9663 passed, 1 skipped, 90 warnings in 808.82s**。
+  - 失败1（既有已知红）tests/unit/test_r85_killswitch_disk_proof_375.py：L0 状态文件第二写点 qbot/live_runner.py，与 r257 无关。
+  - 失败2 tests/unit/test_ops_drift_and_backup_coverage.py::test_338...：全量运行期间实盘引擎正在运行并重写 data/clock_skew_status.json 导致前后 mtime 对比失败；**单独复跑 PASS**，与 r257 无关（测试环境并发干扰）。
+  - 失败3 tests/unit/test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode：本机 Python 3.12.4 实测 `-X utf-8` 与 `-X utf8` 均置 sys.flags.utf8_mode=1（测试前提“-X utf-8 被静默忽略”在本解释器不成立），与 r257 无关。
+- 装载状态：**未重启**（按 AGENTS.md 重启须用户确认）；当前运行引擎仍为旧代码，修复将在下次重启装载后对后续 recovered closing leg 生效。

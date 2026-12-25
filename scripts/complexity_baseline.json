@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-25T16:16:45",
+  "generated_at": "2026-12-25T20:44:04",
   "func_soft_limit": 150,
-  "file_count": 606,
-  "total_loc": 280143,
+  "file_count": 607,
+  "total_loc": 280200,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -247,7 +247,8 @@
     "data/__init__.py": 7,
     "data/agi_trade_feedback.py": 163,
     "data/data_quality.py": 28,
-    "data/fill_completeness.py": 310,
+    "data/exit_reason_attribution.py": 51,
+    "data/fill_completeness.py": 316,
     "data/fill_ledger.py": 819,
     "data/fill_ledger_runtime.py": 492,
     "data/ghost_bill_ledger.py": 715,

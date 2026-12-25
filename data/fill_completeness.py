@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from loguru import logger
 
 from data.fill_ledger import fill_fact_kind
+from data.exit_reason_attribution import resolve_algo_exit_reason
 
 
 RECOVERY_EXIT_REASON = "authoritative_fill_recovery"
@@ -147,14 +148,15 @@ def _fact_covered(ledger: Any, fact: ClosingFillFact) -> bool:
                and str(r.get("trade_id") or "") == fact.trade_id for r in rows)
 
 
-def _build_fill_data(fact: ClosingFillFact, snapshot: Any) -> Dict[str, Any]:
+def _build_fill_data(fact: ClosingFillFact, snapshot: Any,
+                     exit_reason: str = RECOVERY_EXIT_REASON) -> Dict[str, Any]:
     return {
         "trade_id": fact.trade_id, "symbol": fact.symbol,
         "strategy_name": str(getattr(snapshot, "strategy_name", "") or ""),
         "direction": fact.side, "price": fact.price, "quantity": fact.coin_qty,
         "leverage": int(getattr(snapshot, "leverage", 1) or 1),
         "fees": fact.fee, "signal_type": RECOVERY_EXIT_REASON,
-        "exit_reason": RECOVERY_EXIT_REASON, "authoritative_fill": True,
+        "exit_reason": exit_reason, "authoritative_fill": True,
         "is_close": True, "trace_id": str(getattr(snapshot, "trace_id", "") or ""),
     }
 
@@ -203,6 +205,7 @@ async def audit_recent_closing_fills(runtime: Any, *, fills: Optional[Sequence[D
     raw_sorted = sorted(
         (r for r in fills if isinstance(r, dict)), key=lambda r: _f(r.get("ts"), 0.0))
     seen = set()
+    exit_reason_cache: Dict[Any, str] = {}
     entry_fees: Dict[str, Dict[str, float]] = {}
     for raw in raw_sorted:
         fact = normalize_okx_fill(raw, client)
@@ -248,7 +251,10 @@ async def audit_recent_closing_fills(runtime: Any, *, fills: Optional[Sequence[D
         if not closing:
             result["skipped"] += 1
             continue
-        fill_data = _build_fill_data(fact, snapshot)
+        exit_reason = await asyncio.to_thread(
+            resolve_algo_exit_reason, journal, fact.symbol, fact.ord_id,
+            RECOVERY_EXIT_REASON, exit_reason_cache)
+        fill_data = _build_fill_data(fact, snapshot, exit_reason=exit_reason)
         try:
             created, row = ledger.enqueue_claim(
                 fact.claim_key, symbol=fact.symbol, source="fills",
@@ -257,7 +263,7 @@ async def audit_recent_closing_fills(runtime: Any, *, fills: Optional[Sequence[D
                 bill_ts_ms=fact.ts_ms, coin_qty=fact.coin_qty,
                 payload={"op": "fill", "fill_data": fill_data},
                 strategy_name=str(getattr(snapshot, "strategy_name", "") or ""),
-                direction=fact.side, exit_reason=RECOVERY_EXIT_REASON)
+                direction=fact.side, exit_reason=exit_reason)
         except Exception as exc:
             logger.error(f"r245 fill completeness claim failed {fact.claim_key}: "
                          f"{type(exc).__name__}: {exc}")

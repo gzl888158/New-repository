@@ -710,6 +710,16 @@ strategies:
     tp1_pct: 0.015
     tp2_ratio: 0.4
     tp2_pct: 0.03
+    # r201 TP 语义纠错：同一个键被两层按不同语义消费——
+    #   策略层 strategies/trend/_positions.py:700-713 把 tp1_pct/tp2_pct 当「绝对百分比」(1.5%/3%)；
+    #   EnhancedStopLoss kernel/profit_optimizer.py:465-467 把同键当「目标距离的比例」，
+    #   于是 TP1=0.03×0.015=+0.045%、TP2=0.03×0.03=+0.09%，双双落在往返手续费(≈0.1%)噪声带内，
+    #   分级止盈等于空转、剩 20% 仓位扛满 2% 止损 → R:R 仅 0.12。
+    # 修复：本节新增 fraction 键（ESL 优先读 fraction），显式定档 TP1=0.4%、TP2=0.8%（= 0.4/3、0.8/3），
+    #   落在实测可达区间（30d：MFE≥0.3% 的 18 笔全部盈利、MFE≥0.6% 的 7 笔全胜）。
+    #   策略层仍按 tp1_pct/tp2_pct 的绝对百分比口径运行，不受影响。
+    tp1_fraction: 0.1333
+    tp2_fraction: 0.2667
     tp3_ratio: 0.2
     tp3_trailing_pct: 0.02
     time_exit_enabled: true
@@ -720,7 +730,12 @@ strategies:
     vol_spike_threshold: 2.0
     vol_stop_partial_pct: 0.3
     volatility_lockout_minutes: 30
-    stop_loss_pct: 0.02
+    # r201 止损收紧：0.02→0.008。30d 实测 MAE 呈双峰——25 笔赢家里仅 2 笔 MAE>0.6%，
+    # 而大亏集中在 5–6 笔 MAE 1.0–4.9%（-1.89%/-2.03%/-1.24%/-1.05%）；持仓>1h 的 8 笔合计 -0.27U、
+    # <1h 的 48 笔合计 +0.12U。反事实：止损收紧到 0.8% 仅 6/56 笔触发、只牺牲 2 笔小赢家，
+    # 30d 净利估算 -0.152→-0.086（0.6% 可到 -0.034）。消费点唯一：EnhancedStopLoss 初始止损
+    # (kernel/profit_optimizer.py:442/564-569)；策略层只用 max_stop_loss_pct，不受此键影响。
+    stop_loss_pct: 0.008
     # r122：6%→3%，与 tp2 对齐（MFE p90≈2.5%）
     take_profit_pct: 0.03
     # r143（B3-P3）：4% 宽追踪→1.0%（替换保本层后承担保护职责）；移动层 1.2% 浮盈后才接管

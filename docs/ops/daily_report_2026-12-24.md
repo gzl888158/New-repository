@@ -1,4 +1,4 @@
-﻿# 2026-12-24 运维日报
+# 2026-12-24 运维日报
 
 ## 09:09 启动与每日巡检（r233b 99bd8a2 已装载；P1 私网鉴权仍阻断）
 
@@ -751,3 +751,29 @@ r249修复并装载后首笔`ema_trend` ETH多单`4214860188836671491`已由市�
 - 两项代码残余均已修复、提交、回归并装载；r231并发重复的风险已由确定性红证+实盘部分退出后唯一保护集验证。r252补丁处理同族陈旧同步竞态。当前生产BTC新仓有交易所TP/SL完整保护。
 - **最终观察结论**：r251装载22:33:45至r252最终观察23:26:17，约53分钟跨两次正常维护，期间health.ok采样无kill、无风险事件新UNKNOWN（risk_margin仍221条，最后是22:09:53旧代码deferred1of2）；因此自然网络失明事件未在窗口内出现，不能宣称实盘已观察到`r251 margin observation UNKNOWN`。但同一风险路径已由6项新单测(UNKNOWN→守卫阻新开/close穿透/安全自动恢复/高危不清除/manual L0保持/实测emergency仍武装L0)、170定向+9637全量、部署boot a4aa09f与最终d55b956含9ca733c证实；代码装载后未出现新L0误报、未改阈值、未人工干预。自动恢复在实际下一次UNKNOWN时按上述单测路径执行，建议后续巡检自然命中日志作为运营确认，不将未发生事件伪称已验证；代码处置目标可签收，实盘观察事项透明留痕。
 - 未人工下单/撤单/平仓，未改阈值/密钥/代理，未push。最终报告/证据提交后仅更新文档，不改变生产配置或保护单。
+
+---
+
+## 23:50 r253 自然UNKNOWN实盘命中并走r251临时守卫：`transient_block:margin_unknown`、L0保持关闭，约2分31秒后首条开仓成功证明自动恢复；次日巡检另发现3条新的未解决XRP账本隔离（独立P1）
+
+### 【每日巡检日报】2026-12-24（r253 自然事件实盘验证完成）
+
+#### 一、自然事件：由代理断连触发，不是实测高保证金
+- 2026-12-24 **23:50:20.655–23:50:24.230** 多笔`get_account_info`/`get_positions_checked`等因ProxyError(ConnectionAbortedError10053/TimeoutError handshake)失败；23:50:24.235日志`[NETWORK-RECOVERED]`；23:50:24.239 risk alert margin=100.00%[emergency]来自score占位，事件details **`margin_ratio:null, unknown:true, total_margin:0`**，非实测100%。
+- `risk_events.jsonl`最后（第222条）事件：`event_id=risk_margin_1798127424`, timestamp=**2026-12-24 23:50:24.2398667**, level=emergency, value=1.0, threshold0.7, mitigation=emergency_stop, **mitigation_result=`transient_block:margin_unknown`**。与前一旧代码事件22:09:53 deferred1of2不同。
+- 旋转日志`trading_2026-12-24.log.zip`内23:50:24.240 pid20252真实记录：**`r251 margin observation UNKNOWN: transient new-entry block (auto-recovers on valid measurement; persistent L0 NOT armed)`**。全zip该r251 marker命中1次，无`Global KillSwitch ENABLED`。
+- `kill_switch_state.json`：**enabled=false**、enabled_by仍ops_agent_r250、triggered_at为空、saved_at21:02:41.719590；history在21:02:41 disable之后**无任何新enable**。自然失明没有启用持久L0，未需运营令牌，未改阈值/仓位/密钥/代理。
+
+#### 二、自动恢复证据
+- 自然事件后`risk_events` risk_margin计数保持**222**未增，当前risk_state fresh、health ok。
+- 首次事件后开仓恢复：**23:52:55.511** allocation_decisions trace`evt-my1qqc0n-00017`：ema_trend BTC-USDT-SWAP `allowed:true, reason:allow_pool, allocation:1.0, open_position_count:0`；23:52:56.149订单创建，TradeCostAnalyzer23:53:03.500 PASSED，23:53:14.443成功提交exchange order **4215282023344615425**，23:53:30.849本地filled（0.0002张、0.0002filled）；后续trade row entry_time23:53:18.610330、exit_time00:14:55.103531 recovered_close、pnl_usdt+0.05554511。事件后第一笔订单即通过统一RiskGate并成交，证明先前失明guard已在有效安全测量后自动解除；没有通过人工调用解除、没有改阈值。失败期间没有新开仓信号尝试，故未观察到L1拦截日志；阻断/安全恢复由6项确定性单测覆盖，本次只实证自然事件回执+L0保持0+随后放行成交。
+
+#### 三、次日巡检实况
+- 2026-12-25 **08:55:46**：boot仍`d55b956/pid20252/recorded_at2026-12-24T23:15:55/tree_clean=true`，**未隔夜重启**，health status=ok、engine healthy、readytrue、pausedfalse、killfalse、risk_statefreshtrue、restart_count0。
+- 当前本地仓saved08:55:37：ETH-USDT-SWAP long qty0.04、avg1557.78、mark1559.82、upl+0.00816、strategyema_trend；cond active4/pending0/**failed1**（failed1为历史条件单记录，需另看；交易所实际四张保护单如下）。
+- 08:56:53独立OKX probe：ACCOUNT_OK totalEq241.24940980，USDT eq241.37348466/avail238.25220466/frozen3.12128/upl0.00572；POSITIONS_OK1 ETH long pos0.04张 avg1557.78 margin3.11556 upl+0.00572；PENDING0；conditional4均live：TP4216266400354512897 0.01@1567.12、TP4216266849178595329 0.02@1578.81、TP4216267173951942657 0.01@1592.05、SL4216266489038876673 0.04@1542.72，PRIVATE_AUTH_BLOCKED=false。保护完整。
+
+#### 四、本次r253范围结论与**新发现独立P1（未解决，不掩盖）**
+- **r251/r252原残余风险验收完成**：UNKNOWN自然实盘命中已走transient阻断未武装L0，且随后实际开仓成功证实自动恢复；r231并发锁与r252新鲜仓位重查此前已测/已部署。无新L0误报、无人工干预。
+- **新发现P1账本隔离（非本r253任务修复范围，不能宣称账本全清零）**：08:55审计发现`ledger_quarantine` unresolved从23:26的0增至**3**：id5 created06:57:09 XRP `no_journal_snapshot` claim `okx_fill:4216135350768873473:979443084:no_journal_snapshot`（order_tracking，buy XRP2 coin，ord4216135350768873473）；id6 created07:01:14 `bill_already_quarantined` key `ghost:4216134835305689089:bill_already_quarantined`（ghost_bill）；id7 created07:01:16 XRP `no_journal_snapshot` claim `okx_fill:4216143411214528513:979445171:no_journal_snapshot`（algo，buy XRP5 coin，ord4216143411214528513）。相应`authoritative_fill_ledger` status=quarantined 2行，全库见quarantined2/records_synced31；logs有r228 LEDGER QUARANTINE/GHOST QUARANTINE拒绝写、alert ledger_quarantine，符合既有fail-closed不静默写金额。时间在06:57/07:01，标的XRP `trend`多次反手/快速部分退出期间；未发现与r251 margin guard或r252 heartbeat reload直接因果，但不能排除长期存在竞态，需专项取证。当前交易所仅ETH仓且保护正常，但账务投影可能有缺口、**未解决且需后续P1调查/恢复**；不得宣称当前全库对账干净。本轮不改账/不伪造修复，不对未完成隔离做完成声明，建议下一专项审计XRP快照生命周期/反手与ghost bill去重。
+- 证据：`_r253_overnight_audit.out/.py`、`_r253_recovery_trace.out/.py`、`_r253_overnight_health.out/.py`、`_r253_final_probe.out`。r253仅只读核验+文档，无交易/配置/代码变更。

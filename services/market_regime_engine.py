@@ -14,6 +14,7 @@ from loguru import logger
 
 from services.trend_vote import compute_trend_vote
 from services.regime_provenance import resolve_fused_regime, tag
+from services.range_analysis import get_range_snapshot
 
 
 class MarketRegime(Enum):
@@ -108,6 +109,7 @@ class MarketRegimeEngine:
             }
 
         self._kline_cache: Dict[str, List[Dict]] = {}
+        self._range_snapshot_cache: Dict[str, Any] = {}  # r260 区间质量快照缓存（5s TTL + K线时间戳失效）
         self._funding_cache: Dict[str, Dict] = {}
         self._funding_cache_time: Dict[str, datetime] = {}  # 资金费率缓存时间戳
         self._funding_cache_ttl: int = 300                   # 资金费率缓存有效期(秒)
@@ -1270,6 +1272,10 @@ class MarketRegimeEngine:
                     vol_24h = (high24 - low24) / last
                     result["volatility"] = vol_24h
                     result["volatility_percentile"] = min(vol_24h / 0.05, 1.0)
+            snapshot = get_range_snapshot(self._kline_cache, self._symbol_trend_detail, symbol,
+                                          self._range_snapshot_cache)
+            if snapshot:
+                result.update(snapshot)
             return tag(result, "main_engine_symbol")
 
         # 回退：基于BTC基准 + 币种特定缓存数据

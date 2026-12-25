@@ -993,6 +993,9 @@ strategies:
     rsi_overbought: 70.0
     atr_sl_mult: 1.5
     min_regime_confidence: 0.4
+    # r260: 区间质量门槛（消费 MarketRegimeEngine.range_quality；<min 不开仓，<exit 区间崩塌离场）
+    min_range_quality: 0.45
+    exit_range_quality: 0.25
     symbol_cooldown_seconds: 300
     min_signal_quality: 0.5
     confirm_trend_threshold: 0.02

@@ -81,4 +81,5 @@ def fused_regime_data(agent, symbol: str) -> Optional[Dict[str, Any]]:
         "trend_direction": _safe_float(detail.get("direction"), 0.0),
         "di_dir": _safe_float(detail.get("di_dir"), 0.0),
         "regime_source": regime_source,
+        "range_quality": data.get("range_quality"),
     }

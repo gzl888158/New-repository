@@ -61,6 +61,9 @@ class OscillationHarvestStrategy(TrendStrategyBase):
 
         # 状态过滤与冷却
         self._min_regime_confidence = self._safe_float(self._cfg.get("min_regime_confidence", 0.4), 0.4)
+        # r260: 区间质量门槛（消费 MarketRegimeEngine.range_quality，过滤趋势化/低质量区间）
+        self._min_range_quality = self._safe_float(self._cfg.get("min_range_quality", 0.45), 0.45)
+        self._exit_range_quality = self._safe_float(self._cfg.get("exit_range_quality", 0.25), 0.25)
         self._symbol_cooldown_seconds = self._safe_float(self._cfg.get("symbol_cooldown_seconds", 300.0), 300.0)
 
         # 高周期趋势确认：高周期若强趋势则放弃震荡开仓（避免区间即将突破）
@@ -297,6 +300,14 @@ class OscillationHarvestStrategy(TrendStrategyBase):
         if not self._is_range_bound(symbol):
             return {"signal": None, "reason": "not_range_bound"}
 
+        sym_regime = self._get_symbol_regime(symbol) or {}
+        range_quality = sym_regime.get("range_quality")
+        if range_quality is not None:
+            rq = self._safe_float(range_quality, 0.0)
+            if rq < getattr(self, "_min_range_quality", 0.45):
+                return {"signal": None, "reason": f"low_range_quality({rq:.2f})",
+                        "range_quality": rq}
+
         s_r = self._compute_support_resistance(highs, lows, volumes)
         if not s_r:
             return None
@@ -385,8 +396,7 @@ class OscillationHarvestStrategy(TrendStrategyBase):
                     "support": support, "resistance": resistance,
                     "boll_pct_b": bb["pct_b"] if bb else None}
 
-        # 置信度：区间深度 + 区间宽度 + regime 置信度 + 布林带深度
-        sym_regime = self._get_symbol_regime(symbol) or {}
+        # 置信度：区间深度 + 区间宽度 + regime 置信度 + 布林带深度 + 区间质量(r260)
         regime_conf = self._safe_float(sym_regime.get("confidence"), 0.0)
         range_score = min(1.0, max(0.0, (range_pct - self._min_band_width_pct) /
                                    max(self._min_band_width_pct * 3, 1e-9)))
@@ -398,6 +408,8 @@ class OscillationHarvestStrategy(TrendStrategyBase):
             else:
                 boll_score = min(1.0, max(0.0, (bb["pct_b"] - 0.8) * 5.0))
         confidence = 0.40 + depth_score * 0.18 + range_score * 0.12 + regime_conf * 0.15 + boll_score * 0.10
+        if range_quality is not None:
+            confidence += (self._safe_float(range_quality, 0.5) - 0.5) * 0.10
         if boll_only:
             confidence -= 0.05
         if not vp_confirmed:
@@ -520,6 +532,16 @@ class OscillationHarvestStrategy(TrendStrategyBase):
             _, highs, lows, closes, volumes = self._klines_to_arrays(klines)
             result = self._evaluate(symbol, closes, highs, lows, volumes)
             if not result:
+                continue
+
+            if str(result.get("reason") or "").startswith("low_range_quality"):
+                if self._safe_float(result.get("range_quality"), 1.0) < getattr(self, "_exit_range_quality", 0.25):
+                    price = float(np.asarray(closes, dtype=float)[-1])
+                    quantity = self._safe_float(pos.get("current_quantity"), 0.0)
+                    entry_price = self._safe_float(pos.get("entry_price"), 0.0)
+                    if quantity > 0 and entry_price > 0:
+                        self._record_exit_metrics(symbol, direction, entry_price, price, quantity, "range_quality_exit")
+                        self._publish_exit_signal(symbol, direction, price, quantity, reason="range_quality_exit")
                 continue
 
             price = float(np.asarray(closes, dtype=float)[-1])

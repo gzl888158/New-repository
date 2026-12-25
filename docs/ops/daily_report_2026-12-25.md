@@ -123,3 +123,11 @@
 六、今日计划
 - 待确认项：是否重启装载 r257（重启后观察 completeness 恢复腿 exit_reason 是否落为 take_profit/stop_loss）。
 - 自主闭环项：r212 网络/轮询专项（代理超时与慢 fetch_open_orders 的缓存/节流/超时收敛）；B3 出场结构回放（profit_lock 保本触发 vs MFE 捕获）；recovered_close 归因链补齐。
+
+七、重启装载与观察（用户确认后执行，21:40–21:47）
+- 停机：`stop.py` 优雅退出 8 进程；独立复核 `okx_quant_trading` 相关 python 进程 = 0，8080 无 LISTENING（仅 TIME_WAIT）。
+- 启动：首轮 Start-Process 未驻留（进程 0），改用 WMI `Win32_Process.Create` 脱离会话启动 `start.py`；startup_status phase=running、main_ready/dashboard_ready=true、elapsed=10s、launcher_pid=25232。
+- 装载校验：boot_fingerprint.json commit=1a9729e（含 c771c88）、tree_clean=true、dirty_count=0、pid=20300；heartbeat.json pid=20300 status=running。
+- 健康实测（21:46:58）：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch_enabled=false、risk_state_fresh=true、heartbeat_age=2s、watchdog_phase=running。
+- 日志观察（21:44:00 起，约 3 分钟）：Traceback=0；ERROR/CRITICAL 均为已知噪音/外部风险：启动前权益种子守卫（1 次）、框架外手动 BTC-USDT-SWAP long 0.04 持仓与 manual_override 白名单所有权冲突告警（告警不自动处置）、#129 豁免无持仓放开 12 symbol、order_synchronizer full sync TimeoutError（代理超时 1 次）、manual_override 条件单认领跳过。未出现新代码相关错误。
+- 待观察：后续 completeness 恢复腿的 exit_reason 是否落为 take_profit/stop_loss；外部手动 BTC 仓位风险由操作者自担（系统仅告警）。

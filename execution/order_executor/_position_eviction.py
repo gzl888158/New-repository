@@ -7,6 +7,7 @@ from loguru import logger
 from utils import clock_skew
 from kernel.direction_unifier import DirectionUnifier
 from kernel.domain_events import EventType
+from ._critical_io import critical_to_thread
 
 
 class PositionEvictionMixin:
@@ -78,7 +79,7 @@ class PositionEvictionMixin:
             pos_side: 持仓方向（平仓订单时必传，用于精确定位目标仓位）
         """
         try:
-            positions = await asyncio.to_thread(self._get_positions_checked)
+            positions = await critical_to_thread(self, self._get_positions_checked)
             if positions is None:
                 logger.error(
                     f"Position verification unavailable for {symbol}; "
@@ -324,7 +325,7 @@ class PositionEvictionMixin:
                     break
 
             # 发送平仓信号（quantity 为币数，由 contracts_to_coins 从张数转换）
-            close_qty_coins = await asyncio.to_thread(
+            close_qty_coins = await critical_to_thread(self, 
                 self.okx_client.contracts_to_coins, worst["symbol"], worst.get("qty", 0)
             )
             close_data = {
@@ -432,7 +433,7 @@ class PositionEvictionMixin:
                     leverage = int(p.get("lever", 0) or 1)
                     break
 
-            close_qty_coins = await asyncio.to_thread(
+            close_qty_coins = await critical_to_thread(self, 
                 self.okx_client.contracts_to_coins, worst["symbol"], worst.get("qty", 0)
             )
             close_data = {
@@ -587,7 +588,7 @@ class PositionEvictionMixin:
         timeout = min(float(self._exchange_api_timeout), float(self._leverage_set_timeout_sec))
         try:
             result = await asyncio.wait_for(
-                asyncio.to_thread(
+                critical_to_thread(self, 
                     self.okx_client.set_leverage, symbol, lev, pos_side=pos_side
                 ),
                 timeout=timeout
@@ -672,7 +673,7 @@ class PositionEvictionMixin:
         key = f"{symbol}_{pos_side or 'any'}"
         try:
             result = await asyncio.wait_for(
-                asyncio.to_thread(
+                critical_to_thread(self, 
                     self.okx_client.set_leverage, symbol, lev, pos_side=pos_side
                 ),
                 timeout=float(self._leverage_set_timeout_sec),

@@ -5,6 +5,7 @@ from loguru import logger
 from configs.settings import get_currency_tier
 from kernel.direction_unifier import DirectionUnifier
 from utils.helpers import calculate_stop_loss, calculate_take_profit, get_price_precision
+from ._critical_io import critical_to_thread
 
 
 class TpSlManagementMixin:
@@ -134,8 +135,8 @@ class TpSlManagementMixin:
         leverage = order_data["leverage"]
 
         # 账本一致性（修复4）：仅用「币数→张数」取整结果做最小手数判断，quantity 保持币数
-        _sl_contracts = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, quantity)
-        contracts_check = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, _sl_contracts)
+        _sl_contracts = await critical_to_thread(self, self.okx_client.coin_to_contracts, symbol, quantity)
+        contracts_check = await critical_to_thread(self, self.okx_client.round_quantity_to_lot, symbol, _sl_contracts)
         if contracts_check <= 0:
             logger.warning(f"Stop loss quantity too small for {symbol}, skipping")
             return False
@@ -205,7 +206,7 @@ class TpSlManagementMixin:
             )
         try:
             result = await asyncio.wait_for(
-                asyncio.to_thread(
+                critical_to_thread(self, 
                     self.okx_client.place_order,
                     symbol=symbol,
                     side=close_direction,
@@ -355,8 +356,8 @@ class TpSlManagementMixin:
         for (tp_price, ratio, stage_name), stage_qty in zip(stages, stage_qtys):
             # 账本一致性（单位残留修复）：total_quantity 为币数，阶段仓位按币数计算，
             # 交由 place_order 内部统一 coin→contracts 转换；最小手数判断单独用张数取整结果。
-            _stage_contracts = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, stage_qty)
-            contracts_check = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, _stage_contracts, round_up=False)
+            _stage_contracts = await critical_to_thread(self, self.okx_client.coin_to_contracts, symbol, stage_qty)
+            contracts_check = await critical_to_thread(self, self.okx_client.round_quantity_to_lot, symbol, _stage_contracts, round_up=False)
             if contracts_check <= 0:
                 logger.warning(f"Staged TP {stage_name} qty too small for {symbol}, skipping")
                 continue
@@ -369,7 +370,7 @@ class TpSlManagementMixin:
                         symbol, order_data.get("strategy_name", ""), f"tp_{stage_name}"
                     )
                 result = await asyncio.wait_for(
-                    asyncio.to_thread(
+                    critical_to_thread(self, 
                         self.okx_client.place_order,
                         symbol=symbol,
                         side=close_direction,

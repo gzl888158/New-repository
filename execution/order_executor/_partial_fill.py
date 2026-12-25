@@ -10,6 +10,7 @@ from kernel.direction_unifier import DirectionUnifier
 from kernel.unified_layer import EventType
 
 from ._enums import PartialFillAction
+from ._critical_io import critical_to_thread
 
 
 class PartialFillMixin:
@@ -103,7 +104,7 @@ class PartialFillMixin:
                 # 重新提交剩余数量
                 if remaining_qty > 0:
                     # 账本一致性：remaining_qty 为合约张数，_execute_order 期望币数，需先转币数
-                    remaining_coins = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, remaining_qty)
+                    remaining_coins = await critical_to_thread(self, self.okx_client.contracts_to_coins, symbol, remaining_qty)
                     new_order = dict(order_info)
                     new_order["quantity"] = remaining_coins
                     new_order["clOrdId"] = ""  # 新订单需要新ID
@@ -167,7 +168,7 @@ class PartialFillMixin:
                         "symbol": symbol,
                         "direction": DirectionUnifier.to_side(DirectionUnifier.opposite(self._resolve_track_direction(order_info))),
                         "price": filled_price,
-                        "quantity": await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, remaining_qty),
+                        "quantity": await critical_to_thread(self, self.okx_client.contracts_to_coins, symbol, remaining_qty),
                         "leverage": order_info.get("leverage", 1),
                         "strategy_name": order_info.get("strategy_name", ""),
                         "signal_type": "partial_fill_market_close",
@@ -208,7 +209,7 @@ class PartialFillMixin:
                     side = "long" if direction in ("long", "buy") else "short"
 
                 leverage = int(order_info.get("leverage", 1) or 1)
-                new_qty = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, filled_qty)
+                new_qty = await critical_to_thread(self, self.okx_client.contracts_to_coins, symbol, filled_qty)
 
                 if new_qty <= 0:
                     logger.warning(f"P1-5: Invalid qty after conversion for {symbol}, skip adjustment")
@@ -304,7 +305,7 @@ class PartialFillMixin:
 
             try:
                 status = await asyncio.wait_for(
-                    asyncio.to_thread(
+                    critical_to_thread(self, 
                         self.okx_client.get_order, symbol, exchange_order_id
                     ),
                     timeout=self._exchange_api_timeout
@@ -379,7 +380,7 @@ class PartialFillMixin:
                     DirectionUnifier.opposite(self._resolve_track_direction(order_info))
                 ),
                 "price": close_price,
-                "quantity": await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, remaining_qty),
+                "quantity": await critical_to_thread(self, self.okx_client.contracts_to_coins, symbol, remaining_qty),
                 "leverage": order_info.get("leverage", 1),
                 "strategy_name": order_info.get("strategy_name", ""),
                 "signal_type": "partial_fill_market_close",
@@ -440,7 +441,7 @@ class PartialFillMixin:
             self._record_cancel(symbol)
             try:
                 result = await asyncio.wait_for(
-                    asyncio.to_thread(self.okx_client.cancel_order, symbol, exchange_order_id),
+                    critical_to_thread(self, self.okx_client.cancel_order, symbol, exchange_order_id),
                     timeout=self._exchange_api_timeout
                 )
                 confirmed = (

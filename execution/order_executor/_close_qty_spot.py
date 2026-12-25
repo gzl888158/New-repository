@@ -18,6 +18,7 @@ import asyncio
 from typing import Optional
 
 from loguru import logger
+from ._critical_io import critical_to_thread
 
 
 class SpotCloseQtyMixin:
@@ -41,7 +42,7 @@ class SpotCloseQtyMixin:
     async def _cap_close_qty_to_spot_balance(self, symbol: str, quantity: float) -> float:
         """现货平仓数量裁剪到可卖余额（与策略侧 holdings 同口径：available）。"""
         try:
-            held = await asyncio.to_thread(self._spot_available_checked, symbol)
+            held = await critical_to_thread(self, self._spot_available_checked, symbol)
         except Exception as exc:
             logger.debug(f"[CLOSE-QTY] spot balance task error {symbol}: {exc}")
             return float(quantity)

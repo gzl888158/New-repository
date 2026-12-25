@@ -62,9 +62,11 @@ from ._spot_close_guard import SpotCloseGuardMixin
 from ._stoploss_reconcile import StopLossReconcileMixin
 from ._tp_sl_management import TpSlManagementMixin
 from kernel.manual_override_scope import is_unowned_risk_order, manual_override_whitelist_path
+from ._critical_io import CriticalIoMixin, critical_to_thread
 
 
 class OrderExecutor(
+    CriticalIoMixin,
     CloseQtyGuardMixin,
     ExecutionQualityLoopMixin,
     DependencySetupMixin,
@@ -458,6 +460,7 @@ class OrderExecutor(
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
             task_set.clear()
+        self.shutdown_critical_io()
 
     async def execute_order(self, order_data: Dict[str, Any]):
         """公开下单接口 - 供调度器/策略直接调用
@@ -689,7 +692,7 @@ class OrderExecutor(
                                               signal_type: str, is_close_signal: bool) -> bool:
         """lot 取整 + 最低名义价值校验；返回 True 表示已拒绝（已调用 _reject_attempt）。"""
         original_qty = quantity
-        contracts_check = await asyncio.to_thread(
+        contracts_check = await critical_to_thread(self, 
             self._round_quantity_to_lot_checked, symbol, quantity, is_close_signal
         )
         if contracts_check <= 0:
@@ -701,7 +704,7 @@ class OrderExecutor(
 
         if not is_close_signal:
             notional = quantity * price
-            min_notional = await asyncio.to_thread(self._get_min_notional, symbol, price, strategy_name)
+            min_notional = await critical_to_thread(self, self._get_min_notional, symbol, price, strategy_name)
             if notional < min_notional:
                 logger.warning(
                     f"Rejected micro-trade: {symbol} notional={notional:.2f} < min={min_notional:.2f} "
@@ -907,7 +910,7 @@ class OrderExecutor(
             logger.warning(f"Fast-path blacklist check failed, falling through to full audit: {e}")
 
         try:
-            agent_task = asyncio.create_task(asyncio.to_thread(
+            agent_task = asyncio.create_task(critical_to_thread(self, 
                 self._intelligent_agent.audit_signal,
                 symbol=symbol, strategy_name=strategy_name, signal_type=signal_type,
                 direction=direction, price=price, quantity=quantity,
@@ -1036,7 +1039,7 @@ class OrderExecutor(
             self._order_intent_guard.mark(_ik)
             clordid = self._generate_idempotency_key(symbol, strategy_name, signal_type)
             order_data["clOrdId"] = clordid
-            await asyncio.to_thread(self._persist_order_client_id, order_data)
+            await critical_to_thread(self, self._persist_order_client_id, order_data)
 
         existing_ord_id = self._check_idempotency(clordid)
         if existing_ord_id:
@@ -1077,7 +1080,7 @@ class OrderExecutor(
         """r191：指纹混淆上下文——交易所精度（tickSz/lotSz/ctVal）与价格带（只读，fail-open）。"""
         ctx: Dict[str, Any] = {}
         try:
-            info = await self.okx_client.get_instrument_info_async(symbol)
+            info = await asyncio.wait_for(self.okx_client.get_instrument_info_async(symbol), timeout=1.0)
             if isinstance(info, dict) and info:
                 ctx["instrument_info"] = info
         except Exception as e:
@@ -1085,7 +1088,7 @@ class OrderExecutor(
         if str(order_type or "").lower() in ("limit", "post_only", "ioc", "fok"):
             try:
                 get_band = getattr(self.okx_client, "get_price_limit_async", None)
-                band = await get_band(symbol) if callable(get_band) else None
+                band = await asyncio.wait_for(get_band(symbol), timeout=1.0) if callable(get_band) else None
                 if isinstance(band, dict) and band:
                     ctx["price_band"] = band
             except Exception as e:
@@ -1152,14 +1155,14 @@ class OrderExecutor(
                                       price: float, quantity: float, strategy_name: str,
                                       order_id: str):
         """缩减后复检 lot/min_notional；返回新 quantity 或 None（已拒绝）。"""
-        _reduced_contracts = await asyncio.to_thread(self._round_quantity_to_lot_checked, symbol, quantity, False)
-        _min_notional = await asyncio.to_thread(self._get_min_notional, symbol, price, strategy_name)
-        new_quantity = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, _reduced_contracts) if _reduced_contracts > 0 else 0.0
+        _reduced_contracts = await critical_to_thread(self, self._round_quantity_to_lot_checked, symbol, quantity, False)
+        _min_notional = await critical_to_thread(self, self._get_min_notional, symbol, price, strategy_name)
+        new_quantity = await critical_to_thread(self, self._contracts_to_coins_checked, symbol, _reduced_contracts) if _reduced_contracts > 0 else 0.0
         if _reduced_contracts <= 0 or new_quantity <= 0 or (new_quantity * price) < _min_notional:
             # r249：r487 抬回最小可成交量时必须按「lot取整后的实际下单量」判断名义；
             # ETH实盘 0.00384263币向下取整为0.03张=0.003币，4.69U<5U，旧判据用未取整量6.00U漏判后自拒。
-            _reduced_contracts = await asyncio.to_thread(self._round_quantity_to_lot_checked, symbol, (_min_notional / price) if price > 0 else 0.0, True)
-            new_quantity = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, _reduced_contracts) if _reduced_contracts > 0 else 0.0
+            _reduced_contracts = await critical_to_thread(self, self._round_quantity_to_lot_checked, symbol, (_min_notional / price) if price > 0 else 0.0, True)
+            new_quantity = await critical_to_thread(self, self._contracts_to_coins_checked, symbol, _reduced_contracts) if _reduced_contracts > 0 else 0.0
         if _reduced_contracts <= 0 or new_quantity <= 0 or (new_quantity * price) < _min_notional:
             logger.warning(
                 f"Post-reduction recheck rejected {symbol}: qty={new_quantity:.6f} "
@@ -1256,7 +1259,7 @@ class OrderExecutor(
                             clordid: str):
         """提交订单到交易所（15s 超时）；返回 place_order 结果。"""
         return await asyncio.wait_for(
-            asyncio.to_thread(
+            critical_to_thread(self, 
                 self.okx_client.place_order,
                 symbol=symbol,
                 side=side,
@@ -1439,7 +1442,7 @@ class OrderExecutor(
                 for _poll_i, _poll_delay in enumerate(_poll_delays):
                     await asyncio.sleep(_poll_delay)
                     order_details = await asyncio.wait_for(
-                        asyncio.to_thread(self.okx_client.get_order_details, symbol, exchange_order_id),
+                        critical_to_thread(self, self.okx_client.get_order_details, symbol, exchange_order_id),
                         timeout=self._exchange_api_timeout,
                     )
                     if order_details:
@@ -1468,14 +1471,14 @@ class OrderExecutor(
         if fill_sz > 0:
             order_qty = float(order_data.get("quantity", 0) or 0)
             state_key = str(order_state).lower()
-            actual_coins = await asyncio.to_thread(self._contracts_to_coins_checked, symbol, fill_sz)
+            actual_coins = await critical_to_thread(self, self._contracts_to_coins_checked, symbol, fill_sz)
             if state_key == "filled" and 0 < actual_coins < order_qty:
                 # r173：终态 filled 但回报快照滞后（首轮不足）→ 先补查终态，仍不足保留下单量不缩单
                 for _retry_delay in (0.1, 0.2):
                     await asyncio.sleep(_retry_delay)
                     try:
                         _details = await asyncio.wait_for(
-                            asyncio.to_thread(
+                            critical_to_thread(self, 
                                 self.okx_client.get_order_details, symbol, exchange_order_id),
                             timeout=self._exchange_api_timeout,
                         )
@@ -1496,7 +1499,7 @@ class OrderExecutor(
                             fill_px = _late_px
                             order_data["entry_price"] = fill_px
                     order_state = _details.get("state") or order_state
-                    actual_coins = await asyncio.to_thread(
+                    actual_coins = await critical_to_thread(self, 
                         self._contracts_to_coins_checked, symbol, fill_sz)
                     if actual_coins >= order_qty:
                         break
@@ -1524,7 +1527,7 @@ class OrderExecutor(
         )
         if not is_close_signal and (fill_sz <= 0 or fill_px <= 0) and not is_limit_unfilled:
             try:
-                positions = await asyncio.to_thread(self._get_positions_checked)
+                positions = await critical_to_thread(self, self._get_positions_checked)
                 if positions is None:
                     logger.warning( f"Position backfill unavailable for {symbol}; keeping order fill values" )
                     positions = []
@@ -1539,7 +1542,7 @@ class OrderExecutor(
                         continue
                     order_qty = float(order_data.get("quantity", 0) or 0)
                     if fill_sz <= 0:
-                        backfill_coins = await asyncio.to_thread(
+                        backfill_coins = await critical_to_thread(self, 
                             self._contracts_to_coins_checked, symbol, abs(pos_qty)
                         )
                         if 0 < backfill_coins <= order_qty:
@@ -1719,7 +1722,7 @@ class OrderExecutor(
                     if _attempt:
                         await asyncio.sleep(1.0)
                     try:
-                        detail = await asyncio.to_thread(self.okx_client.get_order, symbol, "", clordid)
+                        detail = await critical_to_thread(self, self.okx_client.get_order, symbol, "", clordid)
                     except Exception as query_err:
                         logger.debug(f"Timeout order status query failed for {symbol}: {query_err}")
                         continue
@@ -1733,7 +1736,7 @@ class OrderExecutor(
                         f"skipping retry to prevent duplicate"
                     )
             if not timeout_filled:
-                exchange_positions = await asyncio.to_thread(self._get_positions_checked)
+                exchange_positions = await critical_to_thread(self, self._get_positions_checked)
                 if exchange_positions is not None:
                     for p in exchange_positions:
                         if p.get("instId", "") != symbol:
@@ -1838,11 +1841,11 @@ class OrderExecutor(
             order_data.get("trace_id", ""),
         )
         if self._risk_adjudicator is not None:
-            risk_task = asyncio.create_task(asyncio.to_thread(
+            risk_task = asyncio.create_task(critical_to_thread(self, 
                 self._risk_adjudicator.adjudicate, risk_signal, is_close=is_close_signal
             ))
         else:
-            risk_task = asyncio.create_task(asyncio.to_thread(
+            risk_task = asyncio.create_task(critical_to_thread(self, 
                 self._risk_gate.validate, risk_signal, is_close=is_close_signal
             ))
         try:
@@ -1969,7 +1972,7 @@ class OrderExecutor(
             )
             await self._reject_order_async(order_id, order_data)
             return True
-        dynamic_max = await asyncio.to_thread(self._get_dynamic_max_positions, current_positions)
+        dynamic_max = await critical_to_thread(self, self._get_dynamic_max_positions, current_positions)
         _other_inflight = max(0, _registry.global_in_flight_count(getattr(self, "config", None)) - _own_inflight)
         if active_count + _other_inflight < dynamic_max:
             return False
@@ -2045,8 +2048,8 @@ class OrderExecutor(
                                              strategy_name: str, order_id: str):
         """开仓前保证金 + 持仓并行预检；返回 (rejected, exchange_positions)。"""
         margin_ok, exchange_positions = await asyncio.gather(
-            asyncio.to_thread(self._check_margin_sufficient, symbol, quantity, price, leverage),
-            asyncio.to_thread(self._get_positions_checked),
+            critical_to_thread(self, self._check_margin_sufficient, symbol, quantity, price, leverage),
+            critical_to_thread(self, self._get_positions_checked),
             return_exceptions=True,
         )
         if isinstance(margin_ok, Exception):
@@ -2179,7 +2182,7 @@ class OrderExecutor(
                                           pos_side: str, side: str, strategy_name: str,
                                           signal_type: str, order_id: str):
         """平仓前验证交易所实际持仓（防 51169 幽灵平仓）；返回 (rejected, pos_side, side)。"""
-        exchange_positions = await asyncio.to_thread(self._get_positions_checked)
+        exchange_positions = await critical_to_thread(self, self._get_positions_checked)
         if exchange_positions is None:
             if pos_side not in ("long", "short"):
                 logger.error(f"Close order rejected: position query failed and pos_side unknown for {symbol}")

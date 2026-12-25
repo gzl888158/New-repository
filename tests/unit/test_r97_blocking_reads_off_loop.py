@@ -176,12 +176,15 @@ def _async_fn(tree: ast.Module, name: str) -> Optional[ast.AsyncFunctionDef]:
 
 
 def _offloaded_subtrees(fn: ast.AST) -> set:
-    """被 `asyncio.to_thread(...)`／`run_in_executor(...)` 包住的子树节点 id。"""
+    """被 `asyncio.to_thread(...)`／`run_in_executor(...)`／`critical_to_thread(owner, ...)` 包住的子树节点 id。"""
     off = set()
     for node in ast.walk(fn):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and node.func.attr in ("to_thread", "run_in_executor"):
-            off.update(id(sub) for sub in ast.walk(node))
+        if isinstance(node, ast.Call):
+            f = node.func
+            if (isinstance(f, ast.Attribute)
+                    and f.attr in ("to_thread", "run_in_executor", "critical_to_thread")) \
+                    or (isinstance(f, ast.Name) and f.id == "critical_to_thread"):
+                off.update(id(sub) for sub in ast.walk(node))
     return off
 
 
@@ -200,12 +203,16 @@ def _classify(fn: ast.AST, helper: str):
     for node in ast.walk(fn):
         if isinstance(node, ast.Call) and _call_name(node) == helper:
             (off if id(node) in off_ids else direct).append(node)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and node.func.attr == "to_thread" and node.args:
-            a0 = node.args[0]
-            if (isinstance(a0, ast.Attribute) and a0.attr == helper) or \
-               (isinstance(a0, ast.Name) and a0.id == helper):
-                off.append(a0)
+        elif isinstance(node, ast.Call) and node.args:
+            f = node.func
+            is_offload = (isinstance(f, ast.Attribute)
+                          and f.attr in ("to_thread", "critical_to_thread")) \
+                or (isinstance(f, ast.Name) and f.id == "critical_to_thread")
+            if is_offload:
+                for a in node.args:
+                    if (isinstance(a, ast.Attribute) and a.attr == helper) or \
+                       (isinstance(a, ast.Name) and a.id == helper):
+                        off.append(a)
     return direct, off
 
 

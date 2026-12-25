@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional
 from loguru import logger
 
 from execution.pretrade_guard import requote_post_only
+from ._critical_io import critical_to_thread
 
 # 超过该时长仍被交易所 cancel 视为普通撤单（非秒撤穿价），不重挂
 INSTANT_CANCEL_SEC = 10.0
@@ -90,7 +91,7 @@ class PostOnlyRequoteMixin:
 
             side = order_info.get("side") or ("sell" if d in ("short", "sell") else "buy")
             result = await asyncio.wait_for(
-                asyncio.to_thread(
+                critical_to_thread(self, 
                     self.okx_client.place_order,
                     symbol=symbol, side=side, order_type="post_only",
                     quantity=float(order_info.get("quantity", 0) or 0),
@@ -112,7 +113,7 @@ class PostOnlyRequoteMixin:
             new_info["status"] = "pending"
             self._active_orders[new_id] = new_info
             self._persist_active_order(new_id, new_info)
-            await asyncio.to_thread(self._persist_order_pending, new_info, new_id)  # r152/L3
+            await critical_to_thread(self, self._persist_order_pending, new_info, new_id)  # r152/L3
             # 新订单登记延后 TP/SL 与 pending_fill 记录，与原下单链路一致
             self._defer_conditional(new_id, new_info, symbol)
             self._save_entry_trade_record({
@@ -203,7 +204,7 @@ class PostOnlyRequoteMixin:
             if new_price <= 0 or new_price == old_price:
                 return False
             result = await asyncio.wait_for(
-                asyncio.to_thread(
+                critical_to_thread(self, 
                     self.okx_client.amend_order, symbol, exchange_order_id, new_price
                 ),
                 timeout=15.0,

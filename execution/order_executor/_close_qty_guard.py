@@ -23,6 +23,7 @@ from kernel.contracts import is_spot_inst
 from kernel.order_ownership import build_own_clordid
 
 from ._close_qty_spot import SpotCloseQtyMixin
+from ._critical_io import critical_to_thread
 
 # 成交回执后等待交易所仓位落库的时间
 SWEEP_SETTLE_SEC = 2.0
@@ -84,7 +85,7 @@ class CloseQtyGuardMixin(SpotCloseQtyMixin):
             # 现货按 base 币可卖余额裁剪，语义与合约侧一致。
             return await self._cap_close_qty_to_spot_balance(symbol, quantity)
         try:
-            positions = await asyncio.to_thread(self._get_positions_checked)
+            positions = await critical_to_thread(self, self._get_positions_checked)
         except Exception as e:
             logger.debug(f"[CLOSE-QTY] position query error {symbol}: {e}")
             return quantity
@@ -97,7 +98,7 @@ class CloseQtyGuardMixin(SpotCloseQtyMixin):
         if actual_contracts <= 0:
             return 0.0
         try:
-            actual_coins = await asyncio.to_thread(
+            actual_coins = await critical_to_thread(self, 
                 self._contracts_to_coins_checked, symbol, actual_contracts
             )
         except Exception:
@@ -151,7 +152,7 @@ class CloseQtyGuardMixin(SpotCloseQtyMixin):
         """复核止损后的交易所残仓；仍有余量则 reduce-only 市价清尾。"""
         await asyncio.sleep(SWEEP_SETTLE_SEC)
         try:
-            positions = await asyncio.to_thread(self._get_positions_checked)
+            positions = await critical_to_thread(self, self._get_positions_checked)
         except Exception as e:
             logger.warning(f"[CLOSE-QTY] residual check failed {symbol}: {e}")
             return
@@ -170,7 +171,7 @@ class CloseQtyGuardMixin(SpotCloseQtyMixin):
         if residual_contracts <= 0:
             return
         try:
-            residual_coins = await asyncio.to_thread(
+            residual_coins = await critical_to_thread(self, 
                 self._contracts_to_coins_checked, symbol, residual_contracts
             )
         except Exception:

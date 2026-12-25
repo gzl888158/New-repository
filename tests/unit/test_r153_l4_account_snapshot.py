@@ -184,7 +184,8 @@ def test_all_account_consumers_read_the_shared_snapshot():
     assert "okx_client.get_account_info" not in inspect.getsource(_dependency_setup), (
         "_get_min_notional 仍有绕开快照的裸 REST")
     sizing = inspect.getsource(_signal_handling)
-    assert "to_thread(self._get_account_info_cached)" in sizing, (
+    assert ("to_thread(self._get_account_info_cached)" in sizing
+            or "critical_to_thread(self, self._get_account_info_cached)" in sizing), (
         "handle_signal sizing 必须走 to_thread 消费快照")
     assert "okx_client.get_account_info" not in sizing
     diag = inspect.getsource(_order_persistence_mixin)

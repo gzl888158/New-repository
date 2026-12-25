@@ -5,6 +5,7 @@ from typing import Dict, Any, Optional, List
 from loguru import logger
 
 from ._capital_lock import CapitalLockMixin
+from ._critical_io import critical_to_thread
 
 
 class CapitalChecksMixin(CapitalLockMixin):
@@ -87,7 +88,7 @@ class CapitalChecksMixin(CapitalLockMixin):
 
         try:
             status = await asyncio.wait_for(
-                asyncio.to_thread(
+                critical_to_thread(self, 
                     self.okx_client.get_order, symbol, exchange_order_id
                 ),
                 timeout=self._exchange_api_timeout
@@ -119,7 +120,7 @@ class CapitalChecksMixin(CapitalLockMixin):
                 return False
 
             confirmation = await asyncio.wait_for(
-                asyncio.to_thread(
+                critical_to_thread(self, 
                     self.okx_client.get_order, symbol, exchange_order_id
                 ),
                 timeout=self._exchange_api_timeout
@@ -143,7 +144,7 @@ class CapitalChecksMixin(CapitalLockMixin):
         inst_type = "SPOT" if "-SWAP" not in symbol else "SWAP"
         try:
             pending = await asyncio.wait_for(
-                asyncio.to_thread(self.okx_client.get_orders, inst_type),
+                critical_to_thread(self, self.okx_client.get_orders, inst_type),
                 timeout=self._exchange_api_timeout
             )
             for ord_item in pending:
@@ -287,7 +288,7 @@ class CapitalChecksMixin(CapitalLockMixin):
                 # S-await: 同步 REST 阻塞调用走 to_thread + 超时保护
                 try:
                     account_info = await asyncio.wait_for(
-                        asyncio.to_thread(self._get_account_info_cached),
+                        critical_to_thread(self, self._get_account_info_cached),
                         timeout=self._ensure_balance_timeout,
                     )
                 except asyncio.TimeoutError:
@@ -310,7 +311,7 @@ class CapitalChecksMixin(CapitalLockMixin):
                     # S-await: 划转走 to_thread + 超时保护，挂起时 fail-closed
                     try:
                         success = await asyncio.wait_for(
-                            asyncio.to_thread(
+                            critical_to_thread(self, 
                                 self.okx_client.transfer_to_trading, "USDT", transfer_amount
                             ),
                             timeout=self._ensure_balance_timeout,

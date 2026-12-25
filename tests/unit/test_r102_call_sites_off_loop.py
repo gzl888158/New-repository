@@ -112,9 +112,12 @@ def _site_nodes(host, helper):
     """
     off_ids = set()
     for node in ast.walk(host):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and node.func.attr in ("to_thread", "run_in_executor"):
-            off_ids.update(id(s) for s in ast.walk(node))
+        if isinstance(node, ast.Call):
+            f = node.func
+            if (isinstance(f, ast.Attribute)
+                    and f.attr in ("to_thread", "run_in_executor", "critical_to_thread")) \
+                    or (isinstance(f, ast.Name) and f.id == "critical_to_thread"):
+                off_ids.update(id(s) for s in ast.walk(node))
     bare = off = 0
     for node in ast.walk(host):
         if isinstance(node, ast.Call):
@@ -129,7 +132,7 @@ def _site_nodes(host, helper):
                 and c.func.attr in ("to_thread", "run_in_executor") and c.args
                 and c.args[0] is node
                 for c in ast.walk(host))
-            off += 1 if parent_is_arg else 0
+            off += 1 if (parent_is_arg or id(node) in off_ids) else 0
     return bare, off
 
 

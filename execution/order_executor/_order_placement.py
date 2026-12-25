@@ -6,6 +6,7 @@ from loguru import logger
 from kernel.direction_unifier import DirectionUnifier
 from execution.order_lifecycle_manager import OrderPhase, OrderStatus
 from utils.helpers import get_price_precision, validate_tp_sl_prices
+from ._critical_io import critical_to_thread
 
 
 class OrderPlacementMixin:
@@ -101,13 +102,13 @@ class OrderPlacementMixin:
         # coin→contracts→lot 取整）。此处仅用张数做「是否够最小手数」的退化判断，
         # 避免币↔张往返转换引入浮点精度损失（3张↔0.03币往返会变成2.999…张）。
         per_tier_qty = quantity / tier_count
-        _per_tier_contracts = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, per_tier_qty)
-        per_tier_contracts_check = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, _per_tier_contracts)
+        _per_tier_contracts = await critical_to_thread(self, self.okx_client.coin_to_contracts, symbol, per_tier_qty)
+        per_tier_contracts_check = await critical_to_thread(self, self.okx_client.round_quantity_to_lot, symbol, _per_tier_contracts)
         if per_tier_contracts_check <= 0:
             # 兜底：均分后不足最小手数，则退化为单档全量挂锚点
             per_tier_qty = quantity
-            _full_contracts = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, quantity)
-            full_check = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, _full_contracts)
+            _full_contracts = await critical_to_thread(self, self.okx_client.coin_to_contracts, symbol, quantity)
+            full_check = await critical_to_thread(self, self.okx_client.round_quantity_to_lot, symbol, _full_contracts)
             prices = [pending_price]
             if full_check <= 0:
                 logger.warning(f"Pending tier quantity too small for {symbol}, skipping order")
@@ -138,8 +139,8 @@ class OrderPlacementMixin:
                 logger.debug(f"post_only tier_price round failed for {symbol}: {e}")
 
             # 构建订单体（与 place_order 内部逻辑一致）
-            contracts_qty = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, per_tier_qty)
-            rounded_qty = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, contracts_qty, round_up=False)
+            contracts_qty = await critical_to_thread(self, self.okx_client.coin_to_contracts, symbol, per_tier_qty)
+            rounded_qty = await critical_to_thread(self, self.okx_client.round_quantity_to_lot, symbol, contracts_qty, round_up=False)
             if rounded_qty <= 0:
                 continue
 
@@ -165,7 +166,7 @@ class OrderPlacementMixin:
         if order_bodies:
             batch_bodies = [item[3] for item in order_bodies]
             try:
-                batch_results = await asyncio.to_thread(self.okx_client.place_batch_orders, batch_bodies)
+                batch_results = await critical_to_thread(self, self.okx_client.place_batch_orders, batch_bodies)
             except Exception as e:
                 logger.error(f"Pending tier batch order error for {symbol}: {e}")
                 batch_results = [{"_failed": True, "sMsg": str(e)}] * len(order_bodies)

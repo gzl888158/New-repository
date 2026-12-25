@@ -7,6 +7,7 @@ from loguru import logger
 from execution.agi_signal_guard import agi_order_context, reject_invalid_agi_context
 from kernel.direction_unifier import DirectionUnifier
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
+from ._critical_io import critical_to_thread
 
 class SignalHandlingMixin:
     """Signal handling, orphan risk management, dynamic stop loss, take profit actions, metrics export."""
@@ -120,7 +121,7 @@ class SignalHandlingMixin:
                 # L4: 读共享账户快照（每笔订单至多一次 REST），供第1层/第3层共用
                 _shared_account_info = None
                 try:
-                    _shared_account_info = await asyncio.to_thread(self._get_account_info_cached)
+                    _shared_account_info = await critical_to_thread(self, self._get_account_info_cached)
                 except Exception as e:
                     logger.debug(f"Shared account info query failed in sizing check: {e}")
                     _shared_account_info = None
@@ -220,8 +221,8 @@ class SignalHandlingMixin:
                         ratio = adjusted_margin / base_margin
                         new_qty = quantity * ratio
                         # 最小手数检查用张数取整结果，quantity 仍为币数，避免张数被当币数二次转换
-                        _new_qty_contracts = await asyncio.to_thread(self.okx_client.coin_to_contracts, symbol, new_qty)
-                        contracts_check = await asyncio.to_thread(self.okx_client.round_quantity_to_lot, symbol, _new_qty_contracts)
+                        _new_qty_contracts = await critical_to_thread(self, self.okx_client.coin_to_contracts, symbol, new_qty)
+                        contracts_check = await critical_to_thread(self, self.okx_client.round_quantity_to_lot, symbol, _new_qty_contracts)
                         if contracts_check > 0:
                             signal_data = dict(signal_data)
                             signal_data["quantity"] = new_qty
@@ -364,7 +365,7 @@ class SignalHandlingMixin:
             logger.warning(f"Orphan SL triggered: {symbol} {position.side} entry={entry:.6f} price={current_price:.6f} pnl={pnl_pct:.2%}")
             try:
                 result = await asyncio.wait_for(
-                    asyncio.to_thread(self.okx_client.close_position, symbol, position.side),
+                    critical_to_thread(self, self.okx_client.close_position, symbol, position.side),
                     timeout=self._exchange_api_timeout
                 )
                 if result and result.get("success"):
@@ -379,7 +380,7 @@ class SignalHandlingMixin:
             logger.info(f"Orphan TP triggered: {symbol} {position.side} entry={entry:.6f} price={current_price:.6f} pnl={pnl_pct:.2%}")
             try:
                 result = await asyncio.wait_for(
-                    asyncio.to_thread(self.okx_client.close_position, symbol, position.side),
+                    critical_to_thread(self, self.okx_client.close_position, symbol, position.side),
                     timeout=self._exchange_api_timeout
                 )
                 if result and result.get("success"):
@@ -415,7 +416,7 @@ class SignalHandlingMixin:
         if not self._position_strategy_map:
             return
 
-        positions = await asyncio.to_thread(self._get_positions_checked)
+        positions = await critical_to_thread(self, self._get_positions_checked)
         if positions is None:
             logger.error(
                 "Dynamic stop-loss scan skipped: exchange position query failed; "
@@ -504,7 +505,7 @@ class SignalHandlingMixin:
 
                     # position.quantity 是合约张数，需转换为币数（place_order 会统一做 coin→contracts 转换）
                     pos_qty_contracts = abs(float(position.quantity))
-                    pos_qty_coins = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, pos_qty_contracts)
+                    pos_qty_coins = await critical_to_thread(self, self.okx_client.contracts_to_coins, symbol, pos_qty_contracts)
 
                     close_signal = {
                         "type": "signal",
@@ -584,7 +585,7 @@ class SignalHandlingMixin:
 
             # position.quantity 是合约张数，转换为币数后与止盈量（币数）比较
             pos_qty_contracts = abs(float(position.quantity))
-            pos_qty_coins = await asyncio.to_thread(self.okx_client.contracts_to_coins, symbol, pos_qty_contracts)
+            pos_qty_coins = await critical_to_thread(self, self.okx_client.contracts_to_coins, symbol, pos_qty_contracts)
             quantity = min(quantity, pos_qty_coins)
 
             logger.info(f"Take-profit action: {symbol} {action_type} qty={quantity:.4f} price={price:.4f} reason={reason}")
@@ -643,7 +644,7 @@ class SignalHandlingMixin:
 
         try:
             atr = await asyncio.wait_for(
-                asyncio.to_thread(self.okx_client.get_atr, symbol),
+                critical_to_thread(self, self.okx_client.get_atr, symbol),
                 timeout=self._exchange_api_timeout
             )
             ticker = await self.okx_client.get_ticker_async(symbol)

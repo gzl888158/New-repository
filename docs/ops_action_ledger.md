@@ -3863,3 +3863,13 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **⑤ 已披露风险**：用户已知悉「TP 抬升可能使 10–15 笔当前仅亏手续费的单变成 -0.8% 止损（估算 -0.3～-0.4U 下行）」，仍选择原 A。
 - **⑥ 验证**：CONFIG OK（sl=0.008／tp1_fraction=0.1333／tp2_fraction=0.2667／tp1_pct=0.015／tp2_pct=0.03）；**运行时实证** `EnhancedStopLoss(cfg,'trend')` → initial_stop=**-0.8000%**、tp1=**+0.3999%**、tp2=**+0.8001%**（改前语义为 -2%／+0.045%／+0.09%）；complexity_freeze **PASS**（605／279936，与基线一致）；architecture_metrics **PASS**（包 21／环 1）；定向 177 passed；全量 **2 failed／9647 passed／1 skipped（505s）**，2F 与基线一致（py-mutation-guard UTF-8、r85 killswitch），新增可归因 **0**。备份 `backups/config_pre_r201_tp_sl_20261225_150506.yaml`（sha256 D26770…），回滚点 f8c526a。
 - **⑦ 未装载**：engine pid 23960 仍跑 r200（boot f8c526a），需用户授权 stop→start。24h 观察：trend 胜率与净利、`dynamic_tp*_stop` 出场是否消失、MFE 捕获率是否上升、止损缩到 0.8% 后是否出现「本该回本却被扫」的高频止损；若净利未改善或止损过密则回滚 0.02。
+
+## 2026-12-25 15:10 r201 装载验收（stop→start；engine pid 12152／boot 5763a92／tree_clean；用户「立即重启装载 r201」授权）
+
+- **① 停前状态**：1 个持仓 `XRP-USDT-SWAP long qty=0.07 strategy=grid`（交易所 SL/TP 保护），health ok／ready true／paused false／kill false。
+- **② 停止链**：`"" | stop.py` rc=0，「无本项目残留进程，8080 端口已释放」；独立复核 `RESIDUE_COUNT=0`。
+- **③ 启动链**：`Invoke-CimMethod Win32_Process Create`（CurrentDirectory=仓库根、直调 venv python start.py），WMI pid=24404 rc=0。
+- **④ 装载事实**：6 进程；boot_fingerprint commit=**5763a92** tree_clean=true config_dirty=[]；heartbeat pid=**12152** uptime 50s／20 线程／running；启动约 40s 后由 `pre_boot_snapshot` 过渡为 ready。
+- **⑤ 观察窗（15:07–15:10，约 210s）**：终态 http=200／status=ok／engine=healthy／ready=true／paused=false／kill=false／fresh=true／restart=0；日志 boot 后 1109 行：**ERROR=0、Traceback=0**，CRITICAL 13 条全为既知噪音（#129 manual_override 连续豁免 ARB/CRML/JELLYJELLY/MMT/NIGHT 等）。
+- **⑥ 持仓恢复**：`XRP-USDT-SWAP long qty=0.07 strategy=grid active` 完整恢复（非 r201 新开）。
+- **⑦ 生效依据与观察口径**：config 随 boot 重载 5763a92；已在装载前做运行时实证（EL `EnhancedStopLoss(trend)` → initial_stop -0.8000%／tp1 +0.3999%／tp2 +0.8001%）。24h 观察：trend 胜率与净利、`dynamic_tp*_stop` 出场是否消失、MFE 捕获率、止损 0.8% 是否过密；反向则回滚 `stop_loss_pct 0.02` 并移除两个 fraction 键（回滚点 f8c526a／`backups/config_pre_r201_tp_sl_20261225_150506.yaml`）。

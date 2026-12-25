@@ -46,15 +46,15 @@ class GhostCleanupMixin:
                 if rec_id and rec_id in live_order_ids:
                     continue
                 symbol = rec.get("symbol", "")
-                if has_inflight_close(rec, closing_targets):
-                    logger.debug(
-                        f"Ghost close deferred: in-flight closing order for {symbol} "
-                        f"side={rec.get('side')} id={rec_id}"
-                    )
-                    continue
                 # 键口径与查询侧共用 position_key（#81）：净持仓未归一时方向由数量符号还原，
                 # 否则 DB 侧 `SYMBOL:long` 对不上交易所侧 `SYMBOL:net`，真实持仓会被判 ghost_close
                 key = position_key(symbol, rec.get("side", ""), rec.get("quantity", 0))
+                # r205：持仓仍在本轮就不会判幽灵，不查在途平仓单、也不打日志（实测 XRP 网格
+                # 挂单把该行 DEBUG 连刷 530+ 条）；持仓缺失且平仓单在途时照旧延后（r200 语义不变）。
+                if key not in okx_pos_keys and has_inflight_close(rec, closing_targets):
+                    logger.debug(f"Ghost close deferred: in-flight closing order for {symbol} "
+                                 f"side={rec.get('side')} id={rec_id}")
+                    continue
                 if key not in okx_pos_keys:
                     ghost_groups.setdefault(key, []).append(rec)
 

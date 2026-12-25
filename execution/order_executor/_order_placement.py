@@ -382,7 +382,7 @@ class OrderPlacementMixin:
         if stop_loss or take_profit:
             # P0: TP/SL 并行放置 + ticker 复用，消除子函数内的重复 REST 调用
             sl_task = self._place_stop_loss(order_data, stop_loss, ticker=ticker) if stop_loss else None
-            tp_task = self._place_staged_take_profit(order_data, take_profit, entry_price, ticker=ticker) if take_profit else None
+            tp_task = self._place_staged_take_profit(order_data, take_profit, entry_price, ticker=ticker) if take_profit and (getattr(self, "config", None) or {}).get("strategies", {}).get(strategy_name, {}).get("exchange_take_profit_enabled", True) else None
             if sl_task and tp_task:
                 sl_result, tp_result = await asyncio.gather(sl_task, tp_task, return_exceptions=True)
                 if isinstance(sl_result, Exception):
@@ -404,7 +404,7 @@ class OrderPlacementMixin:
         if stop_loss and not result["sl_placed"]:
             result["error"] = "stop_loss_failed"
             logger.error(f"Stop loss placement FAILED for {symbol} (order {order_id})")
-        if take_profit and not result["tp_placed"]:
+        if take_profit and (getattr(self, "config", None) or {}).get("strategies", {}).get(strategy_name, {}).get("exchange_take_profit_enabled", True) and not result["tp_placed"]:
             result["error"] = (result["error"] + "_" if result["error"] else "") + "take_profit_failed"
             logger.error(f"Take profit placement FAILED for {symbol} (order {order_id})")
 

@@ -705,6 +705,12 @@ strategies:
       factor: 0.5
     max_stop_loss_pct: 0.03
     take_profit_enabled: true
+    # r202 出口合一：false = 入场时不挂交易所分段 TP，只保留交易所兜底 SL，
+    # 让本地 EnhancedStopLoss（r201 后 TP1 +0.4%/TP2 +0.8%）成为唯一止盈出口。
+    # 背景：resolve_staged_tp_levels 不接收 strategy_name（core/conditional_order_manager.py:1727），
+    # r197 的 staged_tp.by_strategy 对交易所路径从未生效，实际阶梯恒为全局 +0.6%/+1.35%/+2.2%，
+    # 实测 MFE≥0.6% 仅 7/56 笔 → 捕获率被硬截在 0.6%。代价：进程死亡时只剩 SL 兜底、无 TP 兜底。
+    exchange_take_profit_enabled: false
     # r122：tp1 2%→1.5%、tp2 4%→3%、最终目标 6%→3%（对齐 MFE p90）
     tp1_ratio: 0.4
     tp1_pct: 0.015

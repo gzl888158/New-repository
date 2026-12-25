@@ -3637,6 +3637,15 @@ pid **32984**、start **11-17T18:33:11**、uptime **56083.6s**、threads **24**�
 - **④ 验证**：CONFIG OK（signal_cooldown=5.0／post_exit_cooldown=90／grid_rebuild_cooldown_seconds=45／trading.max_daily_trades_per_symbol=6）；grid+cooldown 单测 **514 passed**；全量回归 **2 failed／9647 passed／1 skipped（507s）**，2F 与基线一致（py-mutation-guard UTF-8、r85 killswitch），新增可归因 **0**。备份 `backups/config_pre_r199_volume_20261225_140000.yaml`，回滚点 9ed49ec，提交 07edb53（guard PASS；首提交因 message 含 `/` 被 guard 拒，改写后通过）。
 - **⑤ 预期与风险**：目标日均 10→20–25 笔。**核心风险：7 天各策略净利几乎全负**（ema_trend -0.016／trend -0.185／grid -0.167／HLS -0.626），单纯提量可能放大亏损。观察口径：24h 内若「笔数上升但净 PnL 继续下滑」，立即回滚 r199 并转攻出场质量（r197 staged_tp 效果）。未装载——需用户授权 stop→start。
 
+## 2026-12-25 r199 装载验收（stop→start；engine pid 29248／boot 8b710c5／tree_clean；用户「重启」授权）
+
+- **① 停止链**：`"" | stop.py` rc=0，输出「无本项目残留进程，8080 端口已释放／可以安全启动」；独立复核 count=0。
+- **② 启动链**：`Invoke-CimMethod Win32_Process Create`（CurrentDirectory=仓库根、直调 venv python start.py），WMI pid=23696 rc=0。
+- **③ 装载事实**：6 进程；`/api/health` HTTP 200 `dashboard=running heartbeat_age=5 kill_switch=false pause_reason=null`；heartbeat pid=**29248** uptime 30s/20 线程/running；boot_fingerprint commit=**8b710c5** tree_clean=true config_dirty=[]（r199 四项提量已装载）。
+- **④ 观察窗（14:15–14:17）**：ERROR=0、Traceback=0；CRITICAL 4 条全为已知启动噪音（alert-receipt 日志桥×2、#486 权益种子未经账户确认×1、`[EXTERNAL_FLOW_STALE]` 外部流采集断流 1188s×1）；关键词 `cooldown` 9 次，窗口过短尚无 Grid built。
+- **⑤ 生效依据**：CONFIG OK 已在装载前确认 4 项值（5.0／90／45／6），boot 已重载 8b710c5。24h 观察指标：日均笔数 10→20–25、`rebuild suppressed` 由 9:1 降至约 3:1、**净 PnL 是否同向改善**（不同向则回滚 r199）。
+- **⑥ 待关注**：`EXTERNAL_FLOW_STALE` 已连续多次出现（今日多次 >10min 断流），影响充值/提现自动识别与 effective_peak 自动重锚，属独立既有缺陷，建议后续单独立项排查。回滚目标 9ed49ec（未触发）。
+
 ## 2026-12-21 r199 条件单主链修复＋引擎归属宽限＋20x 强平阈值校准（执行前方案留痕；用户已授权装载）
 
 - **① 授权与边界**：用户「深度检查本地量化，完善优化」；r199 开发、定向测试完成后，用户明确选择「授权装载（推荐）」。回退点 `5190be2`（装载前 boot／engine pid 33508），候选提交 `bcb147a`；不改 `.env`／密钥／资金划转口径／手动仓，不 push，按正常 stop→start 全栈重启。

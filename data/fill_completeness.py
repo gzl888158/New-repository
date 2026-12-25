@@ -15,6 +15,7 @@ import asyncio
 import math
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
 from loguru import logger
@@ -23,6 +24,10 @@ from data.fill_ledger import fill_fact_kind
 
 
 RECOVERY_EXIT_REASON = "authoritative_fill_recovery"
+# Exchange/local clock can put a genuine immediate close a few seconds before
+# the journal snapshot is finalized. Anything older than this belongs to an
+# earlier position lifecycle and must never be used to close the live snapshot.
+_SNAPSHOT_CLOSE_TOLERANCE_MS = 5_000
 
 
 def _f(value: Any, default: float = 0.0) -> float:
@@ -91,6 +96,27 @@ def _is_closing_side(position_direction: str, fill_side: str) -> bool:
     side = str(fill_side or "").lower()
     return ((direction == "long" and side == "sell")
             or (direction == "short" and side == "buy"))
+
+
+def _is_post_snapshot_closing_fill(snapshot: Any, fact: ClosingFillFact) -> bool:
+    """r254: a closing fill must be at/after this position snapshot opened.
+
+    Direction reversal is common (long closes then short opens seconds later).
+    Fill history still contains the old long's BUY entry; for the new SHORT a
+    BUY looks like a closing side. Without a lifecycle time boundary that old
+    entry was applied as a close, removed the live snapshot, and the real exit
+    fills were later quarantined as no_journal_snapshot.
+    """
+    started = getattr(snapshot, "timestamp", None)
+    if not isinstance(started, datetime):
+        return False  # fail closed: no opening boundary means no synthetic close
+    try:
+        started_ms = int(started.timestamp() * 1000)
+    except (OverflowError, OSError, ValueError):
+        return False
+    return _is_closing_side(getattr(snapshot, "direction", ""), fact.side) and (
+        fact.ts_ms >= started_ms - _SNAPSHOT_CLOSE_TOLERANCE_MS
+    )
 
 
 def _closing_like_without_snapshot(raw: Dict[str, Any], fact: ClosingFillFact) -> bool:
@@ -181,7 +207,7 @@ async def audit_recent_closing_fills(runtime: Any, *, fills: Optional[Sequence[D
             continue
         result["checked"] += 1
         snapshot = journal._open_positions.get(fact.symbol)
-        closing = snapshot is not None and _is_closing_side(snapshot.direction, fact.side)
+        closing = snapshot is not None and _is_post_snapshot_closing_fill(snapshot, fact)
         if snapshot is not None and not closing:
             # Entry/add-to-position fill: read-only fee audit, never re-open or add.
             same_record = fact.ord_id == str(getattr(snapshot, "record_id", "") or "")

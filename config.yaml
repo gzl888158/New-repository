@@ -727,7 +727,10 @@ strategies:
     trailing_stop_pct: 0.01
     trailing_min_profit_pct: 0.012
     min_confirmation_count: 2
-    confidence_threshold: 0.35
+    # r200 胜率深化：0.35→0.65。30d 实测 conf 0.50–0.65 桶 15 笔胜率 33.3% 净 -0.178（trend 全部
+    # 亏损的来源），conf 0.65–0.80 桶 34 笔胜率 52.9% 净 +0.036。真实入场闸门在此键（_signals.py:111），
+    # 非 min_signal_quality（后者被 _entry.py:98/100 硬编码 0.35/0.32 上限吃掉，上调无效）。
+    confidence_threshold: 0.65
     detector_confidence_weight: 0.4
     starvation_log_interval: 1800
     shared_trend_vote_enabled: true

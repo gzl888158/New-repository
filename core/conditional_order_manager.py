@@ -22,6 +22,7 @@ from loguru import logger
 
 from core.tp_sl_monitor import TpSlMonitor
 from core.heartbeat_serialization import serialized_heartbeat
+from core.heartbeat_position_scope import ambiguous_position_buckets
 from execution.shadow_mirror import load_shadow_mirror
 from kernel.algo_order_scope import ForeignAlgoScope, algo_client_id, own_algos
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
@@ -2991,6 +2992,9 @@ class ConditionalOrderManager:
                 )
                 return 0
             positions = fresh_positions
+            # r255: never let symbol-level r231 mutate stops when manual cross
+            # and engine isolated positions coexist on the same instId+side.
+            _ambiguous_position_sides = ambiguous_position_buckets(positions)
 
             restored_count = 0
             # r185：引擎台账归属校验（注入 provider 后生效；台账不可读 ⇒ fail-closed 跳过本轮）
@@ -3007,6 +3011,13 @@ class ConditionalOrderManager:
                     pos_side = str(pos_data.get("posSide", "net") or "net")
                     if pos_side not in ("long", "short"):
                         pos_side = "long" if float(pos_data.get("pos", 0) or 0) >= 0 else "short"
+                    if (inst_id, pos_side) in _ambiguous_position_sides:
+                        logger.warning(
+                            f"[r255] heartbeat skip {inst_id} {pos_side}: multiple exchange "
+                            "positions share symbol+side (e.g. manual cross + bot isolated); "
+                            "leave all existing exchange stops untouched, fail-closed"
+                        )
+                        continue
                     # 账本一致性（修复4）：pos 是 OKX 合约张数，转币数再交 place_stop_loss
                     pos_qty = await asyncio.to_thread(self._okx_client.contracts_to_coins, inst_id, abs(float(pos_data.get("pos", 0))))
                     if pos_qty <= 0:

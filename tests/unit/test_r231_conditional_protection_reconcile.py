@@ -286,3 +286,34 @@ async def test_r252_heartbeat_skips_reconcile_if_post_sync_refresh_unknown():
     com.reconcile_protection_for_position.assert_not_awaited()
     com.place_take_profit.assert_not_awaited()
     com.place_stop_loss.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_r255_duplicate_exchange_positions_for_symbol_side_are_left_untouched():
+    """r254 post-start P0: manual cross BTC and bot isolated BTC shared symbol+side.
+
+    r231 iterated both entries and alternately right-sized the single bot SL
+    to 0.0002 / 0.0432, cancelling the stop that covered the manual cross leg.
+    Heartbeat must fail closed and not mutate either protection while ambiguous.
+    """
+    com, okx = _com()
+    _live_orders(com)
+    com._heartbeat_enabled = True
+    com._sync_with_exchange = AsyncMock(return_value=True)
+    com._heartbeat_restore_blocked = Mock(return_value=False)
+    base = {"instId": SYM, "posSide": "long", "lever": "2",
+            "avgPx": "0.775", "markPx": "0.773",
+            "cTime": str(int((time.time() - 3600) * 1000))}
+    okx.get_positions_checked.return_value = [
+        dict(base, pos="0.02", mgnMode="isolated"),
+        dict(base, pos="4.32", mgnMode="cross"),
+    ]
+    com.reconcile_protection_for_position = AsyncMock()
+    com.place_take_profit = AsyncMock()
+    com.place_stop_loss = AsyncMock()
+    with patch("core.conditional_order_manager.is_protected_symbol", return_value=False):
+        restored = await com.heartbeat_check()
+    assert restored == 0
+    com.reconcile_protection_for_position.assert_not_awaited()
+    com.place_take_profit.assert_not_awaited()
+    com.place_stop_loss.assert_not_awaited()

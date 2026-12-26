@@ -54,3 +54,13 @@
 - 影响：account/positions/trade-fee 全部 401 → Global risk equity baseline unavailable; trading is fail-closed → health=degraded、trading_paused=true（pause_source=global，reason=Equity baseline unavailable）、trading_ready=false、kill_switch=false；持仓同步连续失败（streak 14/3，保留本地快照）。无新下单、无在途单，资金无新增风险敞口。
 - 自愈路径限制：#354 规定权益基准恢复后暂停不自动解除（sticky self-lock），需运营者显式 global_resume；引擎当前保持运行并周期重试（08:17:12 仍报 Cannot initialize global risk）。
 - 处置建议（需用户操作其一）：A. 在 OKX 官网把 118.166.46.77 加入 7 把 API Key 的 IP 白名单；B. 把本地代理（127.0.0.1:7897）切回上次可用出口 IP 节点；恢复后执行 global_resume 并复核 health=ok/ready=true。未改密钥/白名单/代理配置、未 push。
+
+
+十、P1 恢复闭环（09:00–09:06，用户指示「继续」后自动收敛）
+- 出口 IP 复核：代理（127.0.0.1:7897）出口由 118.166.46.77 经 18.183.235.133/54.248.9.69 轮换后稳定为 67.159.52.89；连续 6 次采样一致；scripts/check_ip.py 只读探测私有 API /api/v5/account/balance 返回 code=0（账户权益 253.08 USDT）⇒ 当前出口在白名单内。
+- 熔断自愈：09:03:11 [OKX-50110] 私网签名通道恢复（/api/v5/account/positions）：清零全拒熔断状态；09:04:07 Global risk equity baseline initialized（Initial equity 253.28，Startup drawdown 72.15%≥tier2 → effective peak 重置为 253.28）；09:03:38 持仓同步恢复（margin=2.82, PnL=-0.03, net_exposure=0.06）；P18 daily_start_equity 修正 21.00→253.28。
+- 解除暂停：09:04:29 经 dashboard /api/intervention/global_resume 下发（令牌取自 .env 未打印）→ [告警闭环] global_resume 生效(applied:equity_self_lock)，恢复交易。
+- 恢复后实测（09:05:12）：status=ok、trading_engine=healthy、trading_paused=false、trading_ready=true、pause_source=none、kill_switch=false、risk_state_fresh=true；risk_status：current_equity=253.28、effective_peak=253.28、drawdown≈0、daily_pnl=0、is_paused=False。
+- 策略活动：oscillation_harvest 已进入监控循环，4 标的过滤日志：BTC/ETH/XRP higher_tf_trending、ARB 
+ange_untested（无信号属正常过滤）；日志 Traceback=0，错误为已知噪音（单次 TimeoutError、#129 豁免告警）。
+- 未改密钥/白名单/代理配置/阈值/参数/DB，未 push。

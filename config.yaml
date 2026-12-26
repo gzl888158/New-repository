@@ -827,6 +827,16 @@ strategies:
     max_stop_loss_pct: 0.02
     take_profit_pct: 0.03
     loop_interval_seconds: 60
+    # r266 信号过滤与最小盈利门槛（近48h net -0.53 主因：震荡市同向反复追单 + 手续费/滑点吞噬）
+    require_fresh_cross: true
+    min_adx: 22.0
+    adx_period: 14
+    require_di_alignment: true
+    min_ema_spread_pct: 0.0015
+    min_net_profit_pct: 0.004
+    min_fee_coverage: 3.0
+    slippage_pct: 0.0005
+    min_reward_risk: 1.25
   donchian_breakout:
     enabled: true
     timeframe: 1D

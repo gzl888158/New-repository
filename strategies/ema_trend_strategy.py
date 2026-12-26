@@ -15,6 +15,7 @@ from typing import Any, Dict
 from loguru import logger
 
 from analysis.trend_phase import TrendPhase
+from strategies._ema_trend_filter import ema_profit_gate, ema_signal_filter
 from strategies._trend_base import TrendStrategyBase
 from strategies._trend_indicators import classify_entry_phase
 from strategies.trend_sub_strategies import evaluate_ema_trend
@@ -38,6 +39,44 @@ class EmaTrendStrategy(TrendStrategyBase):
         # P126: 趋势相位过滤 — 衰竭期（ADX 拐头 + RSI 背离）拒绝追单（只收紧，fail-open）
         self._phase_filter_enabled = bool(self._cfg.get("phase_filter_enabled", True))
         self._phase_reject_count = 0
+
+        # r266: 信号过滤与最小盈利门槛（默认不改变既有行为，生产收紧由 config.yaml 显式配置）
+        self._require_fresh_cross = bool(self._cfg.get("require_fresh_cross", False))
+        self._min_adx = max(0.0, self._safe_float(self._cfg.get("min_adx", 0.0), 0.0))
+        self._adx_period = max(2, self._safe_int(self._cfg.get("adx_period", 14), 14))
+        self._require_di_alignment = bool(self._cfg.get("require_di_alignment", False))
+        self._min_ema_spread_pct = max(0.0, self._safe_float(self._cfg.get("min_ema_spread_pct", 0.0), 0.0))
+        self._min_net_profit_pct = max(0.0, self._safe_float(self._cfg.get("min_net_profit_pct", 0.0), 0.0))
+        self._min_fee_coverage = max(1.0, self._safe_float(self._cfg.get("min_fee_coverage", 1.5), 1.5))
+        self._slippage_pct = max(0.0, self._safe_float(self._cfg.get("slippage_pct", 0.0), 0.0))
+        self._min_reward_risk = max(0.0, self._safe_float(self._cfg.get("min_reward_risk", 0.0), 0.0))
+        self._filter_stats: Dict[str, int] = {}
+
+    def _signal_filter_params(self) -> Dict[str, Any]:
+        return {
+            "require_fresh_cross": self._require_fresh_cross,
+            "min_adx": self._min_adx,
+            "adx_period": self._adx_period,
+            "require_di_alignment": self._require_di_alignment,
+            "min_ema_spread_pct": self._min_ema_spread_pct,
+        }
+
+    def _profit_gate_params(self) -> Dict[str, Any]:
+        return {
+            "taker_fee_rate": self._taker_fee_rate,
+            "slippage_pct": self._slippage_pct,
+            "min_net_profit_pct": self._min_net_profit_pct,
+            "min_fee_coverage": self._min_fee_coverage,
+            "min_reward_risk": self._min_reward_risk,
+        }
+
+    def _record_filter(self, symbol: str, reason: str) -> None:
+        self._filter_stats[reason] = self._filter_stats.get(reason, 0) + 1
+        try:
+            self._increment_metric(f"{self._strategy_name}_filter_total", 1.0,
+                                   {"reason": reason, "symbol": symbol})
+        except Exception:
+            pass
 
     def _ema_params(self) -> Dict[str, Any]:
         return {
@@ -87,6 +126,18 @@ class EmaTrendStrategy(TrendStrategyBase):
                              f"< {self._min_signal_quality}, 跳过")
                 continue
 
+            # r266: 信号过滤（新鲜交叉/EMA 分离度/ADX+DI 方向），只收紧入场
+            sig_filter = ema_signal_filter(
+                closes, highs, lows, direction, result, self._signal_filter_params())
+            if not sig_filter.get("allowed"):
+                reason = str(sig_filter.get("reason") or "signal_filter")
+                self._record_filter(symbol, reason)
+                logger.info(
+                    f"[{self._strategy_name}] {symbol} r266 信号过滤拒绝: {reason} "
+                    f"(adx={sig_filter.get('adx')}, spread={sig_filter.get('ema_spread_pct')})"
+                )
+                continue
+
             # 波动率突破过滤器（D）增强：启用且要求确认时，未确认则跳过
             filt = self._vol_breakout_filter.evaluate(closes, highs, lows, volumes, direction)
             if self._vol_breakout_filter.enabled and self._vol_breakout_filter.require_confirmation \
@@ -124,9 +175,18 @@ class EmaTrendStrategy(TrendStrategyBase):
                 logger.debug(f"[{self._strategy_name}] {symbol} 数量不足，跳过")
                 continue
 
-            # 预期收益覆盖手续费检查
-            if not self._profit_covers_fees(price, direction, quantity, take_profit):
-                logger.debug(f"[{self._strategy_name}] {symbol} 预期收益不足以覆盖手续费，跳过")
+            # r266: 最小盈利门槛（扣除往返手续费+滑点后的净收益率/手续费覆盖/盈亏比）
+            profit_detail = ema_profit_gate(
+                price, direction, quantity, take_profit, stop_loss,
+                self._profit_gate_params())
+            if not profit_detail.get("allowed"):
+                reason = str(profit_detail.get("reason") or "profit_gate")
+                self._record_filter(symbol, reason)
+                logger.info(
+                    f"[{self._strategy_name}] {symbol} r266 盈利门槛拒绝: {reason} "
+                    f"(gross={profit_detail.get('gross_pct')}, net={profit_detail.get('net_pct')}, "
+                    f"coverage={profit_detail.get('fee_coverage')}, rr={profit_detail.get('reward_risk')})"
+                )
                 continue
 
             self._publish_entry_signal(symbol, direction, price, quantity,
@@ -171,14 +231,26 @@ class EmaTrendStrategy(TrendStrategyBase):
         return True
 
     def _profit_covers_fees(self, price: float, direction: str,
-                            quantity: float, take_profit) -> bool:
-        if take_profit is None:
-            return True
-        round_trip_fee = self._taker_fee_rate * 2
-        position_value = price * quantity
-        fee_cost = position_value * round_trip_fee
-        if direction == "long":
-            expected_profit = (take_profit - price) * quantity
-        else:
-            expected_profit = (price - take_profit) * quantity
-        return expected_profit > fee_cost * 1.5
+                            quantity: float, take_profit, stop_loss=None) -> bool:
+        """兼容旧调用：委托 r266 ema_profit_gate（默认参数保持 1.5×手续费旧口径）。"""
+        detail = ema_profit_gate(
+            price, direction, quantity, take_profit, stop_loss, self._profit_gate_params())
+        return bool(detail.get("allowed"))
+
+    def get_health(self) -> Dict[str, Any]:
+        health = super().get_health()
+        health.update({
+            "filter_stats": dict(self._filter_stats),
+            "phase_reject_count": self._phase_reject_count,
+            "ema_filter": {
+                "require_fresh_cross": self._require_fresh_cross,
+                "min_adx": self._min_adx,
+                "require_di_alignment": self._require_di_alignment,
+                "min_ema_spread_pct": self._min_ema_spread_pct,
+                "min_net_profit_pct": self._min_net_profit_pct,
+                "min_fee_coverage": self._min_fee_coverage,
+                "slippage_pct": self._slippage_pct,
+                "min_reward_risk": self._min_reward_risk,
+            },
+        })
+        return health

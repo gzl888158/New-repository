@@ -491,19 +491,30 @@ class AdaptiveSignalRelaxationMixin:
         """
         return 1.0
 
-    def _apply_allocation_shift(self, shifts: Dict[str, float]):
+    def _apply_allocation_shift(self, shifts: Dict[str, float], force: bool = True):
         """将资金利用率引擎的 allocation_shift 应用到 _dynamic_allocations。
 
         以 risk_budget.reallocation.max_shift_ratio 作为单步偏移上限，
         应用后做归一化与单策略分配区间封顶，避免权重漂移/极端集中。
+        r273: 利用率循环调用传 force=False，受 min_interval_sec 节流与 min_delta 死区约束，
+        防止权重每 ~35s 大幅摆动；显式部署/调仓调用默认 force=True 不受节流。
         """
         if not shifts:
             return
         try:
             rb_cfg = self.config.get("risk_budget", {}) or {}
-            max_shift = float(rb_cfg.get("reallocation", {}).get("max_shift_ratio", 0.15) or 0.15)
-            grace_sec = float(rb_cfg.get("reallocation", {}).get("new_strategy_grace_sec", 900) or 0)
+            realloc_cfg = rb_cfg.get("reallocation", {}) or {}
+            max_shift = float(realloc_cfg.get("max_shift_ratio", 0.15) or 0.15)
+            grace_sec = float(realloc_cfg.get("new_strategy_grace_sec", 900) or 0)
+            min_interval = float(realloc_cfg.get("min_interval_sec", 0.0) or 0.0)
+            min_delta = float(realloc_cfg.get("min_delta", 0.0) or 0.0)
             now_ts = datetime.now().timestamp()
+            if not force and min_interval > 0:
+                last_ts = float(getattr(self, "_last_allocation_shift_ts", 0.0) or 0.0)
+                if last_ts > 0 and now_ts - last_ts < min_interval:
+                    logger.debug(
+                        f"Allocation shift skipped (min_interval {min_interval:.0f}s)")
+                    return
             grace_until = getattr(self, "_allocation_grace_until", None)
             if grace_until is None:
                 grace_until = self._allocation_grace_until = {}
@@ -532,7 +543,10 @@ class AdaptiveSignalRelaxationMixin:
                     # disabled 策略（如现货 spot_grid/spot_martingale）不占用资金权重
                     self._dynamic_allocations[sname] = 0.0
                     continue
-                clamped = max(-max_shift, min(max_shift, float(shift)))
+                raw_shift = float(shift)
+                if abs(raw_shift) < min_delta:
+                    continue
+                clamped = max(-max_shift, min(max_shift, raw_shift))
                 # 新建仓宽限期：分配刚恢复（首次参与分配）的策略不接受负向偏移，
                 # 否则会形成「未成交→利用率0→扣权重→更难成交」的自强化循环
                 if sname not in grace_until:
@@ -556,6 +570,7 @@ class AdaptiveSignalRelaxationMixin:
             self._pin_graced_weights(self._dynamic_allocations, enabled_names)
 
             if old != self._dynamic_allocations:
+                self._last_allocation_shift_ts = now_ts
                 logger.info(f"Allocation shift applied: {old} -> {self._dynamic_allocations}")
                 self._allocation_history.append({
                     "timestamp": datetime.now().isoformat(),

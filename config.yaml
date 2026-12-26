@@ -1482,6 +1482,9 @@ adaptive_position_sizing:
   use_equity_multiplier: true
   use_signal_factor: true
   use_volatility_factor: true
+adaptive_strategy:
+  # r273：AdaptiveController 的 regime 倾斜置信度门（低置信/过期不做方向倾斜与 fit 混合）
+  regime_confidence_gate: 0.5
 risk_budget:
   enabled: true
   daily_risk_budget_pct: 0.02
@@ -1497,6 +1500,10 @@ risk_budget:
     enabled: true
     interval_minutes: 5
     max_shift_ratio: 0.15
+    # r273：实测 12-21 单日 1385 次 allocation shift、中位最大变动 6.2%/次（约每 35s 一次）；
+    # 利用率循环加 300s 节流 + 0.01 死区，抑制权重高频摆动（显式调仓 force=True 不受限）。
+    min_interval_sec: 300
+    min_delta: 0.01
     new_strategy_grace_sec: 900   # 新建仓宽限期：分配刚恢复的策略在此期间不接受负向权重偏移
     transfer_out_winrate_threshold: 0.35
     transfer_out_drawdown_threshold: 0.08
@@ -2384,6 +2391,9 @@ market_regime:
   trend_adx_floor: 15
   trend_adx_saturation: 60
   trend_mtf_weight: 0.4
+  # r273：ADX 3 根斜率趋势阶段因子——加速趋势加分、高位回落（衰竭）减分，不翻转方向
+  trend_adx_slope_weight: 0.15
+  trend_adx_slope_scale: 10.0
   extreme_vol_threshold: 0.75
   vol_score_high_threshold_overrides:
     ETH-USDT-SWAP: 0.012

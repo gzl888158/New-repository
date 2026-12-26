@@ -22,14 +22,26 @@ ALL_SWITCH_STRATEGIES = LEGACY_SWITCH_STRATEGIES + EXTENDED_SWITCH_STRATEGIES
 _REGIME_ALIASES = {
     "trend_up": "trend_bullish",
     "trending_up": "trend_bullish",
+    "uptrend": "trend_bullish",
     "bullish": "trend_bullish",
+    "strong_trend_up": "trend_bullish",
+    "weak_trend_up": "trend_bullish",
     "trend_down": "trend_bearish",
     "trending_down": "trend_bearish",
+    "downtrend": "trend_bearish",
     "bearish": "trend_bearish",
+    "strong_trend_down": "trend_bearish",
+    "weak_trend_down": "trend_bearish",
     "ranging": "range_bound",
     "range": "range_bound",
-    "high_volatility": "extreme_volatility",
+    "rangebound": "range_bound",
+    "sideways": "range_bound",
+    "low_vol": "range_bound",
     "low_volatility": "range_bound",
+    "high_vol": "extreme_volatility",
+    "volatile": "extreme_volatility",
+    "volatility_spike": "extreme_volatility",
+    "high_volatility": "extreme_volatility",
 }
 EMERGENCY_REGIMES = ("extreme_volatility", "funding_crush", "liquidity_crisis")
 

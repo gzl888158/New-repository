@@ -16,6 +16,7 @@ from services.trend_vote import compute_trend_vote
 from services.regime_provenance import resolve_fused_regime, tag
 from services.range_analysis import get_range_snapshot
 from kernel.strategy_switch_matrix import extended_position_adjustments
+from kernel.regime_adaptation import apply_adx_slope_factor, trend_phase_from_slope
 
 
 class MarketRegime(Enum):
@@ -131,6 +132,14 @@ class MarketRegimeEngine:
         self._trend_adx_floor = config.get("market_regime", {}).get("trend_adx_floor", 15)
         self._trend_adx_saturation = config.get("market_regime", {}).get("trend_adx_saturation", 40)
         self._trend_mtf_weight = config.get("market_regime", {}).get("trend_mtf_weight", 0.4)
+        # r273: ADX 斜率趋势阶段因子（默认 0 保持旧行为，生产 config 显式开启）
+        try:
+            self._trend_adx_slope_weight = max(0.0, min(0.5, float(
+                config.get("market_regime", {}).get("trend_adx_slope_weight", 0.0) or 0.0)))
+            self._trend_adx_slope_scale = max(1.0, float(
+                config.get("market_regime", {}).get("trend_adx_slope_scale", 10.0) or 10.0))
+        except (TypeError, ValueError):
+            self._trend_adx_slope_weight, self._trend_adx_slope_scale = 0.0, 10.0
 
         # 危机阈值（可从 config market_regime 覆盖）
         self._extreme_vol_threshold = float(config.get("market_regime", {}).get("extreme_vol_threshold", 0.6))
@@ -645,6 +654,10 @@ class MarketRegimeEngine:
             score = vote["direction"] * vote["adx_strength"] * (
                 1.0 - self._trend_mtf_weight + self._trend_mtf_weight * mf_align
             )
+            # r273: ADX 斜率调整——趋势加速加分、ADX 高位回落（衰竭）减分，不翻转方向
+            adx_slope = float(vote.get("adx_slope", 0.0) or 0.0)
+            score = apply_adx_slope_factor(
+                score, adx_slope, self._trend_adx_slope_weight, self._trend_adx_slope_scale)
 
             # 缓存 ADX/DI 明细，供框架层趋势确认因子（单边检测/背离/逆势）统一取用，
             # 避免智能体/过滤链各自重复计算 ADX 导致口径漂移。
@@ -657,6 +670,8 @@ class MarketRegimeEngine:
                 "ema_dir": float(votes.get("ema", 0.0)),
                 "slope_dir": float(votes.get("slope", 0.0)),
                 "structure_dir": float(votes.get("structure", 0.0)),
+                "adx_slope": adx_slope,
+                "trend_phase": trend_phase_from_slope(adx_slope, self._trend_adx_slope_scale),
             }
             return max(-1.0, min(1.0, score))
         except Exception as e:

@@ -421,8 +421,8 @@ class AdaptiveCapitalUtilizationMixin:
         self._idle_cash_position_boost = self._cap_position_boost_by_risk_budget(report.position_boost)
         self._capital_utilization["position_boost"] = self._idle_cash_position_boost
 
-        # 接通 allocation_shift → 动态分配
-        self._apply_allocation_shift(report.allocation_shift)
+        # 接通 allocation_shift → 动态分配（r273：利用率循环受 min_interval_sec 节流）
+        self._apply_allocation_shift(report.allocation_shift, force=False)
 
         cap_text = (
             f"{report.capacity_target:.0%}" if report.capacity_target is not None else "n/a"

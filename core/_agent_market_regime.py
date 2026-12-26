@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 from loguru import logger
 
 from core._agent_shared import _safe_float
+from kernel.strategy_switch_matrix import canonical_regime
 
 
 def fused_regime_data(agent, symbol: str) -> Optional[Dict[str, Any]]:
@@ -69,6 +70,8 @@ def fused_regime_data(agent, symbol: str) -> Optional[Dict[str, Any]]:
             trend_strength = sign * max(-0.30, min(0.30, (adx - 20.0) / 30.0))
         confidence = max(confidence, 0.5)  # ADX 派生证据可用，取置信度门控下限避免被噪声门误杀
         regime_source = "adx_synthesized"
+    # r273: 统一词表——所有下游（P32/门控/聚焦/自适应控制器）只看到 canonical regime
+    regime_str = canonical_regime(regime_str)
     return {
         "regime_str": regime_str,
         "local_regime": agent._map_engine_regime_to_local(regime_str, trend_strength),
@@ -80,6 +83,8 @@ def fused_regime_data(agent, symbol: str) -> Optional[Dict[str, Any]]:
         "adx_strength": adx_strength,
         "trend_direction": _safe_float(detail.get("direction"), 0.0),
         "di_dir": _safe_float(detail.get("di_dir"), 0.0),
+        "adx_slope": _safe_float(detail.get("adx_slope"), 0.0),
+        "trend_phase": str(detail.get("trend_phase") or "stable"),
         "regime_source": regime_source,
         "range_quality": data.get("range_quality"),
     }

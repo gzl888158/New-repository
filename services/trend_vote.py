@@ -132,6 +132,7 @@ def compute_trend_vote(
             "direction": 0.0,
             "adx": 20.0,
             "adx_strength": 0.0,
+            "adx_slope": 0.0,
             "votes": {"ema": 0.0, "slope": 0.0, "structure": 0.0, "di": 0.0},
         }
     n = len(closes)
@@ -140,6 +141,7 @@ def compute_trend_vote(
             "direction": 0.0,
             "adx": 20.0,
             "adx_strength": 0.0,
+            "adx_slope": 0.0,
             "votes": {"ema": 0.0, "slope": 0.0, "structure": 0.0, "di": 0.0},
         }
 
@@ -165,6 +167,18 @@ def compute_trend_vote(
     # ── 运算层：ADX 结果 NaN/Inf 防护（_adx 内部已兜底，此处二次保险） ──
     if not (math.isfinite(adx) and math.isfinite(plus_di) and math.isfinite(minus_di)):
         adx, plus_di, minus_di = 20.0, 50.0, 50.0
+    # r273: ADX 3 根斜率（趋势加速/衰竭），供市场状态引擎识别趋势阶段
+    adx_slope = 0.0
+    try:
+        period_i = int(adx_period)
+        if n >= period_i + 4:
+            adx_prev, _, _ = _adx(highs[:-3], lows[:-3], closes[:-3], period_i)
+            if math.isfinite(adx_prev):
+                adx_slope = float(adx - adx_prev)
+        if not math.isfinite(adx_slope):
+            adx_slope = 0.0
+    except Exception:
+        adx_slope = 0.0
     di_dir = 1.0 if plus_di > minus_di else (-1.0 if minus_di > plus_di else 0.0)
 
     # ── 强化：因子可靠性加权 + DI 方向梯度化 ──
@@ -193,5 +207,6 @@ def compute_trend_vote(
         "direction": direction,
         "adx": float(adx),
         "adx_strength": adx_strength,
+        "adx_slope": float(adx_slope),
         "votes": {"ema": ema_dir, "slope": slope_dir, "structure": structure_dir, "di": di_dir},
     }

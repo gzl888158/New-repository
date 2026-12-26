@@ -36,6 +36,11 @@ from kernel.strategy_switch_matrix import (
     canonical_regime,
     regime_fit,
 )
+from kernel.regime_adaptation import (
+    blend_regime_fit,
+    regime_info_trusted,
+    resolve_regime_confidence_gate,
+)
 
 class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, AdaptiveCapitalUtilizationMixin, AdaptiveSignalRelaxationMixin, AdaptiveSizingMixin, AdaptiveHealthMonitorMixin, AdaptiveTuningClosedLoopMixin):
     """自适应控制器：监控 + 分析 + 调优一体化（强化版）
@@ -161,9 +166,8 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
         self._strategy_manager = None  # 由 Scheduler 注入，作为策略名称单一事实来源
         self._signal_rejection_snapshot_provider = None
         adaptive_cfg = config.get("adaptive_strategy", {}) or {}
-        self._signal_relaxation_min_samples = max(
-            1, int(adaptive_cfg.get("signal_relaxation_min_samples", 3) or 3)
-        )
+        self._regime_confidence_gate = resolve_regime_confidence_gate(adaptive_cfg)
+        self._signal_relaxation_min_samples = max(1, int(adaptive_cfg.get("signal_relaxation_min_samples", 3) or 3))
 
         # ── 企业级自适应资金利用率引擎 ──
         self._utilization_engine = CapitalUtilizationEngine(config)
@@ -566,21 +570,27 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
             # 趋势/震荡 regime 下的方向性倾斜：趋势跟随类（trend/arbitrage）与
             # 均值回归类（grid/scalping）在相反 regime 中调低权重，使资金向当前
             # regime 下更易开仓的策略集中，提升小账户资金利用率（配合 RegimeGate 顺趋势放行）。
+            ro: Dict[str, Any] = {}
             regime_str = ""
             try:
-                ro = self._regime_engine.get_regime()
+                ro = self._regime_engine.get_regime() or {}
                 regime_str = str(ro.get("regime", "") or "").lower()
             except Exception:
-                regime_str = ""
+                ro, regime_str = {}, ""
+            canon = canonical_regime(regime_str) if regime_str else "unknown"
+            gate = float(getattr(self, "_regime_confidence_gate", 0.5) or 0.5)
+            # r273: 低置信/过期 regime 不做方向倾斜与 fit 混合（保持引擎 adjustment 原值）
+            if not regime_info_trusted(ro, gate):
+                return scores
 
-            if regime_str in ("trend_bullish", "trend_bearish"):
+            if canon in ("trend_bullish", "trend_bearish"):
                 for s in ("trend", "arbitrage"):
                     if s in scores:
                         scores[s] = min(1.0, scores[s] + 0.2)
                 for s in ("grid", "scalping"):
                     if s in scores:
                         scores[s] = max(0.1, scores[s] - 0.2)
-            elif regime_str == "range_bound":
+            elif canon == "range_bound":
                 for s in ("grid", "scalping"):
                     if s in scores:
                         scores[s] = min(1.0, scores[s] + 0.2)
@@ -589,12 +599,13 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                         scores[s] = max(0.1, scores[s] - 0.2)
             # r267: 新策略按统一适配矩阵倾斜（旧策略保持原口径，不重复叠加）
             # r268: emergency/unknown 不得用 regime_fit 覆盖引擎已收缩的仓位因子
-            # （extreme_volatility 下 fit 0.55 会把引擎 0.25 抬高＝放松风控；unknown 会覆盖为 1.0）
-            canon = canonical_regime(regime_str) if regime_str else "unknown"
+            # r273: 按 regime 置信度在引擎 adjustment 与 regime_fit 间插值（缺失 confidence 保持纯 fit）
             if canon not in ("", "unknown") and canon not in EMERGENCY_REGIMES:
+                conf = ro.get("confidence")
                 for s in EXTENDED_SWITCH_STRATEGIES:
                     if s in scores:
-                        scores[s] = max(0.1, min(1.0, regime_fit(s, canon)))
+                        scores[s] = max(0.1, min(1.0, blend_regime_fit(
+                            scores[s], regime_fit(s, canon), conf, gate)))
 
         return scores
 
@@ -1577,7 +1588,11 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                 "liquidity_crisis": MarketRegime.HIGH_VOLATILITY,
                 "low_volatility": MarketRegime.LOW_VOLATILITY,
             }
-            return mapping.get(regime_str, MarketRegime.UNKNOWN)
+            mapped = mapping.get(regime_str)
+            if mapped is None:
+                # r273: 本地/历史别名（sideways/strong_trend_up/uptrend 等）先归一再映射
+                mapped = mapping.get(canonical_regime(regime_str))
+            return mapped or MarketRegime.UNKNOWN
         except Exception:
             from risk.dynamic_allocator import MarketRegime
             return MarketRegime.UNKNOWN

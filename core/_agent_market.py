@@ -21,6 +21,7 @@ from core._agent_market_regime import fused_regime_data
 from kernel.strategy_switch_matrix import (
     EMERGENCY_REGIMES,
     EXTENDED_SWITCH_STRATEGIES,
+    canonical_regime,
     extended_target_weights,
 )
 
@@ -95,6 +96,7 @@ class AgentMarketMixin:
         """
         if not regime_str:
             return MarketRegime.UNKNOWN
+        regime_str = canonical_regime(regime_str)
         if regime_str == "trend_bullish":
             return MarketRegime.STRONG_TREND_UP if abs(trend_strength) > 0.35 else MarketRegime.WEAK_TREND_UP
         if regime_str == "trend_bearish":
@@ -148,6 +150,9 @@ class AgentMarketMixin:
         now = datetime.now()
         # deep2: 紧急 regime 绕过冷却——提前获取 fused 检测极端状态
         fused = self._get_fused_regime_data(symbol)
+        if fused is not None:
+            # r273: 先归一化别名，再判紧急/滞后/目标权重，防止 high_volatility/sideways 等别名绕过
+            fused["regime_str"] = canonical_regime(fused.get("regime_str", ""))
         is_emergency = fused is not None and fused.get("regime_str", "") in self._EMERGENCY_REGIMES
         regime_str = ""
         abs_trend = 0.0
@@ -274,6 +279,8 @@ class AgentMarketMixin:
             self._strategy_active.setdefault(name, False)
 
     def _apply_regime_hysteresis(self, symbol: str, regime_str: str, is_emergency: bool) -> str:
+        # r273: 别名归一化后再比较，避免 trend_up/trend_bullish 被当成两次 regime 切换
+        regime_str = canonical_regime(regime_str)
         # AGI-Enh3: Regime 滞后稳定器——新 regime 需持续 3 分钟才确认切换，紧急 regime 绕过
         # r267(#405 修复): 首次见到 symbol 时播种已确认 regime；紧急状态同步确认并清提议，
         # 避免缺键默认值等于比较对象导致防抖永不生效。
@@ -343,6 +350,7 @@ class AgentMarketMixin:
         return regime_str
 
     def _select_regime_target_weights(self, symbol: str, regime_str: str, abs_trend: float, fused, active) -> Dict[str, float]:
+        regime_str = canonical_regime(regime_str)
         if regime_str in ("extreme_volatility", "funding_crush", "liquidity_crisis"):
             # 极端状态：仅剥头皮快进快出，暂停网格/趋势
             target = {"grid": 0.10, "trend": 0.05, "scalping": 0.70, "arbitrage": 0.15}

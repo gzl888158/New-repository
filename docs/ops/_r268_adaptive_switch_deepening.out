@@ -1,0 +1,31 @@
+r268: 交易策略自适应转换深化（紧急退出/冷却滞后/聚焦门控/趋势萌芽）
+窗口：2026-12-26 16:10–16:40（Asia/Shanghai）。基线 HEAD 08376ef。提交 f02142c（7 文件，+369/-33）。
+
+一、深化短板（在 r267 统一矩阵基础上继续排查）
+1. 紧急/未知 regime 得分被 regime_fit 反向抬高（资金安全）：r267 在 AdaptiveController._calculate_regime_scores 对非空 regime_str 一律用 regime_fit 覆盖新策略得分。extreme_volatility 下引擎 extended_position_adjustments 已收缩为 max(0.15, overall×0.5/0.6/0.4)（实测 overall=0.5 → 0.25），fit 却为 0.55/0.60/0.45，等于放松紧急风控；unknown 下 fit 返回 1.0，覆盖引擎 adjustment 原值。
+2. 紧急退出后滞回滞后 + 恢复窗口计时被反复重置：_apply_regime_hysteresis 把 emergency 写入 confirmed 后，离开 emergency 仍需等 180s 才确认切回正常 regime；期间 _select_regime_target_weights 的 emergency 分支每拍 pop _emergency_exit_time_by_symbol，随后 _apply_emergency_recovery 又因 grid/trend=False 重设 exit_time=now，导致 60s 恢复窗口永远无法到期（实际恢复延迟 180s+60s，且每次重置）。
+3. 冷却期阻塞滞后观察：_select_active_strategies_impl 的 300s per-symbol 冷却在 _apply_regime_hysteresis 之前早退，冷却期内 regime 变化不推进提议计时，转换延迟被 cooldown+hysteresis 串联放大（最长 480s）。
+4. 聚焦排序无置信度/陈旧门控且缓存滞后：CapitalAdaptiveAllocator._focus_regime_name 只看 regime 字符串，低置信/数据陈旧/unknown 仍按 fit 重排聚焦策略（噪声切换）；且 get_focus 在 TTL(60s) 内直接返回旧缓存，regime 变化不能即时重排。
+5. 新策略缺「趋势萌芽 bypass」：legacy P32 在 range_bound 且 momentum>0.20 或 trend_strength>-0.05 时走 GRID-BUZZY（trend 提权），但 extended_target_weights 只按 |trend| 分档，趋势萌芽时仍给 oscillation_harvest 高权重，与 legacy 口径不一致。
+
+二、r268 改动
+- risk/adaptive_controller.py：_calculate_regime_scores 对 regime 做 canonical_regime 归一，emergency/unknown/空 一律跳过 regime_fit 覆盖（保留引擎已收缩/调整得分），非紧急 regime 保持 r267 倾斜；旧策略 tilt 不动。
+- core/_agent_market.py：
+  - _apply_regime_hysteresis：已确认 regime 属 EMERGENCY_REGIMES 而新 regime 非紧急时立即确认退出并清提议（进入紧急仍即时确认；恢复期由 60s 恢复窗口保护）；普通 regime 变更仍需持续 180s。
+  - _select_regime_target_weights：emergency 分支不再 pop _emergency_exit_time_by_symbol，退出计时统一由 _apply_emergency_recovery(is_emergency=True) 清理，避免滞回周期重置恢复窗口。
+  - _select_active_strategies_impl：置信度门控与 _apply_regime_hysteresis 前移到冷却早退之前（冷却期只更新确认状态、不写权重），冷却结束可直接按已确认 regime 切换。
+  - 调用 extended_target_weights 时传入 fused 的 momentum 与 trend_strength（trend_factor）。
+- kernel/strategy_switch_matrix.py：extended_target_weights 新增可选 momentum/trend_factor 参数；trend_factor 非 None 且 |momentum|>0.20 或 trend_factor>-0.05 时启用趋势萌芽 bypass：range_bound |trend|<0.10 → ema 0.14/don 0.05/osc 0.06（全激活）；0.10–0.20 → 0.12/0.05/0.05；≥0.20 → 0.12/0.08/0.04。trend_factor 缺省 None＝不启用（兼容旧调用/测试）。
+- core/capital_adaptive_allocator.py：新增 focus_regime_min_confidence（默认 0.5）与 _last_focus_regime；_focus_regime_name 对 data_stale=True、confidence<阈值、unknown 返回空串（保持原优先序）；regime 变化时清 _cached_focus；get_focus 每次先探测 regime 变化，regime 切换不等 TTL 立即重排；set_focus_regime_provider 重置记录。
+
+三、测试与门禁
+- 新增 tests/unit/test_r268_adaptive_switch_deepening.py 14 例：紧急/未知得分不被 fit 抬高且 range_bound 仍倾斜；紧急退出立即确认、普通切换仍需 180s、恢复窗口计时不重置且到期后趋势恢复；冷却期推进滞后提议并在冷却结束直接切换；低置信/陈旧/unknown 不重排、高置信 range_bound 选 oscillation_harvest、regime 变化使焦点缓存立即失效；range_bound 萌芽 bypass/平静/动量触发/默认兼容。
+- 更新 tests/unit/test_r267_adaptive_switch_matrix.py：range_bound 目标权重断言对齐 r268 趋势萌芽 bypass（trend_strength=0.05 → ema 0.14/osc 0.06/don 0.05），新增平静场景（trend_strength=-0.30 → osc 0.20/don 0.0 不激活）。
+- 定向测试：test_r268 + test_r267 + test_r89 + test_auto_strategy_mode + test_market_regime_engine + test_adaptive_controller_regime_scores + test_r176 + test_r243 + test_r84 + test_r183 = **261 passed**（9.14s）。
+- 静态门禁：complexity PASS（616 文件 / 282439 LOC；基线显式刷新 +83 LOC，[B] 存量文件增长：kernel/strategy_switch_matrix 156→183、core/_agent_market 488→514、core/capital_adaptive_allocator 814→836、risk/adaptive_controller 1705→1713，理由＝紧急退出/冷却滞后/聚焦门控/趋势萌芽接入）；architecture PASS（包21/环1）；blocking_rest PASS（存量9）；dependency PASS（反向边0）；init_residue PASS（违规0）。
+- 提交 f02142c（7 文件，+369/-33）。
+- 全量回归（`docs/ops/_r268_full_regression.txt`）：**9780 passed, 1 skipped, 0 failed, 80 warnings in 693.19s (0:11:33)**（tests/ 排除 capital_integration；含新增 14 例；0 红）。
+
+四、边界与观察项
+- 未改风控阈值/杠杆/仓位/密钥/DB/config.yaml；未重启（当前运行 pid=15512、boot commit c237d5d；r267+r268 均待重启装载，须用户确认）；未 push。
+- 观察项：重启后紧急退出是否立即切回正常目标权重并保留 60s 恢复窗口（新策略暂停）；冷却期内 regime 提议计时与冷却结束即切；聚焦策略仅在高置信 regime 下按 fit 重排、regime 切换不等 TTL；range_bound 趋势萌芽时 ema_trend/donchian 权重提升、oscillation_harvest 降权；AdaptiveController 紧急态新策略资金权重不再被抬高。

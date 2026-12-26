@@ -160,3 +160,11 @@ ange_untested。
 - 改动（只收紧入场）：新增 `strategies/_ema_trend_filter.py`（`ema_signal_filter`：新鲜交叉/EMA 分离度/ADX≥22+DI 方向对齐，ADX 不足 fail-open；`ema_profit_gate`：按实际 TP/SL 扣 2×(taker 0.05%+滑点 0.05%) 后要求净收益≥0.4%、毛利≥3×成本、盈亏比≥1.25）；`strategies/ema_trend_strategy.py` 接入两门并记录 `filter_stats`/`ema_trend_filter_total` 指标、`get_health().ema_filter` 暴露参数；`config.yaml` 新增 9 项（require_fresh_cross=true、min_adx=22、min_ema_spread_pct=0.0015、min_net_profit_pct=0.004、min_fee_coverage=3.0、slippage_pct=0.0005、min_reward_risk=1.25、adx_period=14、require_di_alignment=true）。杠杆1/仓位3U/止损2%/TP2.8×ATR/质量门0.55 均未变。
 - 验证：新增 `tests/unit/test_r266_ema_trend_filters.py` 12 例，定向 73 passed；complexity PASS（615 文件/282082 LOC，基线显式刷新 +1 文件 +260 LOC）、architecture/blocking_rest/dependency/init_residue PASS；load_config + EmaTrendStrategy 初始化确认 9 项生效；提交 9ec5c3f；全量回归 **9753 passed, 1 skipped, 0 failed in 482.70s**（含新增 12 例，0 红，证据 `docs/ops/_r266_full_regression.txt`）。
 - 边界：未改风控/杠杆/仓位/密钥/DB，未重启（须确认），未 push；重启后观察 filter_stats 分布、成交频率与首笔净盈亏。证据见 `docs/ops/_r266_ema_trend_filter.out`。
+
+
+二十二、r266 重启装载（14:27–14:31，用户确认后执行）
+- 停栈：`stop.py` 停栈前在途单 0 笔，6 个进程全部优雅退出，清理 app.lock/heartbeat/startup_status，8080 释放；独立复核项目 python=0、无 LISTENING。
+- 启动：WMI `Win32_Process.Create` 启动 start.py（ReturnValue=0，launcher_pid=13268）；startup phase=running、main_ready=true、dashboard_ready=true、elapsed=11s；boot commit=c237d5d、pid=15512、tree_clean=true、dirty_count=0。
+- 健康：启动初期约 90s 按 r236 保护显示 degraded/ready=false（risk_gate 旧快照），14:29:33 新进程写出首份 risk_gate_status 后转 fresh；14:30:04 实测 HTTP 200：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch_enabled=false、risk_state_fresh=true(age=7.09s)、watchdog_phase=running、heartbeat_age=5s；heartbeat pid=15512、uptime=130.2s、status=running。
+- 日志（14:27:00 起 1565 行）：Traceback=0、OKX 401/50110=0；ERROR/CRITICAL 15 条均已知噪音（#129 豁免 13+汇总 1、#486 启动权益种子守卫 1）。r266 实盘生效：ema_trend 14:28:35 BTC、14:28:39 ETH、14:29:53 BTC、14:29:56 ETH 均记录 `r266 信号过滤拒绝: no_fresh_cross`；无新开仓（现有 1 个 SUI 旧仓由对账保留）。
+- 边界：未改密钥/白名单/代理/风控阈值/杠杆/DB，未 push；证据见 `docs/ops/_r266_restart_load.out`。

@@ -1,0 +1,26 @@
+r266 重启装载记录（2026-12-26 14:27–14:31，用户确认后执行）
+基线 HEAD c237d5d（含 9ec5c3f feat r266）；按 production-restart 技能执行 stop.py → 独立复核 → WMI 启动 → 就绪/健康/日志验证。
+
+一、停栈
+- `stop.py`（14:27:27）：停栈前在途单普查 0 笔（干净）；通知 6 个进程退出并全部已退出；清理 data/app.lock、data/heartbeat.json、data/startup_status.json；端口 8080 已释放；退出码 0。
+- 独立复核：Win32_Process 匹配 okx_quant_trading 的 python.exe = 0（CONFIRMED: zero）；netstat :8080 仅 TIME_WAIT 与无关远端连接，无 LISTENING。
+
+二、启动与就绪
+- WMI `Win32_Process.Create` 启动 `.venv\Scripts\python.exe start.py`：ReturnValue=0，launcher_pid=13268。
+- `data/startup_status.json`：phase=running、main_ready=true、dashboard_ready=true、startup_elapsed_seconds=11s（launcher_pid=25620、dirty_tree.clean=true）。
+- boot_fingerprint：commit=c237d5d、role=engine、pid=15512、recorded_at=2026-12-26T14:27:52、python=3.12.4、tree_clean=true、dirty_count=0、dirty_py=[]、config_dirty=[]。
+
+三、健康实测
+- 启动初期（14:28:37、14:29:52 前）risk_gate_status.json 仍为旧快照，health 按 r236 保护显示 status=degraded / trading_ready=false / risk_state_fresh=false（非故障）；14:29:33 新进程写出首份 risk_gate_status.json 后转 fresh。
+- 14:30:04 复测 HTTP 200：**status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、pause_source=none、kill_switch_enabled=false、risk_state_fresh=true（age=7.09s）、watchdog_phase=running、heartbeat_age=5s**。
+- heartbeat.json：pid=15512、start_time=14:27:54、last_update=14:30:04、uptime=130.2s、thread_count=21、status=running；8080 LISTENING PID 18564；匹配项目 python.exe 4 个（正常服务进程）。
+
+四、日志与新代码实盘验证（14:27:00 起）
+- 窗口日志 1565 行；Traceback **0**；OKX 401/50110 **0**；ERROR/CRITICAL 15 条均为已知噪音：#129 豁免无持仓 symbol 13 条 + 汇总 1 条、#486 启动权益种子守卫 1 条（14:28:17，待首次真实同步后消失）。
+- ema_trend 策略加载：初始化完成 BTC/ETH、15m、enabled=true；14:28:32 启动。
+- r266 过滤实盘生效：14:28:35 BTC、14:28:39 ETH、14:29:53 BTC、14:29:56 ETH 均记录 `[ema_trend] ... r266 信号过滤拒绝: no_fresh_cross (adx=None, spread=None)`，证明新代码已装载并按“仅新鲜交叉”拦截追单；当前无新开仓（现有 1 个 SUI 旧仓由仓位对账保留）。
+- 其他：EnterpriseSync order_rest 91s gap 自动恢复；TrendScanner 24/24 ok；external_trade_flow 记录新增框架外成交 64 笔（非引擎策略）。
+
+五、边界与观察项
+- 本次仅重启装载，未改密钥/白名单/代理/风控阈值/杠杆/DB；未 push。
+- 观察期关注：ema_trend `filter_stats` 各拒绝原因分布（no_fresh_cross / low_adx / weak_ema_spread / di_mismatch / net_profit_below_min / fee_coverage_insufficient / reward_risk_below_min）、成交频率与首笔净盈亏；`oscillation_harvest` 过滤自适应与首笔 exit_reason；外部/人工交易与风控指标隔离；历史 2 条 pending 动作。

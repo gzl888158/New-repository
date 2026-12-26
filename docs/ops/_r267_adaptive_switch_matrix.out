@@ -1,0 +1,35 @@
+r267: 交易策略自适应转换深化（统一矩阵 / 词表 / 聚焦排序 / regime 兼容）
+窗口：2026-12-26 15:30–16:05（Asia/Shanghai）。基线 HEAD 7bfef94（含并发 dashboard 提交）。提交 bd33abc（10 文件，+566/-36）。
+
+一、短板分析（6 类）
+1. P32 词表与目标权重仅覆盖 legacy 4（grid/trend/scalping/arbitrage）：`_strategy_weights` / `_strategy_active` 初始词表与 `_select_regime_target_weights` 均无 ema_trend / oscillation_harvest / donchian_breakout；`_rebuild_strategy_active_global` 硬编码 4 键做权重平均，新策略权重无法进入全局视图。
+2. MarketRegimeEngine `get_position_adjustment()` 只返回旧策略键（overall/trend/scalping/grid/arbitrage/spot_grid/spot_martingale），新策略缺键回退 overall，无法按 regime 差异化调仓。
+3. AdaptiveController `_calculate_regime_scores` 只对旧策略做 regime tilt，base_allocations 中的新策略 regime 得分恒为 1.0。
+4. CapitalAdaptiveAllocator `_enabled_strategies` 只遍历 `focused_allocation.strategy_priority`（缺 oscillation_harvest / donchian_breakout），AUTO 聚焦永不选到它们；且无 regime 感知排序，regime 与策略不匹配时仍守旧优先序。
+5. `_check_per_symbol_active` 仅按 "grid"/"trend" 子串判定，新策略 per-symbol active=False 时仍放行；`_apply_emergency_recovery` 只恢复旧策略，恢复窗口未关闭新策略；`_check_regime_compatibility` 未覆盖 oscillation_harvest（震荡策略在强趋势/高波动被放行）与 donchian_breakout（区间/低波动被放行、UNKNOWN 未 fail-closed）。
+6. #405：`_apply_regime_hysteresis` 缺键默认值等于比较对象（`prev_regime = self._regime_confirmed.get(symbol, regime)`），`_regime_confirmed` 无可达写点、防抖从未生效；旧测试 TestHysteresisDeadCode405 钉死该 bug。
+
+二、r267 改动
+- 新增 `kernel/strategy_switch_matrix.py`（纯函数、无 I/O、无状态；放在 kernel 避免 services→risk 新包依赖）：
+  - 常量 LEGACY_SWITCH_STRATEGIES / EXTENDED_SWITCH_STRATEGIES / ALL_SWITCH_STRATEGIES / EMERGENCY_REGIMES。
+  - `canonical_regime` 别名归一（trend_up/bullish→trend_bullish 等）；`regime_fit(strategy, regime)` 策略×regime 适配度（未知返回 1.0；oscillation_harvest range_bound 1.25 vs trend 0.70；donchian_breakout breakout 1.25 vs range_bound 0.65；ema_trend trend 1.15 vs range_bound 0.75）。
+  - `extended_position_adjustments(regime, overall, subtype)`：unknown→1.0；emergency→max(0.15, overall×0.5/0.6/0.4)；trend→ema 1.2(强多头)/1.0、don 1.05、osc 0.65；breakout/breakdown→1.05/1.15/0.55；reversal→0.70/0.70/0.65；range→0.75/0.65/1.15。
+  - `extended_target_weights(regime, abs_trend, enabled)`：emergency 全 0/False；breakout/breakdown ema 0.10/don 0.20/osc 0；reversal 0.06/0.05/0；range（|trend|<0.10→0.05/0/0.20；<0.20→0.08/0.03/0.15；≥0.20→0.10/0.05/0.08）；trend（|trend|≥0.35→0.20/0.10/0，否则 0.12/0.05/0.03）；未启用策略强制 weight 0 / active False。
+- `services/market_regime_engine.py`：`get_position_adjustment()` 在 unknown 早退与正常分支合并 `extended_position_adjustments(...)`，旧键值保持不变。
+- `core/_agent_market.py`：新增 `_extended_switch_enabled()`（仅从 `_config.strategies[name].enabled` 为 True/"auto" 读取，无 config 返回空集以兼容旧测试/旧行为）；`_select_regime_target_weights` 对已启用新策略合并目标权重与 active 位；`_rebuild_strategy_active_global` 权重平均改为 union keys；修复 `_apply_regime_hysteresis`（#405：`_regime_confirmed` 首次播种、变更需持续 `_regime_hysteresis_sec` 默认 180s 才确认，emergency 立即确认并清 proposed）；更新 `is_spot_grid_regime_blocked` docstring（有意不读 `_regime_confirmed`，仍按引擎即时读数拦截）。
+- `core/_agent_signal_checks.py`：`_apply_emergency_recovery` 恢复窗口内对 trend/ema_trend/donchian_breakout/oscillation_harvest 统一置 False；`_check_per_symbol_active` 优先精确键判定（`_sn in sym_active and not sym_active[_sn]` → 拒绝），仅缺键时保留旧 grid/trend 子串回退；`_check_regime_compatibility`：UNKNOWN 下 oscillation 直接 fail-closed、donchian 与 grid/trend 同口径（仅 fused reversal/breakout/breakdown 放行）；正常分支 oscillation 在 STRONG_TREND_UP/DOWN 或 HIGH_VOLATILITY 拒绝；donchian 在 SIDEWAYS/LOW_VOLATILITY 拒绝，HIGH_VOLATILITY 且 fused 属 EMERGENCY_REGIMES 时无 `trend_emergency_allowance` 拒绝。
+- `risk/adaptive_controller.py`：`_calculate_regime_scores` 对 base_allocations 中存在的新策略按 `regime_fit` 赋分（clamp 0.1–1.0），旧策略 tilt 不动。
+- `core/capital_adaptive_allocator.py`：新增 `_focus_regime_provider` / `set_focus_regime_provider` / `_focus_regime_name`（provider 异常返回空串 fail-safe）；`_enabled_strategies` 追加配置启用的新策略，并在取得 canonical regime 且候选>1 时按 `(-regime_fit, 原序号)` 稳定排序。
+- `orchestration/scheduler/_config_builder.py`：接线 `self.capital_adaptive_allocator.set_focus_regime_provider(self.market_regime_engine.get_regime)`。
+- `tests/unit/test_r89_spot_grid_arbitration_391.py`：TestHysteresisDeadCode405 → TestHysteresisSeeded405，覆盖首次播种、窗口内不确认、到期确认、emergency 立即确认并清 proposed。
+
+三、测试与门禁
+- 新增 `tests/unit/test_r267_adaptive_switch_matrix.py` 13 例：矩阵排序/仓位调整/目标权重门控；regime 引擎新键且旧键不变；AdaptiveController 新策略得分；P32 仅启用时扩展与 legacy 兼容、commit/global 聚合保留新键、per-symbol active 精确键与 emergency recovery；oscillation/donchian 兼容性（含 UNKNOWN/HIGH_VOLATILITY）；聚焦按 range_bound/trend_bullish 排序、禁用排除、provider 异常回退。
+- 定向测试：test_r267 + test_r89 + test_auto_strategy_mode + test_market_regime_engine + test_adaptive_controller_regime_scores + test_r243 + test_r176 + test_r84 + test_r183 = **247 passed**（8.29s）；模块下沉 kernel 后复跑 192 passed（5.16s）。
+- 静态门禁：complexity PASS（616 文件 / 282356 LOC；基线显式刷新：+1 文件 +274 LOC，[B] 存量文件增长：capital_adaptive_allocator 772→814、_agent_market 448→488、_agent_signal_checks 651→674、adaptive_controller 1699→1705、market_regime_engine 1485→1491、_config_builder 1584→1585，理由＝新策略接入既有转换/风控/分配链路；转换矩阵本体已下沉 kernel 新文件）；architecture PASS（包21/环1，services→risk 新边已通过下沉 kernel 消除）；blocking_rest PASS（存量9）；dependency PASS（反向边0）；init_residue PASS（违规0）。
+- 提交 bd33abc（10 文件，+566/-36）。
+- 全量回归（`docs/ops/_r267_full_regression.txt`）：**9766 passed, 1 skipped, 0 failed, 80 warnings in 488.97s (0:08:08)**（tests/ 排除 capital_integration；含新增 13 例；0 红）。
+
+四、边界与观察项
+- 未改风控阈值/杠杆/仓位/密钥/DB/config.yaml；未重启（当前运行 pid=15512、boot commit c237d5d，重启须用户确认）；未 push。
+- 观察项：重启后 P32 日志中新策略目标权重/激活位、MarketRegimeEngine adjustment 新键、聚焦策略随 regime 切换（range_bound→oscillation_harvest / trend→ema_trend）、emergency recovery 窗口新策略关闭、`_regime_confirmed` 防抖生效；长期跟踪 ema_trend filter_stats 与 oscillation_harvest 首笔成交/exit_reason。

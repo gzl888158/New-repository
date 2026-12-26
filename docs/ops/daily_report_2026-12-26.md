@@ -81,3 +81,13 @@ ange_untested。
 - 配置：config.yaml `offensive_allocation` 新增 4 个冷启动键（enabled=true、scale=0.5、min_range_quality=0.5、min_evaluations=10）；oscillation_harvest 仍 enabled=true/leverage=2。
 - 验证：新增 22 例全过；定向 650 passed（r262 22 + oscillation 3 + r260 9 + orchestrator 616）；complexity PASS（611 文件/281068 LOC，基线显式刷新 +492）、architecture/blocking_rest/dependency/init_residue PASS；全量回归 8 failed / 9701 passed / 1 skipped / 577.01s（6 红＝回归期间台账引用未入库证据的临时态，文档入库后复跑 test_r49 转绿；2 红＝既有环境问题 test_223/test_r85）；新增 22 例全过。
 - 边界：未改风控/趋势过滤/质量阈值/杠杆/密钥/DB；未重启（须用户确认）；未 push。待观察：`strategy_activity` 字段、`adaptive_filter.mode` 是否切 relax_touch 及首笔 entry、range_bound 冷启动进攻补位、首笔 exit_reason。
+
+
+十三、r262 重启装载与观察期验证（09:39–09:47）
+- 重启前：09:39:38 health=ok/ready=true/paused=false/kill_switch=false，出口 IP 67.159.52.89（白名单 code=0，权益 253.06U），工作树干净（HEAD 0988ca4）。
+- 停栈：stop.py 停栈前在途单 0 笔，通知 6 进程全部退出，清理 app.lock/heartbeat/startup_status，8080 释放；独立复核相关 python=0、8080 无 LISTENING。
+- 启动：WMI Win32_Process.Create 启动 start.py（ReturnValue=0，launcher_pid=29268）；startup phase=running、main_ready/dashboard_ready=true、elapsed=10s。
+- 指纹与健康：boot commit=0988ca4、pid=24736、tree_clean=true、dirty_count=0；heartbeat pid=24736/status=running。health（09:41:54）status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、pause_source=none、kill_switch_enabled=false、risk_state_fresh=true/fresh（启动后约 90s 内为 pre_boot_snapshot 保护，09:41:45 新进程写出首份 risk_gate_status 后转 fresh）、risk_state_age≈8s、watchdog_phase=running。
+- 日志：Traceback=0、无 OKX 401/50110；ERROR/CRITICAL 均为已知噪音（#486 启动权益种子守卫 1 条、#129 豁免无持仓 13 symbol、order_executor leverage degraded 非阻塞 1 条、ML sklearn 告警）。oscillation_harvest 加载成功（81.8ms/#5/redis=True/4 标的/1H/enabled=True），prelaunch_allow 通过；过滤日志 higher_tf_trending（BTC/ETH/XRP）、not_range_bound（ARB）。
+- r262 实盘验证（AGI 周期 09:45:52，cycle=6962，status=ok，errors=[]）：`perception.strategy_activity` 已生成（oscillation_harvest：enabled=true、filter_total=20={higher_tf_trending:15, not_range_bound:5}、evaluation_samples=0、range_quality_avg=null、adaptive_filter.samples=0、in_contribution=false）；`range_bound.selected=oscillation_harvest`（score=0.40、冷启动=是、评估样本=0）；`decision.range_bound_selection` 已携带；当前 regime=trend_bullish 按设计不追加震荡理由；allocation plan 3 策略无异常。冷启动进攻待 regime 转 range_bound 触发；过滤自适应窗口从 0 累积，待 range_untested 样本≥20 且占比≥0.6 观察 relax_touch。
+- 边界：未改密钥/白名单/代理/风控/阈值/杠杆/DB；未 push。证据见 `docs/ops/_r262_restart_load.out`。

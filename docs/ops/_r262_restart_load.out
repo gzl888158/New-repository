@@ -1,0 +1,34 @@
+r262 重启装载与观察期验证
+窗口：2026-12-26 09:39–09:47（Asia/Shanghai）。基线 HEAD 0988ca4（含 r262 feat 36d3b80 + docs 0988ca4）。
+
+一、重启前检查
+- 09:39:38 health：status=ok / trading_engine=healthy / trading_ready=true / trading_paused=false / kill_switch=false / watchdog_phase=running / heartbeat_age=7s / risk_state_fresh=true。
+- 出口 IP：代理 67.159.52.89（scripts/check_ip.py 私有 API code=0，IP 白名单通过，账户权益 253.06 USDT）。
+- 工作树干净：HEAD 0988ca4。
+
+二、停栈
+- 09:39:48 stop.py：停栈前在途单普查 0 笔；通知 6 个进程退出并全部退出；清理 data/app.lock、heartbeat.json、startup_status.json；端口 8080 已释放。
+- 独立复核：okx_quant_trading 相关 python 进程 0；8080 无 LISTENING。
+
+三、启动与就绪
+- 启动：WMI Win32_Process.Create 脱离会话运行 start.py（ReturnValue=0，launcher_pid=29268）。
+- 就绪：startup phase=running、main_ready=true、dashboard_ready=true、elapsed=10s。
+- 指纹：boot commit=0988ca4、pid=24736、tree_clean=true、dirty_count=0、dirty_py=[]、config_dirty=[]；heartbeat start_time=09:40:11.486323、status=running。
+- health（09:41:54 起）：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、pause_source=none、kill_switch_enabled=false、risk_state_fresh=true、risk_state_reason=fresh、risk_state_age≈8s、watchdog_phase=running、heartbeat_age=2s。
+  - 说明：启动后约 90s 内 risk_gate_status.json 仍为上一进程快照，health 显示 pre_boot_snapshot/trading_ready=false（r236 保护机制，防止旧快照误报 ready）；09:41:45 新进程写出首份 risk_gate_status.json 后自动转 fresh/ready=true。
+
+四、日志核查（09:40–09:47）
+- Traceback=0；无 OKX 401/50110；ERROR/CRITICAL 均为已知噪音：#486 启动权益种子守卫 1 条（09:40:29，等首次真实同步）；#129 豁免无持仓放开 13 symbol（09:41:29，仅告警不自动处置）；order_executor leverage set degraded (non-blocking) ETH 1 条；ML sklearn 缺失告警 1 条。
+- 策略加载：oscillation_harvest 加载成功（81.8ms，#5，redis=True，标的 BTC/ETH/XRP/ARB，bar=1H，enabled=True）；prelaunch_allow 门禁通过（含 oscillation_harvest）。
+- 监控循环：09:40:45/09:41:56/09:42:00 起周期评估；过滤日志 higher_tf_trending（BTC/ETH/XRP）、not_range_bound（ARB）；尚无 range_untested（ARB 当前品种级 regime 非 range_bound）。
+
+五、r262 新代码实盘验证（AGI 周期 09:45:52，cycle=6962，status=ok，errors=[]）
+- perception.strategy_activity 已生成：oscillation_harvest enabled=true、range_bound=true、has_open_position=false、filter_stats={higher_tf_trending:15, not_range_bound:5}、filter_total=20、evaluation_samples=0、range_quality_avg=null、adaptive_filter={samples:0, window:200, min_samples:20, mode 默认 neutral}、in_contribution=false。
+- perception.strategy_activity.range_bound：selected=oscillation_harvest，reason=震荡策略选择 oscillation_harvest(score=0.40,冷启动=是,评估样本=0)；candidates 仅 1 个（oscillation_harvest，score=0.40，cold_start=true，enabled=true，range_quality_avg=null，evaluation_samples=0，adaptive_filter_mode=neutral）。
+- decision.range_bound_selection 已携带 selected/reason/candidates；当前 regime=trend_bullish（trending_up），按设计不追加震荡 regime 决策理由；rationale 2 条、allocation plan 3 策略，无异常。
+- 冷启动进攻：当前非 range_bound regime，未触发；待全局 regime 转 range_bound 且真实健康候选未占满时观察补位与 boost×0.5。
+- 过滤自适应：重启后窗口从 0 累积；当前评估样本 0（higher_tf_trending/not_range_bound 不计入窗口），mode=neutral；待 ARB 回到 range_bound 且 range_untested 样本≥20 且占比≥0.6 后观察 relax_touch（min_touch 2→1、邻近度 0.00225）。
+
+六、边界与后续
+- 未改密钥/白名单/代理配置/风控/阈值/杠杆/DB；未 push。
+- 待观察：AGI strategy_activity 随周期更新；adaptive_filter.mode 是否转 relax_touch 及是否产生 oscillation_harvest_entry；首笔成交 exit_reason；range_bound 进攻是否切至 oscillation_harvest 并出现 cold_start 补位。

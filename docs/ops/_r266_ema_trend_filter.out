@@ -1,0 +1,38 @@
+r266: ema_trend 信号过滤与最小盈利门槛排查/收紧
+窗口：2026-12-26 13:20–13:55（Asia/Shanghai）。基线 HEAD f0272ca。
+
+一、排查结论（数据证据）
+- 近48h 账单：ema_trend 30 fills，gross -0.427370 / fee -0.102412 / net -0.529782 USDT，为自动策略最大亏损源（自动策略合计 -0.585107，占比 90.5%）。
+- 近30天本地 trades：ema_trend 39 笔，多空严重分化：
+  - BTC long 12 笔 胜5 净 -0.58893；ETH long 10 笔 胜6 净 -0.04415；
+  - BTC short 8 笔 胜7 净 +0.40999；ETH short 9 笔 胜7 净 +0.39309；
+  - 按退出原因：stop_loss 7 笔 -1.08098；take_profit 5 笔 +0.76568；其余 profit_lock/recovered_close 等小额正贡献。
+- 近3天（12-24~12-26）BTC/ETH 多单在震荡中反复追入：12-24 23:12 long→23:48 stop；23:53 long→+0.055；00:18 long→02:17 stop；06:33 long→06:42 stop；09:58 long→13:23 微利；21:03 long→21:25 -0.0979；12-26 09:41 long→10:51 stop。
+- 根因 1（信号过滤过松）：`evaluate_ema_trend` 只要 `ema_fast > ema_slow` 即出 long/short（非仅交叉），confidence 固定 0.75/0.85 恒高于 min_signal_quality 0.55；无 ADX/DI 趋势强度与方向对齐、无 EMA 分离度门槛，止损后 60s 冷却即同向再入场。
+- 根因 2（最小盈利门槛过弱）：策略 `_profit_covers_fees` 仅比较「预期毛利 > 1.5×往返 taker 费」（约名义 0.15%），未扣滑点、未校验扣费后净收益率；Agent 层 `_MIN_PROFIT_TARGET_PCT` 对含 "trend" 的策略用固定 2% 目标 vs 0.4% 门槛，实际恒通过，未约束低波动/低盈亏比信号。
+
+二、r266 改动（只收紧入场，不放宽风控/杠杆/仓位）
+- 新增 `strategies/_ema_trend_filter.py`（纯函数、无 I/O、NaN/Inf fail-closed）：
+  1) `ema_signal_filter`：`require_fresh_cross` 仅接受新鲜金叉/死叉；`min_ema_spread_pct` 要求快慢 EMA 分离度≥阈值；`min_adx` + `require_di_alignment` 复用 `wilder_adx` 要求 ADX≥阈值且 +DI/-DI 与方向一致（ADX 数据不足 fail-open，与趋势相位 UNKNOWN 口径一致）。
+  2) `ema_profit_gate`：以实际 TP/SL 计算 gross_pct、cost_pct=2×(taker_fee+slip)、net_pct=gross-cost；要求 net_pct≥min_net_profit_pct、gross_pct≥cost×min_fee_coverage、且 TP/SL 盈亏比≥min_reward_risk；TP 缺失保持旧契约放行（由下游 `_validate_tp_sl` 拦截）。
+- `strategies/ema_trend_strategy.py`：`__init__` 读取 9 个新参数（代码默认不改变既有行为，生产收紧由 config.yaml 显式配置）；`_check_signals` 在置信度后接入信号过滤、在数量计算后以 `ema_profit_gate(..., stop_loss)` 替代旧 `_profit_covers_fees`；`_record_filter` 记录本地计数 + `ema_trend_filter_total{reason,symbol}` 指标；`get_health` 暴露 `ema_filter` 参数与 `filter_stats`；`_profit_covers_fees` 保留兼容签名（可选 stop_loss）委托纯函数。
+- `config.yaml`（strategies.ema_trend 新增）：
+  - `require_fresh_cross: true`
+  - `min_adx: 22.0`、`adx_period: 14`、`require_di_alignment: true`
+  - `min_ema_spread_pct: 0.0015`（0.15%）
+  - `min_net_profit_pct: 0.004`（扣费+滑点后净收益≥0.4%）
+  - `min_fee_coverage: 3.0`（毛利≥3×往返成本，成本按 2×(0.05%+0.05%)=0.2% 计）
+  - `slippage_pct: 0.0005`、`min_reward_risk: 1.25`（默认 TP/SL=2.8/2.0=1.4 通过）
+  - 未改 `enabled=true / leverage=1 / max_position_usdt=3 / max_stop_loss_pct=0.02 / atr_tp_mult=2.8 / min_signal_quality=0.55`。
+
+三、测试与门禁
+- 新增 `tests/unit/test_r266_ema_trend_filters.py` 12 例：新鲜交叉/EMA 分离度/低 ADX/DI 错配/ADX 缺失 fail-open；净收益率不足/手续费覆盖不足/盈亏比不足/空单/NaN/TP 缺失；策略层 no_fresh_cross 拒绝、低净收益拒绝、质量信号通过、config.yaml 参数生效且杠杆/仓位未放宽。
+- 定向测试：`test_r266_ema_trend_filters.py + test_r126_trend_phase_gate.py + test_small_account_growth_gate.py + test_r191_no_trade_root_causes.py` = **73 passed**（5.48s）。
+- 静态门禁：complexity PASS（615 文件 / 282082 LOC，基线显式刷新 +1 文件 +260 LOC；[B] 原 184→256 行经 --update 显式接受）；architecture PASS（包21/环1）；blocking_rest PASS（存量9）；dependency PASS（反向边0）；init_residue PASS（违规0）。
+- 配置加载校验：`load_config()` 成功，EmaTrendStrategy 初始化后 `get_health().ema_filter` 显示 9 项收紧参数生效，杠杆/仓位未变。
+- 提交 9ec5c3f（5 文件，+514/-18）。
+- 全量回归（`docs/ops/_r266_full_regression.txt`）：**9753 passed, 1 skipped, 0 failed, 80 warnings in 482.70s (0:08:02)**（tests/ 排除 capital_integration；含新增 12 例；0 红）。
+
+四、边界与观察项
+- 只收紧 ema_trend 入场，不改风控/杠杆/仓位/密钥/DB；未重启（须用户确认）；未 push。
+- 重启后观察：`ema_trend` 日志中 r266 拒绝原因分布（no_fresh_cross/low_adx/weak_ema_spread/di_mismatch/net_profit_below_min/fee_coverage_insufficient/reward_risk_below_min）、`get_health().filter_stats`、成交频率与首笔净盈亏；若过严导致长期零信号，再基于实测分布微调 min_adx/min_ema_spread_pct（只做参数调整，不回退门槛）。

@@ -153,3 +153,10 @@ ange_untested。
 - 异常：12-24 四次 L0 自动上锁（risk_margin UNKNOWN，代理/API 不可达）合计约 1h13m；12-25 15:36→16:54 L0 上锁约 1h18m（risk_correlation=1.0 单标的误触发，16:54 r204 修复后解除）；框架外持仓告警 2 次（CRML 192、BTC 0.04）；近48h 本地订单 98 笔（filled 49 / rejected 46 / orphan cancelled 3），拒单率 46.9%（trend 37、ema_trend 8、profit_lock 1）。
 - 当前：权益 253.19、可用 250.56、占用 2.61；持仓 SUI grid 多单 9 手（0.5826，浮盈约 -0.009）；kill_switch=false、is_paused=false。
 - 建议：复核 ema_trend 信号与最小盈利门槛（自动最大亏损源）、明确外部交易归属并隔离其对风控指标干扰、排查 46 笔拒单与代理 UNKNOWN 上锁、坚持自动/手动账单隔离归因。未改代码/配置/密钥/DB，未重启，未 push。证据见 `docs/ops/_r265_bill_analysis_20261226.out`。
+
+
+二十一、ema_trend 信号过滤与最小盈利门槛收紧（r266，13:20–13:55）
+- 排查：近48h 账单 ema_trend 30 fills 净 **-0.529782**（gross -0.427370 / fee -0.102412），占自动策略亏损 90.5%；近30天 39 笔中 BTC/ETH 多单净 -0.589/-0.044，空单 +0.410/+0.393；stop_loss 7 笔 -1.081，take_profit 5 笔 +0.766。根因：①`evaluate_ema_trend` 只要 EMA 快线>慢线即出信号（confidence 固定 0.75/0.85），无 ADX/DI、无 EMA 分离度、无新鲜交叉要求，止损后 60s 即同向追单；②`_profit_covers_fees` 仅要求毛利 >1.5×往返费（≈0.15%），未扣滑点、未校验净收益率与盈亏比，Agent 层 2% 固定目标门也恒通过。
+- 改动（只收紧入场）：新增 `strategies/_ema_trend_filter.py`（`ema_signal_filter`：新鲜交叉/EMA 分离度/ADX≥22+DI 方向对齐，ADX 不足 fail-open；`ema_profit_gate`：按实际 TP/SL 扣 2×(taker 0.05%+滑点 0.05%) 后要求净收益≥0.4%、毛利≥3×成本、盈亏比≥1.25）；`strategies/ema_trend_strategy.py` 接入两门并记录 `filter_stats`/`ema_trend_filter_total` 指标、`get_health().ema_filter` 暴露参数；`config.yaml` 新增 9 项（require_fresh_cross=true、min_adx=22、min_ema_spread_pct=0.0015、min_net_profit_pct=0.004、min_fee_coverage=3.0、slippage_pct=0.0005、min_reward_risk=1.25、adx_period=14、require_di_alignment=true）。杠杆1/仓位3U/止损2%/TP2.8×ATR/质量门0.55 均未变。
+- 验证：新增 `tests/unit/test_r266_ema_trend_filters.py` 12 例，定向 73 passed；complexity PASS（615 文件/282082 LOC，基线显式刷新 +1 文件 +260 LOC）、architecture/blocking_rest/dependency/init_residue PASS；load_config + EmaTrendStrategy 初始化确认 9 项生效；提交 9ec5c3f；全量回归 **9753 passed, 1 skipped, 0 failed in 482.70s**（含新增 12 例，0 红，证据 `docs/ops/_r266_full_regression.txt`）。
+- 边界：未改风控/杠杆/仓位/密钥/DB，未重启（须确认），未 push；重启后观察 filter_stats 分布、成交频率与首笔净盈亏。证据见 `docs/ops/_r266_ema_trend_filter.out`。

@@ -64,3 +64,13 @@
 - 策略活动：oscillation_harvest 已进入监控循环，4 标的过滤日志：BTC/ETH/XRP higher_tf_trending、ARB 
 ange_untested（无信号属正常过滤）；日志 Traceback=0，错误为已知噪音（单次 TimeoutError、#129 豁免告警）。
 - 未改密钥/白名单/代理配置/阈值/参数/DB，未 push。
+
+
+十一、r261 观察期数据（重启后 08:14–09:09，用户指定观察项）
+- 装载确认：boot 12a6f66（r261 enabled=true + leverage=2，含 r260），pid=20884，health 09:09:22 ok/ready=true/paused=false/kill_switch=false；出口 IP 稳定 67.159.52.89。
+- 策略加载与监控循环：oscillation_harvest 加载成功（129.6ms、#5、redis 状态持久化、标的 BTC/ETH/XRP/ARB、1H、enabled=True）；启动以来策略日志 622 行，4 标的按 60s 循环评估。
+- 过滤分布（08:14:50–09:09）：higher_tf_trending 144、
+ange_untested 48、low_range_quality 0、oscillation_harvest_entry 0。说明：higher_tf_trending 在 _check_signals 中先于 _evaluate 执行，BTC/ETH/XRP 被高周期趋势过滤未进入区间质量门；ARB 通过 range_quality≥0.45 门后因边界触及不足返回 
+ange_untested。
+- 首笔成交 exit_reason：暂无 oscillation_harvest 成交（trade_records 查询 0 条），exit_reason 待首笔触发后观察；当前唯一 open 持仓为 XRP grid 空单（02:27 开，margin≈2.85、leverage=2）。
+- AGI range_bound 进攻切换：09:06:47 AGI 周期 regime=trend_bullish、equity=253.28（已修正）、allocation plan 3 策略（ema_trend/grid/trend），未触发 range_bound 进攻，故尚未切换至 oscillation_harvest；待全局 regime 转为 range_bound 后观察 AGI 是否选中 oscillation_harvest 及其资金分配。

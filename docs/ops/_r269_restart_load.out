@@ -1,0 +1,27 @@
+r269 重启装载记录（2026-12-26 20:55–21:00，用户确认后执行）
+基线 HEAD 60c77b8（含 1205a41 feat r269）；按 production-restart 技能执行 stop.py → 独立复核 → WMI 启动 → 就绪/健康/日志验证。
+
+一、停栈
+- `stop.py`（20:55:50）：停栈前在途单普查 0 笔（干净）；通知 6 个进程退出并全部已退出；清理 data/app.lock、data/heartbeat.json、data/startup_status.json；端口 8080 已释放；退出码 0。
+- 独立复核：Win32_Process 匹配 okx_quant_trading 的 python.exe = 0（CONFIRMED: zero）；netstat :8080 无 LISTENING。
+
+二、启动与就绪
+- 用 WMI `Win32_Process.Create` 启动 `.venv\Scripts\python.exe start.py`（CurrentDirectory=仓库根，20:56:10）：ReturnValue=0，ProcessId=5528（launcher_pid=6744、parent_pid=5528）。
+- `data/startup_status.json`：phase=running、main_ready=true、dashboard_ready=true、startup_elapsed_seconds=10s、dirty_tree.clean=true。
+- boot_fingerprint：commit=60c77b8、role=engine、pid=20136、recorded_at=2026-12-26T20:56:14、python=3.12.4、tree_clean=true、dirty_count=0、config_dirty=[]。
+- 项目 python.exe 进程 6 个（start.py 壳+真实、watchdog、main 壳+真实、dashboard_api，正常结构）；data/app.lock=20136。
+
+三、健康实测
+- 启动初期（20:56:27、20:57:59）risk_gate_status.json 仍为停栈前快照，health 按 r236 保护显示 status=degraded / trading_ready=false / risk_state_fresh=false / risk_state_reason=pre_boot_snapshot（非故障）；20:59:21 新进程写出首份 risk_gate_status.json 后转 fresh。
+- 20:59:30 复测 HTTP 200：**status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、pause_source=none、kill_switch_enabled=false、risk_state_fresh=true（age=8.82s）、watchdog_phase=running、heartbeat_age=4s**。
+- heartbeat.json：pid=20136、start_time=20:56:15、last_update=20:59:25、uptime=190.5s、thread_count=21、status=running。
+
+四、日志与新代码实盘验证（20:56 起）
+- 重启窗口 Traceback **0**；改动模块（strategy_switch_matrix / adaptive_controller / capital_adaptive_allocator / _agent_market / _agent_signal_checks / market_regime_engine / intelligent_agent）相关 ERROR/CRITICAL **0**。
+- ERROR/CRITICAL 聚合（跨 trading/error 日志去重前 27 条）：均为已知噪音类别——kernel.manual_override_liveness 豁免无持仓 symbol（26）、core.okx_client 公网 WS/订阅抖动（4+2）、#486 启动权益未可信及账户风险检查（risk.global_risk 2、position_manager sync/check 2+2）、orchestration.scheduler._override_liveness published_symbols（2）。
+- 新策略权重实盘生效：20:57:00 起 `DynamicAllocator synced` / `Allocation shift applied` 含五策略权重（启动首拍 ema_trend≈0.446、donchian≈0.318、oscillation≈0.237，随后 20:57:37 同步为 grid=0.4242、trend=0.1818、ema_trend=0.1511、donchian=0.1349、oscillation≈0.108）；20:57:30 P32 目标权重日志正常输出（BTC/SUI GRID+SCALP，ETH/XRP GRID-BUZZY 且带 momentum/trend_factor，ARB GRID mode），r268/r269 萌芽参数与平滑路径已装载。
+- 当前运行引擎 boot commit=60c77b8、pid=20136。
+
+五、边界与观察项
+- 本次仅重启装载，未改密钥/白名单/代理/风控阈值/杠杆/DB；未 push。
+- 观察期关注：r269 P32 新策略权重淡入/淡出过渡（尤其 emergency 后恢复）、初始全局 active 视图含启用新策略且为 False；聚焦策略随 regime 确认滞后 180s 才翻转、紧急进出即时、陈旧/低置信数据不打回默认序；继续跟踪 ema_trend filter_stats 与 oscillation_harvest 首笔成交/exit_reason。

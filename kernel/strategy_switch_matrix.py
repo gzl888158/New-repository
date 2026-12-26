@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Iterable, Optional
 
 LEGACY_SWITCH_STRATEGIES = ("grid", "trend", "scalping", "arbitrage")
@@ -114,10 +115,26 @@ def extended_position_adjustments(
 
 def extended_target_weights(
     regime: Any, abs_trend: float = 0.0, enabled: Optional[Iterable[str]] = None,
+    momentum: float = 0.0, trend_factor: Optional[float] = None,
 ) -> Dict[str, Dict[str, Any]]:
-    """P32 新策略目标权重/激活位（未启用的策略权重 0、active False）。"""
+    """P32 新策略目标权重/激活位（未启用的策略权重 0、active False）。
+
+    r268: range_bound 下接入「趋势萌芽 bypass」（与 legacy GRID-BUZZY 同口径）：
+    传入 trend_factor 且 |momentum|>0.20 或 trend_factor>-0.05 时，提高 ema_trend/donchian
+    权重并降低 oscillation_harvest，避免区间标签下已萌芽趋势仍由震荡策略主导；
+    trend_factor 缺省 None＝不启用 bypass（兼容旧调用）。
+    """
     r = canonical_regime(regime)
     enabled_set = {str(s).strip().lower() for s in (enabled or ())}
+    sprout = False
+    if trend_factor is not None:
+        try:
+            mom_val = float(momentum)
+            tf_val = float(trend_factor)
+            if math.isfinite(mom_val) and math.isfinite(tf_val):
+                sprout = abs(mom_val) > 0.20 or tf_val > -0.05
+        except (TypeError, ValueError):
+            sprout = False
     if r in EMERGENCY_REGIMES:
         weights = {"ema_trend": 0.0, "donchian_breakout": 0.0, "oscillation_harvest": 0.0}
         active = {"ema_trend": False, "donchian_breakout": False, "oscillation_harvest": False}
@@ -130,13 +147,23 @@ def extended_target_weights(
     elif r == "range_bound":
         at = abs(float(abs_trend or 0.0))
         if at < 0.10:
-            weights = {"ema_trend": 0.05, "donchian_breakout": 0.0, "oscillation_harvest": 0.20}
-            active = {"ema_trend": True, "donchian_breakout": False, "oscillation_harvest": True}
+            if sprout:
+                weights = {"ema_trend": 0.14, "donchian_breakout": 0.05, "oscillation_harvest": 0.06}
+                active = {"ema_trend": True, "donchian_breakout": True, "oscillation_harvest": True}
+            else:
+                weights = {"ema_trend": 0.05, "donchian_breakout": 0.0, "oscillation_harvest": 0.20}
+                active = {"ema_trend": True, "donchian_breakout": False, "oscillation_harvest": True}
         elif at < 0.20:
-            weights = {"ema_trend": 0.08, "donchian_breakout": 0.03, "oscillation_harvest": 0.15}
+            if sprout:
+                weights = {"ema_trend": 0.12, "donchian_breakout": 0.05, "oscillation_harvest": 0.05}
+            else:
+                weights = {"ema_trend": 0.08, "donchian_breakout": 0.03, "oscillation_harvest": 0.15}
             active = {"ema_trend": True, "donchian_breakout": True, "oscillation_harvest": True}
         else:
-            weights = {"ema_trend": 0.10, "donchian_breakout": 0.05, "oscillation_harvest": 0.08}
+            if sprout:
+                weights = {"ema_trend": 0.12, "donchian_breakout": 0.08, "oscillation_harvest": 0.04}
+            else:
+                weights = {"ema_trend": 0.10, "donchian_breakout": 0.05, "oscillation_harvest": 0.08}
             active = {"ema_trend": True, "donchian_breakout": True, "oscillation_harvest": True}
     elif r in ("trend_bullish", "trend_bearish"):
         at = abs(float(abs_trend or 0.0))

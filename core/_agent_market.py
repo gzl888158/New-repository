@@ -19,6 +19,7 @@ from core._agent_shared import (
 from core._regime_twin import twin_breakout_evidence
 from core._agent_market_regime import fused_regime_data
 from kernel.strategy_switch_matrix import (
+    EMERGENCY_REGIMES,
     EXTENDED_SWITCH_STRATEGIES,
     extended_target_weights,
 )
@@ -148,6 +149,21 @@ class AgentMarketMixin:
         # deep2: 紧急 regime 绕过冷却——提前获取 fused 检测极端状态
         fused = self._get_fused_regime_data(symbol)
         is_emergency = fused is not None and fused.get("regime_str", "") in self._EMERGENCY_REGIMES
+        regime_str = ""
+        abs_trend = 0.0
+        confidence = 0.0
+
+        if fused is not None:
+            regime_str = fused["regime_str"]
+            abs_trend = abs(fused["trend_strength"])
+            # #21: regime 置信度门控——低置信度不切换策略权重（防噪声跳变）
+            confidence = fused.get("confidence", 0.0)
+            if confidence < getattr(self, "_confidence_gate", 0.5) and regime_str not in ("extreme_volatility", "funding_crush", "liquidity_crisis"):
+                logger.debug(f"P32: Strategy switch skipped for {symbol} (confidence={confidence:.2f}<{getattr(self, '_confidence_gate', 0.5):.2f})")
+                return _normalize_weights(dict(self._strategy_weights))
+            # r268: 冷却期内仍推进 regime 滞后观察（只更新确认状态、不写权重），
+            # 冷却结束即可按已确认 regime 切换，避免转换延迟被 cooldown + hysteresis 串联放大。
+            regime_str = self._apply_regime_hysteresis(symbol, regime_str, is_emergency)
 
         # per-symbol 冷却，避免多 symbol 互相阻塞；紧急 regime 绕过
         last = self._last_strategy_switch_by_symbol.get(symbol, datetime.min)
@@ -162,16 +178,6 @@ class AgentMarketMixin:
         active = {"grid": True, "trend": True, "scalping": True, "arbitrage": True}
 
         if fused is not None:  # 多因子 regime 驱动（复用已获取的 fused）
-            regime_str = fused["regime_str"]
-            abs_trend = abs(fused["trend_strength"])
-
-            # #21: regime 置信度门控——低置信度不切换策略权重（防噪声跳变）
-            confidence = fused.get("confidence", 0.0)
-            if confidence < getattr(self, "_confidence_gate", 0.5) and regime_str not in ("extreme_volatility", "funding_crush", "liquidity_crisis"):
-                logger.debug(f"P32: Strategy switch skipped for {symbol} (confidence={confidence:.2f}<{getattr(self, '_confidence_gate', 0.5):.2f})")
-                return _normalize_weights(dict(self._strategy_weights))
-
-            regime_str = self._apply_regime_hysteresis(symbol, regime_str, is_emergency)
             target = self._select_regime_target_weights(symbol, regime_str, abs_trend, fused, active)
 
             self._apply_emergency_recovery(symbol, now, is_emergency, active)
@@ -267,6 +273,19 @@ class AgentMarketMixin:
                 _regime_proposed.pop(symbol, None)
                 _regime_proposed_since.pop(symbol, None)
                 return regime_str
+            if prev_regime in EMERGENCY_REGIMES and regime_str not in EMERGENCY_REGIMES:
+                # r268: 离开紧急 regime 立即确认（进入紧急已即时确认；恢复期由 60s 恢复窗口保护），
+                # 避免滞回把 emergency 目标权重（grid/trend 停用）再保持 180s。
+                _regime_confirmed[symbol] = regime_str
+                _regime_proposed.pop(symbol, None)
+                _regime_proposed_since.pop(symbol, None)
+                if hasattr(self, '_regime_confirmed'):
+                    self._regime_confirmed = _regime_confirmed
+                if hasattr(self, '_regime_proposed'):
+                    self._regime_proposed = _regime_proposed
+                    self._regime_proposed_since = _regime_proposed_since
+                logger.info(f"AGI-Enh3: Regime emergency exit confirmed for {symbol}: {prev_regime} -> {regime_str}")
+                return regime_str
             if regime_str != prev_regime:
                 # 新 regime 不同于已确认的——记录提议时间
                 if _regime_proposed.get(symbol) != regime_str:
@@ -305,7 +324,8 @@ class AgentMarketMixin:
             target = {"grid": 0.10, "trend": 0.05, "scalping": 0.70, "arbitrage": 0.15}
             active["grid"] = False
             active["trend"] = False
-            self._emergency_exit_time_by_symbol.pop(symbol, None)  # deep5: 进入紧急，清除退出计时
+            # r268: 退出计时统一由 _apply_emergency_recovery(is_emergency=True) 清理，
+            # 避免滞回保持 emergency 的周期里每拍 pop 重置 60s 恢复窗口。
             self._log_emergency_switch(symbol, regime_str)  # deep3: CRITICAL 提示人工介入
         elif regime_str in ("breakout", "breakdown", "reversal"):
             # 突破/破位/反转：均值回归（网格/剥头皮）显式停用（对齐 RegimeGate BREAKOUT_REGIMES）
@@ -338,7 +358,13 @@ class AgentMarketMixin:
         # r267: 新策略（ema_trend/oscillation_harvest/donchian_breakout）纳入目标权重/激活位
         enabled_ext = self._extended_switch_enabled()
         if enabled_ext:
-            ext = extended_target_weights(regime_str, abs_trend, enabled_ext)
+            # r268: 传入 momentum/trend_strength，与 legacy GRID-BUZZY 同口径做趋势萌芽 bypass
+            momentum = abs(float(fused.get("momentum", 0.0) or 0.0)) if fused else 0.0
+            trend_factor = float(fused.get("trend_strength", -1.0) or -1.0) if fused else -1.0
+            ext = extended_target_weights(
+                regime_str, abs_trend, enabled_ext,
+                momentum=momentum, trend_factor=trend_factor,
+            )
             target.update({k: v for k, v in ext["weights"].items() if v > 0})
             active.update(ext["active"])
         return target

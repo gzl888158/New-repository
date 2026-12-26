@@ -139,6 +139,9 @@ class CapitalAdaptiveAllocator:
         self._regime_provider = None
         # r267: 全局 regime provider——用于 AUTO 聚焦策略按统一适配矩阵排序（未注入保持旧优先序）
         self._focus_regime_provider = None
+        # r268: 低置信/陈旧 regime 不重排聚焦；regime 变化时使焦点缓存立即失效
+        self._focus_regime_min_confidence = _f(cfg.get("focus_regime_min_confidence"), 0.5)
+        self._last_focus_regime = ""
         self._unproductive_regime_conf_threshold = _f(cfg.get("focus_unproductive_regime_conf_threshold"), 0.6)
         self._unproductive_low_conf_ratio = _f(cfg.get("focus_unproductive_low_conf_ratio"), 0.4)
         # 缓存：聚焦标的/策略按需懒计算；黑名单有 2h/6h/24h 到期，TTL 后必须重算
@@ -239,7 +242,9 @@ class CapitalAdaptiveAllocator:
         return result
 
     def _focus_regime_name(self) -> str:
-        """r267: 读取全局 regime 名称；provider 缺失/异常返回空串（保持原优先序，fail-safe）。"""
+        """r267: 读取全局 regime 名称；provider 缺失/异常返回空串（保持原优先序，fail-safe）。
+        r268: data_stale=True 或置信度低于阈值时不重排（返回空串）；regime 变化时清焦点缓存。
+        """
         provider = self._focus_regime_provider
         if provider is None:
             return ""
@@ -249,10 +254,23 @@ class CapitalAdaptiveAllocator:
             logger.debug(f"Focus regime provider failed: {e}")
             return ""
         if isinstance(raw, dict):
+            if raw.get("data_stale") is True:
+                return ""
+            conf_raw = raw.get("confidence")
+            if conf_raw is not None:
+                conf = _f(conf_raw, -1.0)
+                if conf < 0 or conf < self._focus_regime_min_confidence:
+                    return ""
             raw = raw.get("regime")
         if not raw:
             return ""
-        return canonical_regime(raw)
+        name = canonical_regime(raw)
+        if name in ("", "unknown"):
+            return ""
+        if name != self._last_focus_regime:
+            self._last_focus_regime = name
+            self._cached_focus = None
+        return name
 
     def _configured_symbols(self):
         currencies = self.config.get("currencies", {}) or {}
@@ -513,6 +531,7 @@ class CapitalAdaptiveAllocator:
     def set_focus_regime_provider(self, provider) -> None:
         """r267: 注入全局 regime 查询（用于 AUTO 聚焦策略按 regime 适配度排序）。"""
         self._focus_regime_provider = provider
+        self._last_focus_regime = ""
         self._cached_focus = None
 
     def _symbol_regime_confidence(self, symbol: str) -> Optional[float]:
@@ -651,8 +670,11 @@ class CapitalAdaptiveAllocator:
         return picked
 
     def get_focus(self) -> Tuple[str, str]:
-        """返回 (focused_strategy, focused_symbol)，TTL 内缓存（黑名单到期后可自动恢复）。"""
+        """返回 (focused_strategy, focused_symbol)，TTL 内缓存（黑名单到期后可自动恢复）。
+        r268: 每次先探测 regime 变化（变化时 _focus_regime_name 会清缓存），不等 TTL 过期。
+        """
         now = time.monotonic()
+        self._focus_regime_name()
         if self._cached_focus is None or (now - self._cached_focus_at) > self._focus_cache_ttl:
             self._cached_focus = (self.get_focused_strategy(), self.get_focused_symbol())
             self._cached_focus_at = now

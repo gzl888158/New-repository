@@ -121,14 +121,26 @@ class TestP32ExtendedVocabulary:
     def test_target_weights_include_enabled_extended_only_with_config(self):
         agent = self._agent(with_config=True)
         active = {"grid": True, "trend": True, "scalping": True, "arbitrage": True}
+        # r268: trend_strength=0.05 触发趋势萌芽 bypass（与 legacy GRID-BUZZY 同口径），
+        # 新策略偏向 ema_trend/donchian、降低 oscillation_harvest。
         target = agent._select_regime_target_weights(
             "BTC-USDT-SWAP", "range_bound", 0.05, {"trend_strength": 0.05}, active)
         assert target["grid"] == pytest.approx(0.40)
-        assert target["oscillation_harvest"] == pytest.approx(0.20)
-        assert target["ema_trend"] == pytest.approx(0.05)
-        assert "donchian_breakout" not in target
+        assert target["oscillation_harvest"] == pytest.approx(0.06)
+        assert target["ema_trend"] == pytest.approx(0.14)
+        assert target["donchian_breakout"] == pytest.approx(0.05)
         assert active["oscillation_harvest"] is True
-        assert active["donchian_breakout"] is False
+        assert active["donchian_breakout"] is True
+
+        # 无萌芽（trend_strength=-0.30、momentum=0）→ 震荡策略主导、donchian 不激活
+        calm_active = {"grid": True, "trend": True, "scalping": True, "arbitrage": True}
+        calm_target = agent._select_regime_target_weights(
+            "BTC-USDT-SWAP", "range_bound", 0.05,
+            {"trend_strength": -0.30, "momentum": 0.0}, calm_active)
+        assert calm_target["oscillation_harvest"] == pytest.approx(0.20)
+        assert calm_target["ema_trend"] == pytest.approx(0.05)
+        assert "donchian_breakout" not in calm_target
+        assert calm_active["donchian_breakout"] is False
 
         legacy = self._agent(with_config=False)
         legacy_active = {"grid": True, "trend": True, "scalping": True, "arbitrage": True}

@@ -18,6 +18,10 @@ from core._agent_shared import (
 )
 from core._regime_twin import twin_breakout_evidence
 from core._agent_market_regime import fused_regime_data
+from kernel.strategy_switch_matrix import (
+    EXTENDED_SWITCH_STRATEGIES,
+    extended_target_weights,
+)
 
 
 class AgentMarketMixin:
@@ -227,14 +231,42 @@ class AgentMarketMixin:
         self._commit_strategy_weights(symbol, now, weights, active)
         return self._strategy_weights_by_symbol[symbol]
 
+    def _extended_switch_enabled(self) -> set:
+        """r267: 读取配置中启用的新策略（无 config 时返回空集，保持旧测试/旧行为）。"""
+        cfg = getattr(self, "_config", None) or {}
+        strategies = cfg.get("strategies", {}) if isinstance(cfg, dict) else {}
+        enabled = set()
+        for name in EXTENDED_SWITCH_STRATEGIES:
+            sec = (strategies.get(name) or {}) if isinstance(strategies, dict) else {}
+            flag = sec.get("enabled", False) if isinstance(sec, dict) else False
+            if flag is True or str(flag).lower() == "auto":
+                enabled.add(name)
+        return enabled
+
     def _apply_regime_hysteresis(self, symbol: str, regime_str: str, is_emergency: bool) -> str:
         # AGI-Enh3: Regime 滞后稳定器——新 regime 需持续 3 分钟才确认切换，紧急 regime 绕过
+        # r267(#405 修复): 首次见到 symbol 时播种已确认 regime；紧急状态同步确认并清提议，
+        # 避免缺键默认值等于比较对象导致防抖永不生效。
+        _regime_confirmed = getattr(self, '_regime_confirmed', None)
+        if _regime_confirmed is None:
+            _regime_confirmed = {}
+            if hasattr(self, '_regime_confirmed'):
+                self._regime_confirmed = _regime_confirmed
+        _regime_proposed = getattr(self, '_regime_proposed', None) or {}
+        _regime_proposed_since = getattr(self, '_regime_proposed_since', None) or {}
+        if is_emergency:
+            _regime_confirmed[symbol] = regime_str
+            _regime_proposed.pop(symbol, None)
+            _regime_proposed_since.pop(symbol, None)
+            return regime_str
         if not is_emergency:
-            _regime_confirmed = getattr(self, '_regime_confirmed', None) or {}
-            _regime_proposed = getattr(self, '_regime_proposed', None) or {}
-            _regime_proposed_since = getattr(self, '_regime_proposed_since', None) or {}
             _hysteresis_sec = getattr(self, '_regime_hysteresis_sec', 180)
-            prev_regime = _regime_confirmed.get(symbol, regime_str)
+            prev_regime = _regime_confirmed.get(symbol)
+            if prev_regime is None:
+                _regime_confirmed[symbol] = regime_str
+                _regime_proposed.pop(symbol, None)
+                _regime_proposed_since.pop(symbol, None)
+                return regime_str
             if regime_str != prev_regime:
                 # 新 regime 不同于已确认的——记录提议时间
                 if _regime_proposed.get(symbol) != regime_str:
@@ -303,6 +335,12 @@ class AgentMarketMixin:
             # 温和震荡：网格 + 剥头皮均衡
             target = {"grid": 0.40, "trend": 0.10, "scalping": 0.35, "arbitrage": 0.15}
             logger.info(f"P32: Strategy switch -> GRID+SCALP for {symbol} (|trend|={abs_trend:.2f})")
+        # r267: 新策略（ema_trend/oscillation_harvest/donchian_breakout）纳入目标权重/激活位
+        enabled_ext = self._extended_switch_enabled()
+        if enabled_ext:
+            ext = extended_target_weights(regime_str, abs_trend, enabled_ext)
+            target.update({k: v for k, v in ext["weights"].items() if v > 0})
+            active.update(ext["active"])
         return target
 
     def _commit_strategy_weights(self, symbol: str, now, weights, active) -> None:
@@ -330,7 +368,9 @@ class AgentMarketMixin:
             )
         # 全局权重取所有启用 symbol 的均值（粗略聚合，仅用于监控/日志）
         if self._strategy_weights_by_symbol:
-            keys = ("grid", "trend", "scalping", "arbitrage")
+            keys = set(self._strategy_weights.keys())
+            for sw in self._strategy_weights_by_symbol.values():
+                keys.update(sw.keys())
             n = len(self._strategy_weights_by_symbol)
             for k in keys:
                 total = sum(sw.get(k, 0.0) for sw in self._strategy_weights_by_symbol.values())
@@ -342,9 +382,9 @@ class AgentMarketMixin:
 
         尺子＝agent 已注入的 `MarketRegimeEngine`，回退链：币种级读数须 `symbol_specific and not data_stale`
         才算该币的证据；现货对无读数时先查同名 `-SWAP` 孪生（#410／#406，只加拦截），仍无才退全局；
-        词表与归一化取自同模块 `BREAKOUT_REGIMES`／`REGIME_ALIASES`＝一把尺。**不读 `_regime_confirmed`**：
-        `_apply_regime_hysteresis:293` 的缺键默认值就是拿来比较的对象本身 ⇒ 该 dict 无可达写点（#405），
-        读它即本闸恒假。任何一环异常一律 False＝改动前行为。
+        词表与归一化取自同模块 `BREAKOUT_REGIMES`／`REGIME_ALIASES`＝一把尺。**有意不读 `_regime_confirmed`**：
+        r267 已修复 #405 的滞后播种，但该 dict 仍带 180s 确认延迟，本闸按引擎即时读数拦截（只加拦截）；
+        任何一环异常一律 False＝改动前行为。
         """
         try:
             from services.regime_gate import BREAKOUT_REGIMES, REGIME_ALIASES

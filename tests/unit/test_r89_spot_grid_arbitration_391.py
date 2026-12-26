@@ -248,11 +248,10 @@ class TestRegimeBlockPredicate:
         assert agent.is_spot_grid_regime_blocked("SUI-USDT-SWAP") is False
 
 
-class TestHysteresisDeadCode405:
-    def test_hysteresis_never_confirms_so_gate_must_not_depend_on_it(self, monkeypatch):
-        """按现状钉死 #405：即使新 regime 持续超过 180 s，`_regime_confirmed` 也不会被写入，
-        `_apply_regime_hysteresis` 直接把即时读数原样返回（防抖从未生效）。
-        真去修 #405 时本测试转红 ⇒ 逼改动者同步复核 A案的数据源与 grid/trend 切换时序。"""
+class TestHysteresisSeeded405:
+    def test_hysteresis_confirms_after_window(self, monkeypatch):
+        """r267 修复 #405：首次见到 symbol 播种已确认 regime，新 regime 需持续满 180s 才确认；
+        紧急 regime 立即确认并清理提议。A案谓词仍只读引擎即时读数，不受滞后影响。"""
         from core import _agent_market as mod
 
         clock = {"t": 1000.0}
@@ -264,9 +263,19 @@ class TestHysteresisDeadCode405:
         monkeypatch.setattr(mod, "time", _T())
         agent = _agent(_Engine({"SUI-USDT-SWAP": "range_bound"}))
         assert agent._apply_regime_hysteresis("SUI-USDT-SWAP", "range_bound", False) == "range_bound"
+        assert agent._regime_confirmed["SUI-USDT-SWAP"] == "range_bound"
+
+        clock["t"] += 10.0
+        assert agent._apply_regime_hysteresis("SUI-USDT-SWAP", "breakout", False) == "range_bound"
+        assert agent._regime_confirmed["SUI-USDT-SWAP"] == "range_bound"
+
         clock["t"] += 400.0
         assert agent._apply_regime_hysteresis("SUI-USDT-SWAP", "breakout", False) == "breakout"
-        assert agent._regime_confirmed == {},             f"#405 已被修复（_regime_confirmed={agent._regime_confirmed}）⇒ 须复核 A案数据源与切换时序"
+        assert agent._regime_confirmed["SUI-USDT-SWAP"] == "breakout"
+
+        assert agent._apply_regime_hysteresis("SUI-USDT-SWAP", "extreme_volatility", True) == "extreme_volatility"
+        assert agent._regime_confirmed["SUI-USDT-SWAP"] == "extreme_volatility"
+        assert "SUI-USDT-SWAP" not in agent._regime_proposed
 
 
 class TestDeployabilityWiring:

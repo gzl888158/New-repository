@@ -161,12 +161,14 @@ class AgentSignalChecksMixin:
             return
         elapsed = (now - exit_time).total_seconds()
         if elapsed < self._EMERGENCY_RECOVERY_WINDOW:
-            if active.get("trend"):
-                active["trend"] = False
-                logger.info(
-                    f"P32: Emergency recovery {symbol}: trend suspended "
-                    f"({int(elapsed)}s/{self._EMERGENCY_RECOVERY_WINDOW}s)"
-                )
+            # r267: 恢复窗口同时暂停新策略中的趋势/突破/震荡类，避免紧急退出后立即回补
+            for key in ("trend", "ema_trend", "donchian_breakout", "oscillation_harvest"):
+                if active.get(key):
+                    active[key] = False
+                    logger.info(
+                        f"P32: Emergency recovery {symbol}: {key} suspended "
+                        f"({int(elapsed)}s/{self._EMERGENCY_RECOVERY_WINDOW}s)"
+                    )
         else:
             self._emergency_exit_time_by_symbol.pop(symbol, None)
 
@@ -176,10 +178,14 @@ class AgentSignalChecksMixin:
         if sym_active is None:
             return True, "无 per-symbol 状态，放行"
         _sn = strategy_name.lower()
-        if "grid" in _sn and not sym_active.get("grid", True):
-            return False, f"{symbol} grid 策略未激活（恢复窗口）"
-        if "trend" in _sn and not sym_active.get("trend", True):
-            return False, f"{symbol} trend 策略未激活（恢复窗口）"
+        # r267: 新策略在激活视图中存在独立键时，优先按精确键判定；旧策略/旧测试无键时回退子串口径
+        if _sn in sym_active and not sym_active.get(_sn, True):
+            return False, f"{symbol} {_sn} 策略未激活（恢复窗口）"
+        if _sn not in sym_active:
+            if "grid" in _sn and not sym_active.get("grid", True):
+                return False, f"{symbol} grid 策略未激活（恢复窗口）"
+            if "trend" in _sn and not sym_active.get("trend", True):
+                return False, f"{symbol} trend 策略未激活（恢复窗口）"
         return True, "OK"
 
     def _check_regime_compatibility(
@@ -204,13 +210,15 @@ class AgentSignalChecksMixin:
 
         # P2-fix-2026-10-12-deep: UNKNOWN regime fail-closed 兜底
         if regime == MarketRegime.UNKNOWN:
-            if "grid" in strategy_lower or "trend" in strategy_lower:
+            if "grid" in strategy_lower or "trend" in strategy_lower or "donchian" in strategy_lower:
                 # r191：reversal/breakout/breakdown 无本地枚举（映射 UNKNOWN）但并非无数据；
                 # 上游 RegimeGate 已按反转概率/方向/信号置信度裁决放行，此处不得再以 UNKNOWN 硬拒。
                 fused = self._get_fused_regime_data(symbol) if symbol else None
                 fused_str = str((fused or {}).get("regime_str") or "").strip().lower()
                 if fused_str in ("reversal", "breakout", "breakdown"):
                     return True, f"上游 regime_gate 已裁决 {fused_str}（r191 尊重上游放行）"
+                return False, f"未知 regime 不放行 {strategy_name}（fail-closed）"
+            if "oscillation" in strategy_lower:
                 return False, f"未知 regime 不放行 {strategy_name}（fail-closed）"
             # 剥头皮/套利小仓位可放行
             return True, "未知 regime 允许低风险策略"
@@ -239,6 +247,21 @@ class AgentSignalChecksMixin:
             # 同一信号 confidence 优先；缺省回退融合 regime confidence 兼容旧调用）
             if regime in (MarketRegime.SIDEWAYS, MarketRegime.LOW_VOLATILITY):
                 return self._check_range_bound_trend(symbol, direction, signal_confidence)
+
+        # r267: 新策略 regime 兼容性（此前未命中任何分支，震荡/突破策略在相反 regime 被放行）
+        if "oscillation" in strategy_lower:
+            if regime in (MarketRegime.STRONG_TREND_UP, MarketRegime.STRONG_TREND_DOWN):
+                return False, f"震荡收割不适用于强趋势市场 ({regime.value})"
+            if regime == MarketRegime.HIGH_VOLATILITY:
+                return False, "震荡收割不适用于高波动市场"
+        if "donchian" in strategy_lower:
+            if regime in (MarketRegime.SIDEWAYS, MarketRegime.LOW_VOLATILITY):
+                return False, f"突破策略不适用于震荡市场 ({regime.value})"
+            if regime == MarketRegime.HIGH_VOLATILITY:
+                fused = self._get_fused_regime_data(symbol) if symbol else None
+                if fused and fused.get("regime_str", "") in self._EMERGENCY_REGIMES:
+                    if not trend_emergency_allowance:
+                        return False, f"紧急 regime ({fused['regime_str']}) 不放行突破策略（fail-closed）"
 
         if "scalping" in strategy_lower:
             if regime == MarketRegime.LOW_VOLATILITY:

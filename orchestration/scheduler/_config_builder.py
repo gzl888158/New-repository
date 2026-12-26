@@ -579,6 +579,7 @@ class ConfigBuilderMixin:
             logger.info("MarketRegimeEngine injected into IntelligentTradingAgent")
 
         self.capital_adaptive_allocator.set_regime_provider(self.market_regime_engine.get_symbol_regime)  # 剔除窗口按币种 regime 置信度自适应（须在 engine 初始化后接线）
+        self.capital_adaptive_allocator.set_focus_regime_provider(self.market_regime_engine.get_regime)  # r267: AUTO 聚焦策略按 regime 适配矩阵排序
 
         # 企业级：多层信号前置过滤链（收敛 audit_signal 9 维度 + RegimeGate 为统一口径，
         # 黑名单最高优先短路 + 可解释 breakdown；未注入时智能体回退 legacy 手写串行维度）

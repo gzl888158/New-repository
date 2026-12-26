@@ -15,6 +15,7 @@ from loguru import logger
 from services.trend_vote import compute_trend_vote
 from services.regime_provenance import resolve_fused_regime, tag
 from services.range_analysis import get_range_snapshot
+from kernel.strategy_switch_matrix import extended_position_adjustments
 
 
 class MarketRegime(Enum):
@@ -1357,11 +1358,13 @@ class MarketRegimeEngine:
             subtype = subtype.value
 
         if regime_name in ("", "unknown"):
-            return {
+            result = {
                 "overall": 1.0, "trend": 1.0, "scalping": 1.0,
                 "grid": 1.0, "arbitrage": 1.0, "spot_grid": 1.0,
                 "spot_martingale": 1.0,
             }
+            result.update(extended_position_adjustments("unknown", 1.0))
+            return result
 
         adjustment = {"overall": 1.0}
 
@@ -1420,6 +1423,9 @@ class MarketRegimeEngine:
                 "spot_martingale": 0.3,
             })
 
+        # r267: 新策略（ema_trend/oscillation_harvest/donchian_breakout）regime 仓位因子
+        adjustment.update(extended_position_adjustments(
+            regime_name, adjustment.get("overall", 1.0), subtype))
         return adjustment
 
     def get_strategy_recommendation(self, strategy_name: str) -> Dict[str, Any]:

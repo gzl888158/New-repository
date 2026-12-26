@@ -32,6 +32,11 @@ from loguru import logger
 from kernel.focus_starvation import FocusStarvationBreaker
 from kernel.focus_candidate_pool import CandidatePool
 from kernel.independent_lane import is_independent_lane_strategy
+from kernel.strategy_switch_matrix import (
+    EXTENDED_SWITCH_STRATEGIES,
+    canonical_regime,
+    regime_fit,
+)
 
 
 DECISION_LOG_SCHEMA = "allocation_decision.v1"
@@ -132,6 +137,8 @@ class CapitalAdaptiveAllocator:
         # regime 下拒绝多为结构性，保持基础窗口让焦点稳定；低置信时缩短窗口，尽快把候选
         # 放回池中（候选全被剔除时 get_focused_symbol() 返回空串 → AUTO 聚焦零开单）。
         self._regime_provider = None
+        # r267: 全局 regime provider——用于 AUTO 聚焦策略按统一适配矩阵排序（未注入保持旧优先序）
+        self._focus_regime_provider = None
         self._unproductive_regime_conf_threshold = _f(cfg.get("focus_unproductive_regime_conf_threshold"), 0.6)
         self._unproductive_low_conf_ratio = _f(cfg.get("focus_unproductive_low_conf_ratio"), 0.4)
         # 缓存：聚焦标的/策略按需懒计算；黑名单有 2h/6h/24h 到期，TTL 后必须重算
@@ -215,7 +222,37 @@ class CapitalAdaptiveAllocator:
             sec = strategies.get(s) or {}
             if sec.get("enabled", True):
                 result.append(s)
-        return result or list(self._strategy_priority)
+        # r267: 配置已启用但未列入 strategy_priority 的新策略（如 oscillation_harvest/donchian_breakout）
+        for s in EXTENDED_SWITCH_STRATEGIES:
+            if s in result:
+                continue
+            sec = strategies.get(s) or {}
+            flag = sec.get("enabled", False) if isinstance(sec, dict) else False
+            if flag is True or str(flag).lower() == "auto":
+                result.append(s)
+        result = result or list(self._strategy_priority)
+        regime = self._focus_regime_name()
+        if regime and len(result) > 1:
+            indexed = list(enumerate(result))
+            indexed.sort(key=lambda pair: (-regime_fit(pair[1], regime), pair[0]))
+            result = [s for _, s in indexed]
+        return result
+
+    def _focus_regime_name(self) -> str:
+        """r267: 读取全局 regime 名称；provider 缺失/异常返回空串（保持原优先序，fail-safe）。"""
+        provider = self._focus_regime_provider
+        if provider is None:
+            return ""
+        try:
+            raw = provider()
+        except Exception as e:
+            logger.debug(f"Focus regime provider failed: {e}")
+            return ""
+        if isinstance(raw, dict):
+            raw = raw.get("regime")
+        if not raw:
+            return ""
+        return canonical_regime(raw)
 
     def _configured_symbols(self):
         currencies = self.config.get("currencies", {}) or {}
@@ -472,6 +509,11 @@ class CapitalAdaptiveAllocator:
     def set_regime_provider(self, provider) -> None:
         """注入币种 regime 查询（用于剔除窗口的置信度缩放）；未注入保持固定 TTL。"""
         self._regime_provider = provider
+
+    def set_focus_regime_provider(self, provider) -> None:
+        """r267: 注入全局 regime 查询（用于 AUTO 聚焦策略按 regime 适配度排序）。"""
+        self._focus_regime_provider = provider
+        self._cached_focus = None
 
     def _symbol_regime_confidence(self, symbol: str) -> Optional[float]:
         """查询币种 regime 置信度；provider 缺失/异常/无币种级数据时返回 None（fail-safe）。"""

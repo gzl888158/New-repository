@@ -30,6 +30,7 @@ from risk._adaptive_signal_relaxation import AdaptiveSignalRelaxationMixin
 from risk._adaptive_capital_utilization import AdaptiveCapitalUtilizationMixin
 from risk._adaptive_orphan_positions import AdaptiveOrphanPositionMixin
 from risk._adaptive_tuning_closed_loop import AdaptiveTuningClosedLoopMixin
+from kernel.strategy_switch_matrix import EXTENDED_SWITCH_STRATEGIES, regime_fit
 
 class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, AdaptiveCapitalUtilizationMixin, AdaptiveSignalRelaxationMixin, AdaptiveSizingMixin, AdaptiveHealthMonitorMixin, AdaptiveTuningClosedLoopMixin):
     """自适应控制器：监控 + 分析 + 调优一体化（强化版）
@@ -581,6 +582,11 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                 for s in ("trend", "arbitrage"):
                     if s in scores:
                         scores[s] = max(0.1, scores[s] - 0.2)
+            # r267: 新策略按统一适配矩阵倾斜（旧策略保持原口径，不重复叠加）
+            if regime_str:
+                for s in EXTENDED_SWITCH_STRATEGIES:
+                    if s in scores:
+                        scores[s] = max(0.1, min(1.0, regime_fit(s, regime_str)))
 
         return scores
 

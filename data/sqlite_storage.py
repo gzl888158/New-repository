@@ -3,17 +3,20 @@
 """
 import os
 import json
+import sqlite3
 import uuid
 from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy import create_engine, Column, String, Float, DateTime, Integer, Boolean, text, Index, func, event
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.pool import StaticPool
 from loguru import logger
 
 from data.sharding import ShardRouter
 from utils.helpers import safe_float
+
+# Python 3.12 起 sqlite3 默认 datetime 适配器弃用；显式注册与原默认一致的格式，避免弃用警告
+sqlite3.register_adapter(datetime, lambda val: val.isoformat(" "))
 
 Base = declarative_base()
 

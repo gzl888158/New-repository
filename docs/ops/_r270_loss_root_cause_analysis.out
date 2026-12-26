@@ -1,0 +1,39 @@
+r270: 量化持续亏损根因分析（2026-12-26 21:35–21:55，只读分析，无代码/配置改动）
+数据源：data/trading.db（trades 391 / trades_archive 1405 / authoritative_fill_ledger 55 / risk_events / order_attempts / equity_curve / stop_loss_audit）、data/equity_ledger.json、data/equity_monitor_state.json、data/risk_status.json、data/position_state.json、data/conditional_orders.json、data/capital_utilization_state.json、data/signal_flow_stats.json、data/allocation_decisions.jsonl、data/pause_journal.jsonl、logs/trading_2026-12-*.log、config.yaml。当前运行引擎 pid=20136、boot commit 60c77b8、health=ok。
+
+一、结论摘要（按影响排序）
+1. 账户层大额回撤/亏损主要不是自动策略，而是「框架外手动持仓 + 外部出入金」污染：17 次 orphan_position（TRUTH/JELLYJELLY/NOT/MMT/SOL/OL/NIGHT/OKB/RESOLV/USELESS/ARB/CRML/BTC），sync 6 笔净 -14.52 USDT（USELESS 10x 多单 7 分钟 -13.59；BTC sync -1.785），12-25 21:44 又出现框架外 BTC 0.04 多单（名义约 1,960 USDT，约为权益 8 倍）；历史峰值 909.5 未随提现修正，导致 12-19 00:00 weekly loss 暂停、12-19 20:36–12-20 18:41 回撤 25.99% 紧急熔断约 22 小时（当前 effective_peak 已修正为 253.1，current_drawdown 0.005%）。
+2. 自动策略自 11 月起持续负期望：10 月 +28.97（仅 grid 早期红利），11 月 -7.95（grid -7.45），12 月 -0.44；近 5 日 trades 口径 -1.29、估算含开仓费真实净约 -1.40；近 10 日估算真实净 -1.82。自动策略 lifetime +20.58 完全靠 10 月 grid，11 月以来累计约 -8.4 USDT。
+3. 亏损结构失衡：近 5 日亏损全部由止损/恢复平仓贡献——high_leverage_scalp -0.631（0/6 胜，5 stop -0.458 + recovered -0.174，已停用）、ema_trend -0.413（9/15 胜但 avgW +0.026 vs avgL -0.108，payoff 0.24，3 stop -0.317 + 4 authoritative_fill_recovery -0.140）、trend -0.227（14/32 胜，avgW 0.011 vs avgL 0.021，recovered_close 15 笔 -0.133 + stop 6 笔 -0.090）；盈利单被 profit_lock 0.4%/0.5% 级别过早锁定（+0.005~0.04），止损 2%~3.5% 宽，盈亏比名义 1.25~1.4 被打成 0.24~0.66。
+4. 费用/滑点把弱正毛利打成净亏：近 14 日估算总费用（开仓 maker 0.0002 + 平仓 taker 0.0005）trend 0.140 vs 毛利 -0.069、high_leverage_scalp 0.704 vs -0.123、ema 0.115 vs -0.184、grid 0.127 vs +0.252；12 月 trades pnl -0.439 + 平仓费 0.894 → 费用前毛利约 +0.456，估算总费约 1.25 → 真实净约 -0.79，费用是 12 月由正转负的关键。high_leverage_scalp 费用占亏损 80%，trend 费用前毛利≈0 为纯手续费消耗。
+5. 资金利用率/聚焦锁死：权益 253 但 nano 阈值 500 → 永远单持仓专一模式；max_position_usdt=3、max_order_usdt=6、min_notional_usd=5 仍是早期小额账户参数；当前保证金 2.62/权益 253，利用率 1.04%（critical_low），可用 250.56 闲置；唯一持仓 SUI grid 9 张 @0.5826（标记 0.5718，浮亏 -0.097，止损 0.5681 已挂）占用单持仓槽约 10.7 小时，24h 467 次 single_position_limit + 110 次 strategy_not_focused 拦截，10:51 后无新开仓，系统无法靠新交易修复亏损。
+6. 无效策略占用与风控误冻结：oscillation_harvest received=0、source_rejected 2705（higher_tf_trending 2030/range_untested 437/no_entry 220）；donchian_breakout received 212、exchange_open_accepted=0（144 rejected/68 queued/12 order_rejected）；但 12-26 动态分配仍给 osc≈0.108、don≈0.135（约24%）且 regime fit 排前，可能选到无法成交策略占焦点。压测门禁 12-25 21:00–12-26 02:22 报 critical/评分0.14/最大回撤893.6%，60 次 STRESS-OPEN-BLOCK 封锁全部开仓约5小时（重启后当前 blocked=False，但异常值需排查）；Kill Switch 12-15 起 risk_correlation 133 次（12-25 16:52 value=1.0000>0.8 emergency）、risk_volatility 88 次，12-23~25 拦截 156 次；L4 单日 24 笔上限触发 984 次（12-18/21/25 高频打满）；SUI 黑名单被 blacklist_overrides 放行，近 5 日 SUI 自动策略 -0.632（含 hls -0.631；当前 grid SUI 浮亏 -0.097）。
+7. 入场时机/方向偏置：ema_trend 近 5 日 15 笔全部做多，正逢 12-24~25 BTC/ETH 回调；3 笔止损中 2 笔 mfe=0、1 笔 mfe 0.025 后反转 -0.162（12-24 23:12 多单 mfe 0.025 → -0.148；12-25 02:17 → -0.162；12-26 09:41 mfe=0 → -0.065）；trend XRP 近7日 3/14 胜；ARB 一笔止损 -3.48%（触发 0.10786 → 成交 0.10836，滑点 0.46%，亏 -0.099）吞掉 6 笔盈利。r266 收紧过滤仅影响 12-26 之后 2 笔，未覆盖主亏段。
+
+二、证据明细
+- 自动策略月度：2026-10 grid 108笔 +28.9721（fee 1.8501）；2026-11 grid 79笔 -7.4500、ema_trend 21笔 -0.4221、spot_grid 5笔 -0.3854、trend 18笔 +0.0663、scalping 5笔 +0.2428（合计 -7.9482）；2026-12 high_leverage_scalp 27笔 -0.6257（fee 0.5032）、trend 52笔 -0.1435、ema_trend 35笔 +0.1546、grid 35笔 +0.1757（合计 -0.4388）。
+- 近 5 日（12-22~12-26 10:51）自动策略：trades 口径 n=55 pnl=-1.2945、平仓费=0.2545、估算总费=0.3563、估算真实净=-1.3963；按策略：hls n=6 -0.6311（0胜，5 stop -0.4575 + recovered -0.1736）、ema_trend n=15 -0.4127（9胜，avgW +0.0264/avgL -0.1083，payoff 0.24，PF 0.37，3 stop -0.3166，4 authoritative_fill_recovery -0.1398）、trend n=32 -0.2271（14胜，avgW +0.0110/avgL -0.0211，payoff 0.52，PF 0.40，recovered_close 15笔 -0.1331，stop 6笔 -0.0897）、grid n=2 -0.0236。按币种：SUI -0.6321、BTC -0.3655、ARB -0.1447、XRP -0.1092、ETH -0.0430。
+- 近 14 日：stop_loss 合计约 -1.398（hls 22笔 -1.0104、ema 3笔 -0.3166、trend 9笔 -0.0432、grid 2笔 -0.0281）；近 7 日 stop_loss 27 笔 -1.0224，而其余退出合计仅约 +0.04。
+- 费用估算口径：trades.pnl_usdt 已扣平仓费未扣开仓费（r265 账单对账：开仓费/平仓费≈0.45，maker 0.0002 / taker 0.0005），故真实净≈pnl_usdt - 0.4×fees（保守估计；若开仓 taker 则更差）。
+- 当前持仓/订单：position_state 仅 SUI-USDT-SWAP:long 9 张，avg_cost 0.5826，mark 0.5718，unrealized -0.0972，margin 2.62，leverage 2，strategy grid，entry 10:54；conditional_orders 4 笔 live（SL 0.5681×9；TP 0.5861×3、0.5905×4、0.5954×2）；无缺失止损。
+- 账户/外部：equity_ledger account_equity 253.1、engine_equity 253.1；12-16 以来净外部入金约 +211.7（存入 451.8/109/52.43/20.19，取出 -224.85/-196.83），账户交易净增约 +11.3，主要来自外部/手动交易；sync 6 笔 -14.52（USELESS -13.5918 fee 0.5226 10x、BTC -1.785 fee 1.7475、CRML +1.005、XRP -0.106/-0.0457、SUI -0.0005）。
+- 风控/信号：order_attempts 近7日 signal_rejected 中 capital_focus_symbol_not_focused 3267、weekly max loss 1378（12-19 00:00–10:06，equity 606.8 vs peak 909.5）、drawdown 25% emergency 1266+76+60（12-19 16:01–12-20 18:41）、capital_focus_single_position_limit 1194、regime_gate:ema_trend@reversal 457、trend regime blocks counter-trend grid short 280、decision_validation:ev_cost_gate 208、risk_gate_blocked:L4_daily 198、stress_gate_open_block 166、L0_kill_switch 156；signal_flow_stats 显示 grid anti_harvest_negative_net_expectancy 34752 拒单、ema_trend high_value_symbol_low_equity 10197/capital_focus_symbol_not_focused 10147、scalping signal_density 110346。
+- 压测日志：12-26 00:07–02:22 共 60 条 `[STRESS-OPEN-BLOCK] ... 评级=critical, 评分=0.14, 失败场景=6, 最大回撤=893.6%`，prelaunch_blocked 8 次；20:57 重启后 prelaunch_allow opening_blocked=False（stress_test blocked=False）。
+
+三、根因链
+框架外手动单/出入金混用同一账户 → 权益/峰值/相关性/风控被污染（orphan、25%回撤误熔断、Kill Switch risk_correlation=1.0、sync 大额亏损）→ 交易被暂停/阻断（22h 回撤熔断、压测 critical 封锁约5h、L0/L4/focus 拦截）→ 自动策略在负期望结构下仍持续小仓位高频试错（止损宽/止盈早、方向偏置、费用>毛利）→ 账户持续被小额止损+手续费侵蚀；同时 99% 资金闲置、单持仓槽被旧 grid 单占用 10.7h，无法通过新交易修复。
+
+四、建议（按收益/风险优先级）
+P0（资金安全/止血）：
+1. 隔离手动/外部交易：量化账户禁止手动下单；orphan_position 只告警+隔离，不进入 sync 接管/策略盈亏/风控基线；立即取消 SUI blacklist_override（或恢复 SUI 黑名单），核查 12-25 框架外 BTC 0.04 是否仍有残留。
+2. 权益/回撤基线排除外部出入金与历史峰值（保留 effective_peak=engine_peak 修复并加回归测试），避免 909.5 再触发 25% 回撤/周亏损误熔断；核查 12-19~20 暂停期间与 USELESS 亏损的因果。
+3. 排查压测门禁 893.6% 异常（为何同一配置重启前后 critical/通过不一致）与 Kill Switch risk_correlation=1.0（单资产/孤儿持仓退化）；失败时降级为策略级封锁而非全策略冻结。
+P1（策略期望修复）：
+4. ema_trend：先降仓/暂停观察；重做退出结构（止损 2% vs breakeven 0.4%/trailing 0.5% 不对称，TP 1%/2.5%/5% 与 ATR 不匹配），加反转/回撤过滤与方向确认，避免全多单撞回调；补齐 authoritative_fill_recovery 触发源归因。
+5. trend：降频（37笔/7d→目标 ≤3-5笔/日）、统一 stop_loss_pct 0.8%/max_stop_loss_pct 3%/trailing 0.04 的矛盾参数，减少 recovered_close churn；毛利≈0、费用占比 202%，需提高 fee-aware EV 门槛或停用。
+6. high_leverage_scalp 保持 disabled；grid 保留 anti_harvest EV 门控与低波动 regime 限制，关闭 SUI override，关注当前 SUI 仓位止损/超时释放。
+7. oscillation_harvest/donchian_breakout：0 成交期间关闭或从分配/聚焦排序剔除（osc source filter higher_tf_trending 2030；don 0 exchange_open_accepted），修复后再灰度。
+P2（资金效率/治理）：
+8. 重新校准 nano 阈值(500)/单持仓槽/max_order_usdt=6/max_position_usdt=3 与权益 253 的匹配；但必须先修复负期望与退出结构，再按风险预算（单笔风险 0.5%-1%权益、fee-aware）渐进放大，避免放大亏损。
+9. 旧焦点持仓超时让位机制（如持仓 >Xh 无进展/浮亏则允许焦点策略接管），避免单槽锁死 10h+；对 trend/ema 加日交易次数与冷却，防止 L4 24笔上限被打满。
+10. 日报/监控新增自动策略真实净 PnL（含开仓费）、费用占比、止损占比、orphan/sync 事件、压测与 Kill Switch 暂停时长，严格区分 engine PnL 与 external/manual。

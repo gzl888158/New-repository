@@ -1,0 +1,57 @@
+r272: 自动策略亏损根因 P0→P1 修复执行（2026-12-26 22:20–，用户确认「按 P0 → P1 开始执行修复」）
+依据：docs/ops/_r271_auto_loss_deep_dive.out（r271 只读根因深化）+ 用户确认执行 P0→P1。
+
+一、P0（保护自动仓、隔离手动污染、恢复可观测）
+1) 手动/自动同 symbol 隔离：execution/order_executor/_signal_handling.py 在 handle_signal 开仓路径新增
+   _reject_manual_override_open：若 _manual_override_positions 中存在同 symbol 登记（含残留/手动仓），
+   自动开新仓直接拒绝并记 open_rejection reason=manual_override_isolation；平仓/减仓信号不受影响。
+   纯函数在 kernel/r272_guards.py::manual_override_open_conflict。
+2) 心跳止损归属优先：core/conditional_order_manager.py::_heartbeat_restore_blocked 改为
+   「引擎台账归属优先于 symbol 级 manual_override」——引擎台账内 symbol 即使有残留手动豁免仍继续补挂 SL/TP；
+   非引擎台账持仓（真手动/框架外）仍跳过；同 symbol+side 多持仓歧义桶继续 fail-closed 跳过，日志升级 CRITICAL。
+3) recovery 退出归因打标：data/fill_completeness.py 恢复成交写 fill_data.exit_attribution
+   （algo / unresolved），unresolved 时 WARNING 输出 symbol/ordId/tradeId/strategy，避免与策略退出混淆。
+4) 压测回撤 893.6% 异常修复：backtest/stress_test.py 单仓最大亏损以其保证金为上限（爆仓=损失全部保证金），
+   账户总损失不超过初始权益；闪电崩盘/波动率飙升/流动性枯竭三个场景 max_drawdown 封顶 100%、final_equity≥0。
+5) 清理 SUI 黑名单 override：data/intelligent_agent_state.json blacklist_overrides 由 ["SUI-USDT-SWAP"] 改为 []。
+6) osc/don 零成交仍占权重：config.yaml 停用 oscillation_harvest（received=0/2751 rejected）与
+   donchian_breakout（68 queued→0 accepted），停止占用分配/聚焦权重。
+   （risk_correlation=1.0 误武装已由 r204 单品种 N/A 修复，本轮无需改代码。）
+
+二、P1（fee-aware 锁利、ema 过滤、trend 暂停、grid 旧仓超时）
+1) fee-aware profit_lock：core/profit_lock_engine.py 新增 min_net_profit_pct 配置，保本退出线
+   exit_pct = max(breakeven_exit_pct, breakeven_buffer, min_net_profit_pct)；
+   config.yaml profit_lock: breakeven_exit_pct 0.001→0.0025、新增 min_net_profit_pct=0.003。
+2) 保本缓冲计入滑点：core/tp_sl_monitor.py breakeven_buffer = (taker*2 + breakeven_slippage_pct) * 1.5
+   （下限 0.1%）；config.yaml trading 新增 breakeven_slippage_pct=0.0005（生产缓冲 0.15%→0.225%；
+   缺省 0 保持旧契约，避免未配置调用方行为突变）。
+3) ema_trend 方向/动量确认：strategies/_ema_trend_filter.py 接入 kernel/r272_guards.py::ema_extra_confirmation，
+   config.yaml strategies.ema_trend 新增 require_price_side=true（价格须站在慢 EMA 正确一侧）、
+   require_impulse_confirmation=true / impulse_lookback=3（近 3 根收盘须与信号同向推进），过滤回调段逆势追单与假交叉。
+4) trend 暂停观察：config.yaml strategies.trend.enabled auto→false（近 14 日毛利 -0.0692、0/21 亏损单 MFE≥0.18%、
+   费用占毛利 202%）；同步更新 tests/unit/test_r204_hls_loss_guard.py 保护姿态断言。
+5) grid 旧仓超时让位：config.yaml strategies.grid max_hold_hours 72.0→12.0、time_exit_after_hours 48.0→6.0，
+   防止单槽被旧仓锁死（SUI 10.7h 占满唯一持仓槽）。
+6) hls 保持 disabled 未动。
+
+三、测试与门禁
+- 新增 tests/unit/test_r272_auto_loss_p0_p1.py（11 例：手动隔离拒开/平仓放行、心跳归属优先、压测封顶、
+  归因标记、profit_lock 净利硬门/legacy 对照、滑点缓冲、ema 方向/动量过滤、config 锚定）。
+- 定向测试：r272 11 passed；r266/r143/r185/small_account/profit_lock 定向通过；stress/core_modules/adaptive_tp_sl 通过；
+  首轮全量 4 失败（test_r178_1 钉死旧默认缓冲 0.0015）→ 改为缺省 slippage=0 保持旧契约、仅生产 config 显式 0.0005，
+  复跑 test_r178_1 + r272 + adaptive_tp_sl 全部通过。
+- complexity_freeze：--update 显式刷新基线（617 文件/282611 LOC，净增 +111 LOC，均为 P0/P1 防护与归因；
+  超长函数 handle_signal/heartbeat_check 未增长，[C]=0）；complexity PASS（基线 282611）。
+- architecture_metrics PASS（包 21/环 1）；blocking_rest_guard PASS（存量 9）；dependency_guard PASS（反向边 0）；
+  init_residue_guard PASS（违规 0）；blocking_rest_transitive 仅列存量 9 条（与基线一致，未新增）。
+- 全量回归（commit 5229895）：9797 passed, 1 skipped, 1 failed in 923.25s；唯一失败
+  test_r71_probe_window_kit_289::TestNothingEscIntoRepoData 为运行中引擎写 data/ 临时文件竞态
+  （快照出现 tmpw__vlt7w.tmp / utilization_engine_state.json 消失），单跑该文件 41 passed，与本次改动无关。
+  证据见 docs/ops/_r272_full_regression.txt。
+
+四、边界
+- 未改密钥/DB/杠杆/仓位上限/风控阈值/白名单文件；未 push；未重启。
+- 当前运行引擎 pid=20136（boot commit 60c77b8），新代码/配置需用户确认后重启装载。
+- 重启后观察项：手动 override 冲突拒开日志、心跳 SL 补挂不再被残留 override 跳过、压测 max_drawdown≤100%、
+  profit_lock breakeven 退出 pnl≥0.3%、ema_trend filter_stats 新增 price_wrong_side/no_impulse_confirmation、
+  策略权重不再含 oscillation_harvest/donchian_breakout/trend、grid 旧仓 6h/12h 退出。

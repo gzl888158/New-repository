@@ -120,3 +120,44 @@ def test_conftest_declares_the_notification_ledger_tripwire():
     names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     assert "_no_test_write_to_live_notification_ledger" in names
     assert "notification_log.jsonl" in src
+
+
+def test_strategy_audit_logger_default_path_is_redirected_in_tests():
+    """策略生命周期审计日志在测试进程内不得指向实盘 data/strategy_manager/audit.jsonl。
+
+    实盘审计链有引擎持续追加；测试默认构造 StrategyAuditLogger 若写实盘，会插入
+    fixture 行导致重复 event_id 与哈希链分叉（看板误报「被篡改」）。
+    """
+    import tempfile
+
+    from kernel.strategy_audit import StrategyAuditLogger
+
+    audit = StrategyAuditLogger()
+    path = os.path.abspath(audit._log_path)
+    assert path.startswith(os.path.abspath(tempfile.gettempdir()))
+    assert not path.startswith(os.path.abspath(LIVE_DATA))
+    audit.log("pause", "trend", reason="isolation probe")
+    assert audit.verify()["valid"] is True
+
+
+def test_strategy_audit_verify_covers_first_entry(tmp_path):
+    """verify() 必须覆盖链首条：首条内容被改也要判无效（原先从索引 1 起跳）。"""
+    from kernel.strategy_audit import StrategyAuditLogger
+
+    audit = StrategyAuditLogger(log_path=str(tmp_path / "audit.jsonl"))
+    audit.log("pause", "grid", reason="first")
+    audit.log("resume", "grid", reason="second")
+    assert audit.verify()["valid"] is True
+
+    audit._entries[0]["reason"] = "tampered"
+    result = audit.verify()
+    assert result["valid"] is False
+    assert result["broken_at"] == 0
+    assert result["invalid_entries"] == [audit._entries[0]["event_id"]]
+
+
+def test_conftest_declares_strategy_audit_redirect():
+    """门禁的门禁：conftest 的策略审计日志重定向必须还在。"""
+    src = open(os.path.join(REPO, "tests", "conftest.py"), encoding="utf-8").read()
+    assert "_strategy_audit_log_redirect" in src
+    assert "OKQ_STRATEGY_AUDIT_LOG" in src

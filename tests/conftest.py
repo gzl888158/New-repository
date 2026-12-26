@@ -825,6 +825,31 @@ def _alert_ledgers_redirect_when_unconfigured():
     _am.resolve_data_dir = _orig
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _strategy_audit_log_redirect():
+    """策略生命周期审计日志缺省路径在测试进程内改指会话 tmp。
+
+    实盘 `data/strategy_manager/audit.jsonl` 有引擎进程持续追加；测试里默认构造的
+    StrategyAuditLogger（如 IntelligentTradingAgent 的 pause/exit 用例）路径是 CWD
+    相对的实盘文件，fixture 行会插入实盘哈希链并与引擎内存链状态分叉 ⇒ 重复
+    event_id + 哈希链断裂，看板显示「被篡改」。显式传 log_path 的用例不受影响。
+    """
+    import kernel.strategy_audit as _sa
+
+    tmp = os.path.join(tempfile.gettempdir(), "okq_test_strategy_audit_%d" % os.getpid())
+    os.makedirs(tmp, exist_ok=True)
+    audit_path = os.path.join(tmp, "audit.jsonl")
+    prev_env = os.environ.get("OKQ_STRATEGY_AUDIT_LOG")
+    os.environ["OKQ_STRATEGY_AUDIT_LOG"] = audit_path
+    _sa._audit_logger_instance = None
+    yield audit_path
+    if prev_env is None:
+        os.environ.pop("OKQ_STRATEGY_AUDIT_LOG", None)
+    else:
+        os.environ["OKQ_STRATEGY_AUDIT_LOG"] = prev_env
+    _sa._audit_logger_instance = None
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _no_test_write_to_live_alert_delivery_ledger(request):
     """#148 接通生产投递回执后，「增长即失败」不再适用 ⇒ 改成按写入方（pid）归因。

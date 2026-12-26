@@ -34,8 +34,8 @@ _VALID_EVENT_TYPES = {
 class StrategyAuditLogger:
     """策略生命周期审计日志（线程安全 + 哈希链防篡改）。"""
 
-    def __init__(self, log_path: str = "data/strategy_manager/audit.jsonl"):
-        self._log_path = log_path
+    def __init__(self, log_path: Optional[str] = None):
+        self._log_path = log_path or os.environ.get("OKQ_STRATEGY_AUDIT_LOG", "data/strategy_manager/audit.jsonl")
         self._lock = threading.RLock()
         self._entry_counter = 0
         self._prev_hash = ""
@@ -92,10 +92,10 @@ class StrategyAuditLogger:
         with self._lock:
             broken_at = None
             invalid: List[str] = []
-            for i in range(1, len(self._entries)):
-                prev = self._entries[i - 1]
+            for i in range(0, len(self._entries)):
+                prev = self._entries[i - 1] if i > 0 else {}
                 curr = self._entries[i]
-                if curr.get("hash_prev") != prev.get("hash_current"):
+                if i > 0 and curr.get("hash_prev") != prev.get("hash_current"):
                     if broken_at is None:
                         broken_at = i
                     invalid.append(curr.get("event_id", "?"))

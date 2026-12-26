@@ -1,0 +1,45 @@
+最近两天自动交易账单分析（2026-12-26 11:58，只读核对）
+窗口：近48小时 2026-12-24 11:56 ~ 2026-12-26 11:54（另附 12-24 00:00 起三日累计与按日分解）
+数据源：OKX GET /api/v5/account/bills（152 条，只读）、/api/v5/asset/bills（无充提，仅 OKSOL 质押 0.00000002）、本地 trading.db / orders.db（只读）。
+
+一、账户总览（近48小时，OKX 账单口径 pnl+fee）
+- 账单净额：+11.4312 USDT（其中交易类 pnl+fee +11.4332，资金费 -0.0020；无外部充提/划转；type=6/162 保证金划转 -180.6811 为账户内部零和，不计损益）
+- 分项：
+  - 自动策略（引擎下单）：84 fills，gross -0.4001，fee -0.1850，net -0.5851 USDT
+  - 外部/人工交易（引擎外，同一 OKX 账户）：50 fills，gross +17.9983，fee -5.5071，net +12.4912；另 CRML 手动同步（manual_sync）3 fills，gross +1.3056，fee -0.3006，net +1.0050；合计 53 fills，net +13.4962 USDT
+  - 风控处置外部仓位（global_risk XRP，r203 excluded_external）：2 fills，gross -1.0238，fee -0.4540，net -1.4778 USDT
+  - 资金费：-0.0020 USDT
+- 权益：12-24 11:59 total_equity 241.48 → 12-26 11:54 253.19，+11.71（+4.85%）；与账单净额 +11.43 的 0.28 差异为未实现盈亏/估值时点差。若从 12-24 00:00（账单可用余额 228.75 + 占用保证金 1.55 ≈ 230.3）起算三日累计 +22.88 USDT（+9.9%），主要来自 12-24 08:43 GPRO 外部交易 +11.50。
+
+二、自动策略账单（近48小时）
+- 合计：84 fills，gross -0.4001，fee -0.1850，net -0.5851；本地 trades 表 27 笔已平仓，胜率 14/27=51.9%，pnl_usdt -0.5414（不含开仓手续费），开仓手续费 0.0437 → 与账单 -0.5851 完全对账。
+- 按模块（账单口径）：
+  - ema_trend：30 fills，net -0.5298（主要拖累；BTC/ETH 多单止损与回落）
+  - trend：38 fills，net -0.1272
+  - grid：7 fills，net -0.0088
+  - profit_lock（平仓管理模块，非独立开仓策略）：9 fills，net +0.0806
+  - oscillation_harvest：0 fills（启用但未触发开仓）
+- 按标的（账单口径）：BTC -0.3920、ARB -0.0929、XRP -0.0862、ETH -0.0654、SUI -0.0033。
+- 按平仓日（本地 trades，自动不含 sync）：12-24 n=8 win5 pnl_usdt -0.0897；12-25 n=18 win9 -0.4019；12-26 n=2 win0 -0.1066（pnl_usdt 不含开仓费）。
+- 按退出原因（本地 trades，自 12-24 00:00 起 28 笔自动）：stop_loss n=8 pnl -0.4034；recovered_close n=5 -0.1370；authoritative_fill_recovery n=9 -0.1354；dynamic_tp2_sl_uplift_stop n=1 -0.0050；profit_lock_breakeven/partial/trailing n=5 +0.0826。
+
+三、外部/人工交易（引擎外，近48小时）
+- 合计 +13.4962 USDT（gross +19.3039，fee -5.8077）：WET +6.4711、BTC +3.2048、INIT +1.7478、XRP +1.3675、CRML +0.7050（CRML 192 手，本地 sync 对账；开仓费 -0.3000 + 平仓净 +1.0050 = +0.7050）。
+- 12-24 00:00 起三日另含 GPRO +11.5007（08:15 开仓、08:43 平仓，838 手，+11.732 gross）。
+- 典型大额：12-25 09:13 BTC 4.32 合约（+2.994 net）、12:28/12:53 BTC 5.8→5.96 合约（+1.988 net）、12:02 INIT 243 手（+1.748 net）、15:31/15:51 XRP 14.84 合约（外部平仓部分 +1.367 net）、12-26 08:22–08:29 WET 多笔（+6.471 net）。
+- 上述均不在本地 trades/orders 中（CRML 除外），属同一账户外部手动/其他程序交易，需与自动策略账单隔离观察。
+
+四、风控处置与异常事件
+- 12-25 15:31 外部 XRP 大仓（14.84 合约 ≈ 1484 XRP，约 1200 USDT 名义）开仓后，引擎 global_risk 于 15:31:59 平掉 11.16 合约，实现 net -1.4778 USDT（本地 ledger 状态 excluded_external，quarantine EXTERNAL_EXCESS_REDUCE，证据 docs/ops/_r203_xrp_external_excess_reclaim.out）；剩余约 3.68 合约由外部 15:51:58 平仓（+1.3675 net）。
+- 12-24 四次 L0 自动上锁（risk_margin UNKNOWN=1.0，代理/API 不可达）：10:32→10:33、12:28→13:04、18:20→18:34、20:56→21:02，累计约 1h13m 停开仓；均由 r234/r238/r245/r250 复核解除。
+- 12-25 15:36→16:54 L0 自动上锁约 1h18m（risk_correlation=1.0，外部单标的仓位导致相关性失真）；16:54 r204「单标的相关性 N/A 不再武装 L0」部署后解除。
+- 12-25 09:13 CRML 框架外持仓 192、21:44 BTC 框架外持仓 0.04 各告警 1 次（均为外部交易）；17:41 一次 L1 保证金 UNKNOWN 暂停开仓（自动恢复）。
+- 近48h 本地 orders：98 笔（filled 49、rejected 46、cancelled 3 exchange_orphan）；拒单率 46.9%，集中于 trend 37、ema_trend 8、profit_lock 1；raw_json reason 为空，建议后续单独排查拒单原因。
+
+五、当前状态与建议
+- 当前总权益 253.19，可用 250.56，占用保证金 2.61；持仓 SUI-USDT-SWAP grid 多单 9 手（10:53:59 开仓 0.5826，浮盈约 -0.009）；kill_switch enabled=false、risk_gate is_paused=false。
+- 建议：
+  1) 自动策略层面：ema_trend 是主要亏损源（-0.53/48h），结合高频小额进出费用（自动总费 0.185），建议复核其信号过滤与最小盈利门槛；
+  2) 账单归因：外部/人工交易贡献 +13.50、自动 -0.59、风控处置 -1.48；应明确外部交易归属并避免其干扰自动风控（correlation/框架外持仓）；
+  3) 排查 46 笔拒单原因与 12-24 四次 API UNKNOWN 上锁的代理稳定性；
+  4) 保持自动/手动账单隔离核对，避免把外部盈利误计为策略收益。

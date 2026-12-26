@@ -142,3 +142,14 @@ ange_untested。
 - test_223 根因：宿主环境 PYTHONUTF8=1 / PYTHONIOENCODING=utf-8，子进程传拼错 `-X utf-8` 仍处 UTF-8 模式（utf8_mode=1），守卫按契约返回 0 而非 5，反证被环境掩盖。修复：子进程 env 隔离（剔除 PYTHONUTF8/PYTHONIOENCODING 并显式 PYTHONUTF8=0），bad 用例返回 5、good 用例 `-X utf8` 返回 0 且输出 STAMP；守卫判据未改。
 - test_r85 根因：①文件级谓词把 `qbot/live_runner.py` 误归写侧（其 `_disk_gate` 以 `read_json_opt(self.data_dir / "kill_switch_state.json")` 只读 L0，atomic_write_json 仅写 qbot 自有 journal/heartbeat/halt）；②写侧修复后暴露 readers 集合漂移（未登记只读站点 `dashboard/trading_health_view.py`、`qbot/live_exec.py`）。修复：豁免 AST 谓词扩展支持 `_read_live_json`/`read_json_opt` 及 Name/Attribute 调用与路径拼接参数；`registered_readonly` 登记 `qbot/live_runner.py`；readers 期望集合显式登记两处只读站点；写侧封闭集仍仅 `core/kill_switch.py`。
 - 验证：两测试文件合计 **36 passed**（r71 23 + r85 13，31.05s）；complexity/architecture/blocking_rest/dependency/init_residue 全部 PASS（生产 LOC 不变）；提交 e1d08fd（2 测试文件，+42/-12）；未改生产代码/风控/密钥/DB，未重启，未 push。证据见 `docs/ops/_r265_test_223_r85_fix.out`。
+
+
+二十、最近两天自动交易账单分析（11:58，只读）
+- 窗口：近48小时 12-24 11:56 ~ 12-26 11:54（另附 12-24 00:00 起三日与按日）；数据源 OKX `/api/v5/account/bills`（152 条）、`/api/v5/asset/bills`（无充提）、本地 trading.db/orders.db 只读。
+- 总览：近48h 账单净额 **+11.4312 USDT**（交易 +11.4332、资金费 -0.0020；type=6/162 保证金划转 -180.68 为内部零和）；权益 241.48 → 253.19（+11.71，+4.85%）；12-24 00:00 起三日累计 +22.88（含 12-24 08:43 GPRO 外部交易 +11.50）。
+- 自动策略：84 fills，gross -0.4001 / fee -0.1850 / **net -0.5851**；本地 trades 27 笔已平仓胜率 14/27=51.9%，pnl_usdt -0.5414（不含开仓费 0.0437，对账一致）。按模块：ema_trend -0.5298、trend -0.1272、grid -0.0088、profit_lock +0.0806、oscillation_harvest 0 fills。按标的：BTC -0.3920、ARB -0.0929、XRP -0.0862、ETH -0.0654、SUI -0.0033。
+- 外部/人工（引擎外同一账户）：近48h **+13.4962**（WET +6.4711、BTC +3.2048、INIT +1.7478、XRP +1.3675、CRML +0.7050；CRML 为本地 sync 对账 192 手）；三日另含 GPRO +11.5007。外部大单（BTC 4.32/5.8/5.96 合约、INIT 243 手、XRP 14.84 合约、WET 多笔）均不在本地 trades/orders。
+- 风控处置：12-25 15:31 外部 XRP 大仓被 global_risk 平 11.16 合约，net **-1.4778**（excluded_external，r203 证据）；剩余 3.68 合约外部 15:51 平仓 +1.3675。
+- 异常：12-24 四次 L0 自动上锁（risk_margin UNKNOWN，代理/API 不可达）合计约 1h13m；12-25 15:36→16:54 L0 上锁约 1h18m（risk_correlation=1.0 单标的误触发，16:54 r204 修复后解除）；框架外持仓告警 2 次（CRML 192、BTC 0.04）；近48h 本地订单 98 笔（filled 49 / rejected 46 / orphan cancelled 3），拒单率 46.9%（trend 37、ema_trend 8、profit_lock 1）。
+- 当前：权益 253.19、可用 250.56、占用 2.61；持仓 SUI grid 多单 9 手（0.5826，浮盈约 -0.009）；kill_switch=false、is_paused=false。
+- 建议：复核 ema_trend 信号与最小盈利门槛（自动最大亏损源）、明确外部交易归属并隔离其对风控指标干扰、排查 46 笔拒单与代理 UNKNOWN 上锁、坚持自动/手动账单隔离归因。未改代码/配置/密钥/DB，未重启，未 push。证据见 `docs/ops/_r265_bill_analysis_20261226.out`。

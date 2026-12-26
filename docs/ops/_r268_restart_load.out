@@ -1,0 +1,28 @@
+r268 重启装载记录（2026-12-26 18:50–18:56，用户确认后执行）
+基线 HEAD df93ff8（含 f02142c feat r268 + r267 全量）；按 production-restart 技能执行 stop.py → 独立复核 → 启动 → 就绪/健康/日志验证。
+
+一、停栈
+- `stop.py`（18:50:07）：停栈前在途单普查 0 笔（干净）；通知 6 个进程退出并全部已退出；清理 data/app.lock、data/heartbeat.json、data/startup_status.json；端口 8080 已释放；退出码 0。
+- 独立复核：Win32_Process 匹配 okx_quant_trading 的 python.exe = 0（CONFIRMED: zero）；netstat :8080 无 LISTENING。
+
+二、启动与就绪
+- 首次尝试用 `Start-Process -WindowStyle Hidden` 启动（18:50:26）：status 写入 phase=watchdog_start、watchdog_run 日志仅落 header，进程树随后全部消失（受 Shell 沙箱进程树回收影响，属启动方式问题，非代码故障；此时无残留进程/锁）。
+- 改用 WMI `Win32_Process.Create` 启动 `.venv\Scripts\python.exe start.py`（CurrentDirectory=仓库根，18:53:14）：ReturnValue=0，launcher_pid=30076（真实解释器 20836）。
+- `data/startup_status.json`：phase=running、main_ready=true、dashboard_ready=true、startup_elapsed_seconds=10s、launcher_pid=20836、parent_pid=30076、dirty_tree.clean=true。
+- boot_fingerprint：commit=df93ff8、role=engine、pid=25044、recorded_at=2026-12-26T18:53:18、python=3.12.4、tree_clean=true、dirty_count=0、dirty_py=[]、config_dirty=[]。
+
+三、健康实测
+- 启动初期（18:53:30、18:54:58）risk_gate_status.json 仍为旧快照，health 按 r236 保护显示 status=degraded / trading_ready=false / risk_state_fresh=false / risk_state_reason=pre_boot_snapshot（非故障）；18:56:12 新进程写出首份 risk_gate_status.json 后转 fresh。
+- 18:56:17 复测 HTTP 200：**status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、pause_source=none、kill_switch_enabled=false、risk_state_fresh=true（age=5.43s）、watchdog_phase=running、heartbeat_age=7s**。
+- heartbeat.json：pid=25044、start_time=18:53:19、last_update=18:56:10、uptime=170.3s、thread_count=23、status=running；data/app.lock=25044；项目 python.exe 进程 6 个（start.py 壳+真实、watchdog、main 壳+真实、dashboard_api，正常结构）。
+
+四、日志与新代码实盘验证（18:53 起）
+- 重启窗口日志：Traceback **0**；改动模块（strategy_switch_matrix / adaptive_controller / capital_adaptive_allocator / _agent_market / _agent_signal_checks / market_regime_engine）相关 ERROR/CRITICAL **0**。
+- ERROR/CRITICAL 聚合 18 条均为已知噪音：#129 manual_override_liveness 豁免无持仓 symbol（16 条 + 汇总）、#486 启动权益种子守卫 1 条（18:53:42，待真实同步后消失）、risk.global_risk 账户风险检查 1 条。
+- 新策略装载：oscillation_harvest、donchian_breakout、ema_trend 等启动顺序加载成功并注册；r267/r268 代码已装载（boot commit df93ff8）。
+- 新策略权重/转换实盘生效：18:53:54 起 `DynamicAllocator synced` / `Allocation shift applied` 日志均含五策略权重（grid/trend/ema_trend/donchian_breakout/oscillation_harvest，例如 18:54:27 grid=0.4242、trend=0.1818、ema_trend=0.1511、donchian=0.1349、oscillation≈0.108）；18:54:11 P32 目标权重日志正常输出（BTC GRID+SCALP |trend|=0.20；ETH GRID-BUZZY range_bound trend_factor=+0.09；XRP GRID+SCALP；ARB/SUI GRID-BUZZY），r268 趋势萌芽参数已随 fused 传入。
+- 当前运行引擎 boot commit=df93ff8、pid=25044。
+
+五、边界与观察项
+- 本次仅重启装载，未改密钥/白名单/代理/风控阈值/杠杆/DB；未 push。
+- 观察期关注：r267/r268 新策略目标权重与激活位（P32 日志）、regime 切换时聚焦策略按 fit 重排与缓存即时失效、紧急退出即时确认 + 60s 恢复窗口（新策略暂停）、AdaptiveController 紧急态新策略资金权重不再被抬高、冷却期内 regime 滞后推进；同时继续跟踪 ema_trend filter_stats 与 oscillation_harvest 首笔成交/exit_reason。

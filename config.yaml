@@ -2876,6 +2876,10 @@ agi_orchestrator:
     sequence_learning_ngram: 3
     sequence_learning_min_samples: 5
     sequence_learning_boost_scale: 0.3
+  coordination:
+    pending_stale_seconds: 3600
+    coverage_alert_enabled: true
+    linkage_alert_enabled: true
   strategy_lifecycle:
     enabled: true
     pause_permanently_frozen: true

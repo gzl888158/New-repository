@@ -242,6 +242,16 @@ class ConfigInitMixin:
             oa_cfg.get("range_bound_cold_start_min_range_quality"), 0.5)
         self._offensive_range_bound_cold_start_min_evaluations = max(1, safe_int(
             oa_cfg.get("range_bound_cold_start_min_evaluations"), 10))
+        # r263: AGI 统筹（跨闭环联动 / 待确认队列 / 启用策略覆盖缺口）
+        coord_cfg = agi_cfg.get("coordination", {}) or {}
+        if not isinstance(coord_cfg, dict):
+            coord_cfg = {}
+        self._coordination_pending_stale_seconds = max(0.0, safe_float(
+            coord_cfg.get("pending_stale_seconds"), 3600.0))
+        self._coordination_coverage_alert_enabled = bool(
+            coord_cfg.get("coverage_alert_enabled", True))
+        self._coordination_linkage_alert_enabled = bool(
+            coord_cfg.get("linkage_alert_enabled", True))
 
 
     def _init_strategy_trend_guard_configs(self, agi_cfg: dict) -> None:

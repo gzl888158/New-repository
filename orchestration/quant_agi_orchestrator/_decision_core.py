@@ -22,6 +22,7 @@ from risk.dynamic_allocator import MarketRegime
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
 from ._range_strategy import apply_range_bound_selection
+from ._coordination import apply_coordination_to_decision
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -224,6 +225,7 @@ class DecisionCoreMixin:
                 "warnings": ["equity unavailable or non-positive; allocation aborted (fail-closed)"],
                 "strategy_allocations": {},
             }
+            apply_coordination_to_decision(self, decision, perception, rationale)
             return decision
 
         # 贡献归因 → 资金重分配建议
@@ -310,6 +312,7 @@ class DecisionCoreMixin:
         else:
             logger.debug("[AGI-Decide] no dynamic_allocator; skipping")
 
+        apply_coordination_to_decision(self, decision, perception, rationale)
         return decision
 
 

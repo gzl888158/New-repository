@@ -159,6 +159,34 @@ class AGIOrchestratorMixin:
                     )
             return snapshot
 
+        def _agi_top_level_linkage_snapshot(self) -> Dict[str, Any]:
+            """Return read-only TopLevelAGI linkage state for AGI coordination (r263)."""
+            coordinator = getattr(self, "top_level_agi", None)
+            if coordinator is None:
+                return {}
+            try:
+                getter = getattr(coordinator, "get_linkage_state", None)
+                if callable(getter):
+                    state = getter()
+                    return dict(state) if isinstance(state, dict) else {}
+            except Exception as exc:
+                logger.debug("[AGI-Coordination] top-level linkage snapshot failed: {}", exc)
+            return {}
+
+        def _agi_pending_actions_snapshot(self) -> Dict[str, Any]:
+            """Return read-only pending confirmation summary for AGI coordination (r263)."""
+            channel = getattr(self, "restricted_execution_channel", None)
+            if channel is None:
+                return {}
+            try:
+                getter = getattr(channel, "get_pending_summary", None)
+                if callable(getter):
+                    summary = getter()
+                    return dict(summary) if isinstance(summary, dict) else {}
+            except Exception as exc:
+                logger.debug("[AGI-Coordination] pending actions snapshot failed: {}", exc)
+            return {}
+
         def _agi_capital_reconciliation_snapshot(self) -> Dict[str, Any]:
             """Return the controller's current account-versus-ledger margin state."""
             snapshot: Dict[str, Any] = {"available": False}

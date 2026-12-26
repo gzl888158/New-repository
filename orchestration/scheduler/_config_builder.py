@@ -1529,6 +1529,9 @@ class ConfigBuilderMixin:
                     strategy_resume_deployer=self._strategy_resume_deployer,
                     always_require_confirmation=agi_cfg.get("always_require_confirmation", ["reallocate"]),
                 )
+                self.agi_orchestrator.set_pending_actions_provider(
+                    self._agi_pending_actions_snapshot
+                )
                 logger.info("QuantAGIOrchestrator assembled (agi_orchestrator.enabled=true)")
             except Exception as e:
                 self.agi_orchestrator = None
@@ -1569,6 +1572,10 @@ class ConfigBuilderMixin:
                     learning_memory=self.agent_learning_memory,
                     config=top_agi_cfg,
                 )
+                if self.agi_orchestrator is not None:
+                    self.agi_orchestrator.set_top_level_linkage_provider(
+                        self._agi_top_level_linkage_snapshot
+                    )
                 logger.info("TopLevelAGICoordinator assembled (top_level_agi.enabled=true)")
             except Exception as e:
                 self.top_level_agi = None

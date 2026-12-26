@@ -205,6 +205,8 @@ class QuantAGIOrchestrator(
         self._opening_readiness_provider = None
         self._capital_reconciliation_provider = None
         self._strategy_health_provider = None
+        self._top_level_linkage_provider = None
+        self._pending_actions_provider = None
 
         self._init_runtime_state()
 
@@ -259,6 +261,16 @@ class QuantAGIOrchestrator(
     def set_strategy_health_provider(self, provider) -> None:
         """Inject a read-only per-strategy runtime health provider (r262)."""
         self._strategy_health_provider = provider
+
+
+    def set_top_level_linkage_provider(self, provider) -> None:
+        """Inject a read-only TopLevelAGI linkage state provider (r263)."""
+        self._top_level_linkage_provider = provider
+
+
+    def set_pending_actions_provider(self, provider) -> None:
+        """Inject a read-only pending-action queue summary provider (r263)."""
+        self._pending_actions_provider = provider
 
 
 

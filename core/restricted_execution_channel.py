@@ -772,6 +772,34 @@ class RestrictedExecutionChannel:
         logger.info(f"[RESTRICTED-EXEC] action {status}: trace_id={trace_id}")
         return {"success": True, "trace_id": trace_id, "status": status}
 
+    def get_pending_summary(self) -> Dict[str, Any]:
+        """返回待人工确认队列摘要（只读；文件缺失/损坏时返回零值，fail-closed）。"""
+        items = self._load_pending()
+        by_type: Dict[str, int] = {}
+        oldest_age = 0.0
+        now = datetime.now()
+        count = 0
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            count += 1
+            action_type = str(item.get("type") or "unknown")
+            by_type[action_type] = by_type.get(action_type, 0) + 1
+            raw_ts = item.get("timestamp")
+            if not raw_ts:
+                continue
+            try:
+                dt = datetime.fromisoformat(str(raw_ts))
+                ref = datetime.now(dt.tzinfo) if dt.tzinfo is not None else now
+                oldest_age = max(oldest_age, max(0.0, (ref - dt).total_seconds()))
+            except (TypeError, ValueError):
+                continue
+        return {
+            "count": count,
+            "by_type": by_type,
+            "oldest_age_seconds": round(oldest_age, 1),
+        }
+
     def get_stats(self) -> Dict[str, Any]:
         """返回通道统计（深拷贝）。"""
         return dict(self._stats)

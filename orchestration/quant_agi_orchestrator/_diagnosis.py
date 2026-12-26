@@ -240,6 +240,13 @@ class DiagnosisMixin:
                 "message": str(efficacy.get("message") or "动作起效率偏低"),
             })
 
+        # 统筹缺口/跨闭环联动诊断（r263：只读告警，不改变动作生成）
+        try:
+            from ._coordination import diagnose_coordination_gaps
+            diagnose_coordination_gaps(self, perception, alerts)
+        except Exception as exc:
+            logger.warning(f"[AGI-Diagnose] coordination gap diagnosis failed (degraded): {exc}")
+
         logger.info(f"[AGI-Diagnose] {len(alerts)} alerts")
         return alerts
 

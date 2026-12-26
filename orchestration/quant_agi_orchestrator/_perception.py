@@ -18,6 +18,7 @@ from risk.dynamic_allocator import MarketRegime
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
 from ._range_strategy import build_strategy_activity
+from ._coordination import build_orchestration_view
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -292,6 +293,13 @@ class PerceptionMixin:
         except Exception as exc:
             logger.warning("[AGI-Perceive] strategy activity perception failed: {}", exc)
             perception["strategy_activity"] = {}
+
+        # 统筹视图（r263：启用策略全集/贡献覆盖/顶层联动/待确认队列，只读 fail-closed）
+        try:
+            perception["orchestration_view"] = build_orchestration_view(self, perception)
+        except Exception as exc:
+            logger.warning("[AGI-Perceive] orchestration view failed: {}", exc)
+            perception["orchestration_view"] = {}
 
         return perception
 

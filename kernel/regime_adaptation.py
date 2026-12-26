@@ -13,6 +13,43 @@ def _finite(v: Any, default: float) -> float:
         return default
 
 
+_TREND_FOLLOWING = ("trend", "ema_trend", "donchian_breakout")
+_MEAN_REVERSION = ("grid", "oscillation_harvest", "scalping")
+_DIRECTIONAL_REGIMES = ("trend_bullish", "trend_bearish", "breakout", "breakdown")
+
+
+def trend_phase_strategy_factor(strategy: str, trend_phase: Any, regime: Any) -> float:
+    """r274: strategy multiplier from trend phase (only directional regimes)."""
+    phase = str(trend_phase or "").strip().lower()
+    reg = str(regime or "").strip().lower()
+    if phase not in ("accelerating", "exhausting"):
+        return 1.0
+    if reg not in _DIRECTIONAL_REGIMES:
+        return 1.0
+    s = str(strategy or "").strip().lower()
+    if s in _TREND_FOLLOWING:
+        return 1.15 if phase == "accelerating" else 0.70
+    if s in _MEAN_REVERSION:
+        return 0.95 if phase == "accelerating" else 1.10
+    return 1.0
+
+
+def apply_trend_phase_to_weights(
+    weights: Dict[str, float], trend_phase: Any, regime: Any,
+) -> Dict[str, float]:
+    """Scale weights in place by trend-phase strategy factor (non-negative)."""
+    if not isinstance(weights, dict):
+        return weights
+    for s in list(weights):
+        factor = trend_phase_strategy_factor(s, trend_phase, regime)
+        if factor != 1.0:
+            try:
+                weights[s] = max(0.0, float(weights[s]) * factor)
+            except (TypeError, ValueError):
+                continue
+    return weights
+
+
 def resolve_regime_confidence_gate(adaptive_cfg: Any, default: float = 0.5) -> float:
     """Parse adaptive_strategy.regime_confidence_gate safely into [0, 1]."""
     if not isinstance(adaptive_cfg, dict):

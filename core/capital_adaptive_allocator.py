@@ -38,6 +38,7 @@ from kernel.strategy_switch_matrix import (
     canonical_regime,
     regime_fit,
 )
+from kernel.regime_adaptation import trend_phase_strategy_factor
 
 
 DECISION_LOG_SCHEMA = "allocation_decision.v1"
@@ -143,6 +144,7 @@ class CapitalAdaptiveAllocator:
         # r268: 低置信/陈旧 regime 不重排聚焦；regime 变化时使焦点缓存立即失效
         self._focus_regime_min_confidence = _f(cfg.get("focus_regime_min_confidence"), 0.5)
         self._last_focus_regime = ""
+        self._last_focus_trend_phase = ""
         # r269: 聚焦 regime 滞回（默认 180s，与 P32 滞后同口径；0=关闭），防高置信 flicker 立即翻转焦点
         self._focus_regime_hysteresis_sec = max(0.0, _f(cfg.get("focus_regime_hysteresis_sec"), 180.0))
         self._focus_regime_proposed = ""
@@ -241,8 +243,11 @@ class CapitalAdaptiveAllocator:
         result = result or list(self._strategy_priority)
         regime = self._focus_regime_name()
         if regime and len(result) > 1:
+            phase = getattr(self, "_last_focus_trend_phase", "")
             indexed = list(enumerate(result))
-            indexed.sort(key=lambda pair: (-regime_fit(pair[1], regime), pair[0]))
+            indexed.sort(key=lambda pair: (
+                -regime_fit(pair[1], regime) * trend_phase_strategy_factor(pair[1], phase, regime),
+                pair[0]))
             result = [s for _, s in indexed]
         return result
 
@@ -261,6 +266,7 @@ class CapitalAdaptiveAllocator:
             logger.debug(f"Focus regime provider failed: {e}")
             return self._last_focus_regime
         if isinstance(raw, dict):
+            self._last_focus_trend_phase = str(raw.get("trend_phase") or "")
             if raw.get("data_stale") is True:
                 return self._last_focus_regime
             conf_raw = raw.get("confidence")
@@ -269,6 +275,8 @@ class CapitalAdaptiveAllocator:
                 if conf < 0 or conf < self._focus_regime_min_confidence:
                     return self._last_focus_regime
             raw = raw.get("regime")
+        else:
+            self._last_focus_trend_phase = ""
         if not raw:
             return self._last_focus_regime
         name = canonical_regime(raw)

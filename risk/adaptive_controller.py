@@ -40,6 +40,11 @@ from kernel.regime_adaptation import (
     blend_regime_fit,
     regime_info_trusted,
     resolve_regime_confidence_gate,
+    trend_phase_strategy_factor,
+)
+from kernel.regime_performance_feedback import (
+    get_regime_performance_multiplier,
+    load_regime_performance,
 )
 
 class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, AdaptiveCapitalUtilizationMixin, AdaptiveSignalRelaxationMixin, AdaptiveSizingMixin, AdaptiveHealthMonitorMixin, AdaptiveTuningClosedLoopMixin):
@@ -606,7 +611,43 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                     if s in scores:
                         scores[s] = max(0.1, min(1.0, blend_regime_fit(
                             scores[s], regime_fit(s, canon), conf, gate)))
+            # r274: 趋势阶段（加速/衰竭）+ regime 条件历史胜率反馈
+            phase = ro.get("trend_phase")
+            if phase:
+                for s in list(scores):
+                    factor = trend_phase_strategy_factor(s, phase, canon)
+                    if factor != 1.0:
+                        scores[s] = max(0.1, min(1.0, scores[s] * factor))
+            return self._apply_regime_performance_feedback(scores, canon)
 
+        return scores
+
+    def _apply_regime_performance_feedback(self, scores: Dict[str, float], canon: str) -> Dict[str, float]:
+        """r274: multiply scores by bounded regime-conditional win-rate multiplier."""
+        if canon in ("", "unknown") or canon in EMERGENCY_REGIMES:
+            return scores
+        cfg = (getattr(self, "config", None) or {}).get("adaptive_strategy", {}) or {}
+        if not isinstance(cfg, dict) or not cfg.get("regime_performance_feedback_enabled", False):
+            return scores
+        provider = getattr(self, "_regime_performance_provider", None)
+        try:
+            if provider is not None:
+                stats = provider()
+            else:
+                stats = load_regime_performance(
+                    db_path=str(cfg.get("regime_performance_db", "data/trading.db")),
+                    lookback_days=int(cfg.get("regime_performance_lookback_days", 30)),
+                    min_samples=int(cfg.get("regime_performance_min_samples", 8)),
+                    prior_weight=float(cfg.get("regime_performance_prior_weight", 8.0)),
+                    max_adjust=float(cfg.get("regime_performance_max_adjust", 0.12)),
+                    cache_ttl_sec=float(cfg.get("regime_performance_cache_ttl_sec", 300.0)),
+                )
+        except Exception:
+            return scores
+        for s in list(scores):
+            mult = get_regime_performance_multiplier(stats, s, canon)
+            if mult != 1.0:
+                scores[s] = max(0.1, min(1.0, scores[s] * mult))
         return scores
 
     def _calculate_risk_scores(self, strategy_perf: Dict[str, Dict[str, Any]]) -> Dict[str, float]:

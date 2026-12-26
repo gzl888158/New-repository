@@ -1485,6 +1485,14 @@ adaptive_position_sizing:
 adaptive_strategy:
   # r273：AdaptiveController 的 regime 倾斜置信度门（低置信/过期不做方向倾斜与 fit 混合）
   regime_confidence_gate: 0.5
+  # r274：regime×策略历史胜率反馈（trading.db 近 30 日已平仓交易按 regime 归因，贝叶斯收缩后 ±12% 乘数）
+  regime_performance_feedback_enabled: true
+  regime_performance_db: data/trading.db
+  regime_performance_lookback_days: 30
+  regime_performance_min_samples: 8
+  regime_performance_prior_weight: 8
+  regime_performance_max_adjust: 0.12
+  regime_performance_cache_ttl_sec: 300
 risk_budget:
   enabled: true
   daily_risk_budget_pct: 0.02

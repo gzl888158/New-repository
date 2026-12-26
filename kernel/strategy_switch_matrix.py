@@ -15,6 +15,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Iterable, Optional
 
+from kernel.regime_adaptation import apply_trend_phase_to_weights
+
 LEGACY_SWITCH_STRATEGIES = ("grid", "trend", "scalping", "arbitrage")
 EXTENDED_SWITCH_STRATEGIES = ("ema_trend", "oscillation_harvest", "donchian_breakout")
 ALL_SWITCH_STRATEGIES = LEGACY_SWITCH_STRATEGIES + EXTENDED_SWITCH_STRATEGIES
@@ -128,6 +130,7 @@ def extended_position_adjustments(
 def extended_target_weights(
     regime: Any, abs_trend: float = 0.0, enabled: Optional[Iterable[str]] = None,
     momentum: float = 0.0, trend_factor: Optional[float] = None,
+    trend_phase: Optional[str] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """P32 新策略目标权重/激活位（未启用的策略权重 0、active False）。
 
@@ -188,6 +191,8 @@ def extended_target_weights(
     else:
         weights = {"ema_trend": 0.08, "donchian_breakout": 0.03, "oscillation_harvest": 0.10}
         active = {"ema_trend": True, "donchian_breakout": True, "oscillation_harvest": True}
+    if trend_phase:
+        apply_trend_phase_to_weights(weights, trend_phase, r)
     for s in EXTENDED_SWITCH_STRATEGIES:
         if s not in enabled_set:
             weights[s] = 0.0

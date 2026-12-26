@@ -1212,15 +1212,22 @@ class MarketRegimeEngine:
         """优先消费 arbiter / detector 的细粒度输出；若不可用再回退主引擎。"""
         return resolve_fused_regime(self, symbol)
 
+    def _attach_trend_phase(self, result: Dict[str, Any], symbol: Optional[str] = None) -> Dict[str, Any]:
+        """r274: expose cached ADX slope/trend phase to adaptive consumers."""
+        detail = self._symbol_trend_detail.get(symbol or self._base_symbol) or {}
+        result.setdefault("adx_slope", float(detail.get("adx_slope", 0.0) or 0.0))
+        result.setdefault("trend_phase", str(detail.get("trend_phase") or "stable"))
+        return result
+
     def get_regime(self, include_fusion: bool = True) -> Dict[str, Any]:
         """获取当前市场状态。优先融合细粒度 detector/arbiter 结果。"""
         fused = self._get_fused_regime() if include_fusion else None
         if fused is not None:
             fused["data_stale"] = fused.get("data_stale", False) or self._data_stale
-            return fused
+            return self._attach_trend_phase(fused)
 
         regime = self._current_regime.value if self._current_regime else "unknown"
-        return tag({
+        return self._attach_trend_phase(tag({
             "regime": regime,
             "normalized_regime": regime,
             "state": regime,
@@ -1231,7 +1238,7 @@ class MarketRegimeEngine:
             "factor_weights": self._factor_weights,
             "last_update": self._last_update.isoformat() if self._last_update else None,
             "data_stale": self._data_stale,
-        }, "main_engine_native")
+        }, "main_engine_native"))
 
     def is_symbol_data_fresh(self, symbol: str) -> bool:
         """判断指定币种的行情采集是否新鲜（供上游门控做 fail-closed 判定）。
@@ -1258,7 +1265,7 @@ class MarketRegimeEngine:
         if fused is not None:
             fused["symbol_specific"] = True
             fused["data_stale"] = fused.get("data_stale", False) or not self.is_symbol_data_fresh(symbol)
-            return fused
+            return self._attach_trend_phase(fused, symbol)
 
         # 优先返回独立计算的币种状态
         if symbol in self._symbol_regimes:
@@ -1292,7 +1299,7 @@ class MarketRegimeEngine:
                                           self._range_snapshot_cache)
             if snapshot:
                 result.update(snapshot)
-            return tag(result, "main_engine_symbol")
+            return self._attach_trend_phase(tag(result, "main_engine_symbol"), symbol)
 
         # 回退：基于BTC基准 + 币种特定缓存数据
         regime = self._current_regime.value if self._current_regime else "unknown"

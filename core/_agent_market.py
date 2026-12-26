@@ -24,6 +24,7 @@ from kernel.strategy_switch_matrix import (
     canonical_regime,
     extended_target_weights,
 )
+from kernel.regime_adaptation import apply_trend_phase_to_weights
 
 
 class AgentMarketMixin:
@@ -387,6 +388,10 @@ class AgentMarketMixin:
             # 温和震荡：网格 + 剥头皮均衡
             target = {"grid": 0.40, "trend": 0.10, "scalping": 0.35, "arbitrage": 0.15}
             logger.info(f"P32: Strategy switch -> GRID+SCALP for {symbol} (|trend|={abs_trend:.2f})")
+        # r274: 趋势阶段（加速/衰竭）调整目标权重——衰竭趋势降趋势跟随、提均值回归
+        phase = str(fused.get("trend_phase") or "") if fused else ""
+        if phase:
+            apply_trend_phase_to_weights(target, phase, regime_str)
         # r267: 新策略（ema_trend/oscillation_harvest/donchian_breakout）纳入目标权重/激活位
         enabled_ext = self._extended_switch_enabled()
         if enabled_ext:
@@ -395,7 +400,7 @@ class AgentMarketMixin:
             trend_factor = float(fused.get("trend_strength", -1.0) or -1.0) if fused else -1.0
             ext = extended_target_weights(
                 regime_str, abs_trend, enabled_ext,
-                momentum=momentum, trend_factor=trend_factor,
+                momentum=momentum, trend_factor=trend_factor, trend_phase=phase,
             )
             target.update({k: v for k, v in ext["weights"].items() if v > 0})
             active.update(ext["active"])

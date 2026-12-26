@@ -1,0 +1,62 @@
+r273: 市场趋势判断自适应策略自动识别调整深化（2026-12-27，系统停机状态下实施）
+依据：用户指令「市场趋势判断自适应策略自动识别调整深化」+ 12-21/12-27 日志实测 + r267–r269 自适应切换链路。
+
+一、问题定位（代码 + 日志证据）
+1) 别名口径不统一：canonical_regime 仅覆盖 trend_up/trending_up/bullish 等少数别名，缺
+   strong/weak_trend_up/down、uptrend/downtrend、sideways、rangebound、high_vol/low_vol/volatile 等
+   本地/历史名；导致 regime_fit 恒 1.0、聚焦 regime 滞回把同一状态别名当成切换、AdaptiveController
+   legacy 倾斜分支失配。更严重：core/_agent_market._select_active_strategies_impl 与
+   _select_regime_target_weights 直接用原始 regime_str 判紧急，high_volatility 等别名可绕过 emergency 停用。
+2) 趋势判断缺「趋势阶段」：compute_trend_vote 只输出当前 ADX 水平，_calculate_trend_score 无 ADX 斜率，
+   无法区分「ADX 低位抬升（加速）」与「ADX 高位回落（衰竭）」，易在趋势尾段继续加仓/追高。
+   日志：12-21 主引擎 regime 707 次（range_bound 485 / trend_bearish 215 / trend_bullish 7），
+   RegimeArbiter 冲突 2429 次；12-27 停机前 78 次 range_bound、冲突 270 次。
+3) AdaptiveController 资金权重倾斜未看 regime 置信度/新鲜度：低置信或 stale regime 仍按 ±0.2 倾斜、
+   并用 regime_fit 覆盖引擎已收缩的 adjustment（与聚焦/P32 的置信门不一致）。
+4) 自适应权重调整高频抖动：12-21 单日 allocation shift 1385 次（中位最大变动 4.44%），12-27 约 1.5h 内 154 次
+   （中位 6.19%，约每 35s 一次），利用率循环无节流/死区，权重持续摆动。
+5) AdaptiveController._map_market_regime 对 sideways/strong_trend_up/uptrend 等别名回落 UNKNOWN。
+
+二、修复内容（r273）
+1) 统一 regime 词表（kernel/strategy_switch_matrix.py）：扩展 _REGIME_ALIASES 覆盖本地/历史别名
+   （strong/weak_trend_up/down、uptrend/downtrend、sideways/rangebound、high_vol/low_vol/volatile/
+   volatility_spike），全部 canonical 到 trend_bullish/trend_bearish/range_bound/extreme_volatility。
+2) 融合边界归一（core/_agent_market_regime.py）：fused_regime_data 输出前 canonical_regime；
+   新增 adx_slope / trend_phase 透传字段，下游 P32/门控/聚焦/控制器只看到统一词表。
+3) P32 全链路归一（core/_agent_market.py）：_map_engine_regime_to_local、_select_active_strategies_impl
+   （先归一后判 emergency/置信门/滞回/目标权重）、_apply_regime_hysteresis、_select_regime_target_weights
+   统一 canonical；别名不再绕过紧急停用、不再触发滞回抖动。
+4) 趋势阶段因子（services/trend_vote.py + services/market_regime_engine.py + kernel/regime_adaptation.py）：
+   compute_trend_vote 计算 ADX 3 根斜率 adx_slope；引擎按 market_regime.trend_adx_slope_weight（生产 0.15）
+   与 trend_adx_slope_scale（10.0）对趋势得分做加速加分/衰竭减分（不翻转方向），
+   _symbol_trend_detail 写入 adx_slope/trend_phase（accelerating/exhausting/stable）；默认权重 0 保持旧契约。
+5) AdaptiveController regime 倾斜深化（risk/adaptive_controller.py）：
+   - 新增 adaptive_strategy.regime_confidence_gate（生产 0.5）；regime_info_trusted：data_stale 或
+     confidence<gate 时跳过全部方向倾斜与 fit 混合（保持引擎 adjustment 原值）；
+   - 新策略按置信度在「引擎 adjustment」与「regime_fit」间插值 blend_regime_fit
+     （w=(conf-gate)/(1-gate)，缺失 confidence 保持纯 fit 旧行为）；
+   - legacy 倾斜改用 canonical regime；_map_market_regime 支持别名归一后映射。
+6) 自适应权重调整防抖（risk/_adaptive_signal_relaxation.py + risk/_adaptive_capital_utilization.py）：
+   _apply_allocation_shift 支持 force 参数；利用率循环传 force=False，受 risk_budget.reallocation
+   min_interval_sec（生产 300s）节流与 min_delta（生产 0.01）死区约束；显式调仓默认 force=True 不受限；
+   仅在权重实际变化时记录 _last_allocation_shift_ts。
+7) 新纯函数模块 kernel/regime_adaptation.py：resolve_regime_confidence_gate / trend_phase_from_slope /
+   apply_adx_slope_factor / regime_info_trusted / blend_regime_fit（无 I/O，可单测）。
+
+三、测试与门禁
+- 新增 tests/unit/test_r273_trend_regime_adaptive_deepening.py（24 例：别名归一/映射/紧急别名/P32 滞回/
+  fused 透传、ADX 斜率相位与引擎得分、控制器低置信与 stale 跳过/置信度插值/缺失 confidence 兼容/
+  regime 映射别名、allocation shift 节流+force 旁路+死区、config 锚定）。
+- 定向回归：r273 + r267 + r268 + r269 + r176 + auto_strategy_mode + market_regime_engine +
+  adaptive_strategy_updates 共 222 passed；修复 __init__ 超长增长后 r273+r268 38 passed。
+- 门禁：complexity_freeze 显式 --update 刷新基线（618 文件/282774 LOC，净增 +163 LOC，[C]=0）；PASS。
+  architecture PASS（包 21/环 1）；blocking_rest_guard PASS（存量 9）；blocking_rest_transitive 存量 9 条未新增；
+  dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
+- 全量回归：9822 passed, 1 skipped, 0 failed in 899.78s（系统停机状态下执行，无运行态竞态），
+  证据见 docs/ops/_r273_full_regression.txt。
+
+四、边界与观察项
+- 系统当前处于停机状态（用户 01:36 停止），本轮未启动/重启、未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+- 启动后观察：fused/日志中 regime 词表统一、trend_phase 出现 accelerating/exhausting、低置信 regime 不再推动
+  AdaptiveController 倾斜、allocation shift 频率从约 35s/次降到 ≥300s/次且单次幅度受控、紧急别名（如
+  high_volatility）正确停用 grid/trend、sideways 不再引起滞回抖动。

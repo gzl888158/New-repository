@@ -30,6 +30,7 @@ from loguru import logger
 
 from strategies._trend_base import TrendStrategyBase
 from strategies.trend_sub_strategies import _atr
+from strategies._oscillation_filter_adaptive import OscillationFilterAdapter
 
 
 class OscillationHarvestStrategy(TrendStrategyBase):
@@ -98,6 +99,18 @@ class OscillationHarvestStrategy(TrendStrategyBase):
 
         # 可观测性：过滤理由本地计数（get_health 暴露 + MetricsPipeline 埋点）
         self._filter_stats: Dict[str, int] = {}
+
+        # r262: 过滤自适应（评估阶段过滤原因窗口 → 触及验证参数自适应，不放松趋势/质量门槛）
+        self._filter_adapter = OscillationFilterAdapter(
+            window=self._safe_int(self._cfg.get("filter_adaptive_window", 200), 200),
+            min_samples=self._safe_int(self._cfg.get("filter_adaptive_min_samples", 20), 20),
+            relax_ratio=self._safe_float(self._cfg.get("filter_adaptive_relax_ratio", 0.6), 0.6),
+            proximity_mult=self._safe_float(self._cfg.get("filter_adaptive_proximity_mult", 1.5), 1.5),
+            proximity_cap=self._safe_float(self._cfg.get("filter_adaptive_proximity_cap", 0.004), 0.004),
+        )
+        # 区间质量 EMA（供 AGI 感知策略活动 + 冷启动门控）
+        self._range_quality_ema: Optional[float] = None
+        self._last_range_quality: Optional[float] = None
 
     # ------------------------------------------------------------------
     # 市场状态过滤
@@ -222,7 +235,30 @@ class OscillationHarvestStrategy(TrendStrategyBase):
             return False
         return abs(ema_fast - ema_slow) / ema_slow > self._confirm_trend_threshold
 
-    def _compute_support_resistance(self, highs, lows, volumes=None) -> Optional[Dict[str, float]]:
+    def _effective_filter_params(self) -> Dict[str, Any]:
+        """过滤自适应有效触及参数（无适配器/异常时回退静态参数，fail-closed 不放宽）。"""
+        base: Dict[str, Any] = {
+            "mode": "neutral",
+            "min_band_touch_count": self._min_band_touch_count,
+            "touch_proximity_pct": self._touch_proximity_pct,
+        }
+        adapter = getattr(self, "_filter_adapter", None)
+        if adapter is None:
+            return base
+        try:
+            eff = adapter.effective_params(
+                self._min_band_touch_count, self._touch_proximity_pct)
+            if isinstance(eff, dict):
+                base.update(eff)
+        except Exception as e:
+            logger.debug(
+                f"[{getattr(self, '_strategy_name', 'oscillation_harvest')}] "
+                f"filter adapter failed, fallback static params: {e}"
+            )
+        return base
+
+    def _compute_support_resistance(self, highs, lows, volumes=None,
+                                    touch_proximity_pct: Optional[float] = None) -> Optional[Dict[str, float]]:
         """基于滚动高低点识别支撑/阻力（排除当前未完成 bar 以避免未来函数）。"""
         highs = np.asarray(highs, dtype=float)
         lows = np.asarray(lows, dtype=float)
@@ -238,7 +274,8 @@ class OscillationHarvestStrategy(TrendStrategyBase):
         range_pct = (resistance - support) / mid if mid > 0 else 0.0
 
         # 触及次数：统计窗口内价格触及支撑/阻力的次数（验证区间有效性，过滤单次极值假区间）
-        prox = mid * self._touch_proximity_pct if mid > 0 else 0.0
+        prox_pct = self._touch_proximity_pct if touch_proximity_pct is None else touch_proximity_pct
+        prox = mid * prox_pct if mid > 0 else 0.0
         window_lows = lows[-self._lookback_bars:-1]
         window_highs = highs[-self._lookback_bars:-1]
         support_touches = int(np.sum(window_lows <= support + prox))
@@ -304,11 +341,22 @@ class OscillationHarvestStrategy(TrendStrategyBase):
         range_quality = sym_regime.get("range_quality")
         if range_quality is not None:
             rq = self._safe_float(range_quality, 0.0)
+            # r262: 区间质量 EMA（供 AGI 感知策略活动 + 冷启动门控）
+            prev_ema = getattr(self, "_range_quality_ema", None)
+            self._range_quality_ema = rq if prev_ema is None else (0.3 * rq + 0.7 * prev_ema)
+            self._last_range_quality = rq
             if rq < getattr(self, "_min_range_quality", 0.45):
                 return {"signal": None, "reason": f"low_range_quality({rq:.2f})",
                         "range_quality": rq}
 
-        s_r = self._compute_support_resistance(highs, lows, volumes)
+        # r262: 过滤自适应（仅调整触及验证参数；趋势/质量/区间质量门槛不放松）
+        eff = self._effective_filter_params()
+        prox_pct = eff["touch_proximity_pct"]
+        if prox_pct != self._touch_proximity_pct:
+            s_r = self._compute_support_resistance(
+                highs, lows, volumes, touch_proximity_pct=prox_pct)
+        else:
+            s_r = self._compute_support_resistance(highs, lows, volumes)
         if not s_r:
             return None
 
@@ -337,8 +385,9 @@ class OscillationHarvestStrategy(TrendStrategyBase):
         oversold = rsi < self._rsi_oversold
         overbought = rsi > self._rsi_overbought
 
-        # 区间是否获多次触及验证（min_band_touch_count=0 视为不要求验证）
-        range_verified = self._min_band_touch_count <= 0 or touch_count >= self._min_band_touch_count
+        # 区间是否获多次触及验证（min_band_touch_count=0 视为不要求验证；r262 用自适应有效值）
+        min_touch = int(eff.get("min_band_touch_count", self._min_band_touch_count))
+        range_verified = min_touch <= 0 or touch_count >= min_touch
 
         # 做多：低点触及 + RSI 超卖；做空：高点触及 + RSI 超买
         direction = None
@@ -670,8 +719,14 @@ class OscillationHarvestStrategy(TrendStrategyBase):
         return quality
 
     def _record_filter(self, symbol: str, reason: str):
-        """记录一次过滤/拒绝原因（本地计数 + MetricsPipeline 埋点）。"""
+        """记录一次过滤/拒绝原因（本地计数 + MetricsPipeline 埋点 + 过滤自适应窗口）。"""
         self._filter_stats[reason] = self._filter_stats.get(reason, 0) + 1
+        adapter = getattr(self, "_filter_adapter", None)
+        if adapter is not None:
+            try:
+                adapter.record(reason)
+            except Exception:
+                pass
         try:
             self._increment_metric("oscillation_harvest_filter_total", 1.0,
                                    {"reason": reason, "symbol": symbol})
@@ -706,4 +761,12 @@ class OscillationHarvestStrategy(TrendStrategyBase):
         health["risk_lock_quality_boost"] = self._risk_lock_quality_boost
         health["adaptive_controller_injected"] = self._adaptive_controller is not None
         health["filter_stats"] = dict(self._filter_stats)
+        # r262: 过滤自适应 + 区间质量 EMA + 持仓标记（供 AGI 感知策略活动/冷启动门控）
+        adapter = getattr(self, "_filter_adapter", None)
+        health["adaptive_filter"] = adapter.snapshot() if adapter is not None else {}
+        rq_ema = getattr(self, "_range_quality_ema", None)
+        health["range_quality_avg"] = round(rq_ema, 4) if rq_ema is not None else None
+        rq_last = getattr(self, "_last_range_quality", None)
+        health["last_range_quality"] = round(rq_last, 4) if rq_last is not None else None
+        health["has_open_position"] = health.get("range_positions", 0) > 0
         return health

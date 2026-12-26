@@ -764,6 +764,10 @@ class OffensiveAllocationMixin:
                         if name in _bucket_cfg.get("strategies", set()):
                             _alert_boost = _bucket_cfg["boost_step"]
                             break
+                # 震荡市冷启动试探：冷启动候选统一按 cold_start_scale 缩放（含分桶覆盖后）
+                if str(name) in (alert.get("cold_start") or []):
+                    _alert_boost *= max(0.0, min(1.0, safe_float(
+                        getattr(self, "_offensive_range_bound_cold_start_scale", 0.5), 0.5)))
                 # 观察期冷却：距上次进攻不足 min_interval 个周期则跳过
                 # 连续盈利加速：连胜→缩短冷却；连续亏损→延长冷却
                 _eff_min_interval = min_interval

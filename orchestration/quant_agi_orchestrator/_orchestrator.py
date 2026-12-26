@@ -204,6 +204,7 @@ class QuantAGIOrchestrator(
         self._deployable_strategy_names_provider = None
         self._opening_readiness_provider = None
         self._capital_reconciliation_provider = None
+        self._strategy_health_provider = None
 
         self._init_runtime_state()
 
@@ -253,6 +254,11 @@ class QuantAGIOrchestrator(
     def set_capital_reconciliation_provider(self, provider) -> None:
         """Inject a read-only account/ledger reconciliation provider."""
         self._capital_reconciliation_provider = provider
+
+
+    def set_strategy_health_provider(self, provider) -> None:
+        """Inject a read-only per-strategy runtime health provider (r262)."""
+        self._strategy_health_provider = provider
 
 
 

@@ -1506,6 +1506,9 @@ class ConfigBuilderMixin:
                     self.agi_orchestrator.set_deployable_strategy_names_provider(
                         self.strategy_manager.get_enabled_strategy_names
                     )
+                self.agi_orchestrator.set_strategy_health_provider(
+                    self._agi_strategy_health_snapshot
+                )
                 self.agi_orchestrator.set_opening_readiness_provider(
                     self._agi_opening_readiness_snapshot
                 )

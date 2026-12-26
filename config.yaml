@@ -2790,6 +2790,10 @@ agi_orchestrator:
     range_bound_max_target: 0.25
     range_bound_min_interval_cycles: 2
     range_bound_max_offensive_strategies: 1
+    range_bound_cold_start_enabled: true
+    range_bound_cold_start_scale: 0.5
+    range_bound_cold_start_min_range_quality: 0.5
+    range_bound_cold_start_min_evaluations: 10
     max_offensive_strategies: 2
     max_total_allocation: 1.0
     profit_take:

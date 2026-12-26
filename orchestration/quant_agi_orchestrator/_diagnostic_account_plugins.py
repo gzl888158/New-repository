@@ -11,6 +11,7 @@ from loguru import logger
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 
 from ._serialization import _coerce_dict, build_strategy_metrics
+from ._range_strategy import select_cold_start_candidates
 
 
 # ============================================================================
@@ -735,6 +736,14 @@ def _offensive_candidates_and_alert(host, perception, regime, strength,
                 (strat_map.get(n) or {}).get("health_score"), 0.0),
             reverse=True,
         )[: max_offensive]
+    # 震荡市冷启动试探（r262）：真实健康候选未占满名额时，从感知的震荡策略候选中
+    # 补位「已充分评估 + 区间质量达标」的冷启动策略（不挤占真实健康候选）。
+    cold_start: List[str] = []
+    if is_range and len(healthy) < max_offensive:
+        cold_start = select_cold_start_candidates(
+            host, perception, healthy, quality_scores,
+            limit=max_offensive - len(healthy))
+        healthy = healthy + cold_start
     # 刷新 quality_score 快照（仅保留当前周期通过门控的策略，供跨周期审计）
     if host._offensive_quality_score_enabled:
         host._offensive_quality_score_snapshot = {
@@ -771,6 +780,12 @@ def _offensive_candidates_and_alert(host, perception, regime, strength,
         # 且处于恢复期时 <1.0；在此处应用，避免在 _offensive_allocation_actions
         # 中引用作用域外变量）。
         scaled_boost *= recovery_gear_scale
+        msg = (
+            f"{mode_label}({regime},强度{strength:.0%}) + 账户健康，"
+            f"进攻性加仓 A/B 策略 {healthy}"
+        )
+        if cold_start:
+            msg += f"（冷启动试探：{cold_start}）"
         alerts.append({
             "level": "info",
             "type": "offensive_opportunity",
@@ -778,10 +793,8 @@ def _offensive_candidates_and_alert(host, perception, regime, strength,
             "mode": "range_bound" if is_range else "trend",
             "boost_step": scaled_boost,
             "quality_scores": dict(quality_scores) if healthy else {},
-            "message": (
-                f"{mode_label}({regime},强度{strength:.0%}) + 账户健康，"
-                f"进攻性加仓 A/B 策略 {healthy}"
-            ),
+            "cold_start": cold_start,
+            "message": msg,
         })
 
 

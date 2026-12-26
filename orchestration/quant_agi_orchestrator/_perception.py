@@ -17,6 +17,7 @@ from loguru import logger
 from risk.dynamic_allocator import MarketRegime
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
+from ._range_strategy import build_strategy_activity
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -284,6 +285,13 @@ class PerceptionMixin:
                     "available": False,
                     "hard_block_reason": "opening_readiness_unavailable",
                 }
+
+        # 策略活动 + 震荡市策略排序选择（r262：感知→决策可追溯链路）
+        try:
+            perception["strategy_activity"] = build_strategy_activity(self, perception)
+        except Exception as exc:
+            logger.warning("[AGI-Perceive] strategy activity perception failed: {}", exc)
+            perception["strategy_activity"] = {}
 
         return perception
 

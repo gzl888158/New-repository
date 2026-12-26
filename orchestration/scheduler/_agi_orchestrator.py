@@ -138,6 +138,27 @@ class AGIOrchestratorMixin:
 
             return snapshot
 
+        def _agi_strategy_health_snapshot(self) -> Dict[str, Any]:
+            """Return read-only per-strategy runtime health snapshot for AGI perception (r262)."""
+            snapshot: Dict[str, Any] = {}
+            manager = getattr(self, "strategy_manager", None)
+            instances = getattr(manager, "_strategy_instances", None)
+            if not isinstance(instances, dict):
+                return snapshot
+            for name, strategy in instances.items():
+                if strategy is None or not hasattr(strategy, "get_health"):
+                    continue
+                try:
+                    health = strategy.get_health()
+                    if isinstance(health, dict):
+                        snapshot[str(name)] = dict(health)
+                except Exception as exc:
+                    logger.debug(
+                        "[AGI-StrategyActivity] health snapshot failed for {}: {}",
+                        name, exc,
+                    )
+            return snapshot
+
         def _agi_capital_reconciliation_snapshot(self) -> Dict[str, Any]:
             """Return the controller's current account-versus-ledger margin state."""
             snapshot: Dict[str, Any] = {"available": False}

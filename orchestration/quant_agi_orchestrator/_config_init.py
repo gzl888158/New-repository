@@ -233,6 +233,15 @@ class ConfigInitMixin:
                     "boost_step": max(0.0, safe_float(
                         bucket_cfg.get("boost_step"), self._offensive_range_bound_boost_step)),
                 }
+        # r262: 震荡市冷启动进攻（无 24h 成交的震荡策略在充分评估 + 区间质量达标时试探入选）
+        self._offensive_range_bound_cold_start_enabled = bool(
+            oa_cfg.get("range_bound_cold_start_enabled", True))
+        self._offensive_range_bound_cold_start_scale = max(0.0, min(1.0, safe_float(
+            oa_cfg.get("range_bound_cold_start_scale"), 0.5)))
+        self._offensive_range_bound_cold_start_min_range_quality = safe_float(
+            oa_cfg.get("range_bound_cold_start_min_range_quality"), 0.5)
+        self._offensive_range_bound_cold_start_min_evaluations = max(1, safe_int(
+            oa_cfg.get("range_bound_cold_start_min_evaluations"), 10))
 
 
     def _init_strategy_trend_guard_configs(self, agi_cfg: dict) -> None:

@@ -21,6 +21,7 @@ from loguru import logger
 from risk.dynamic_allocator import MarketRegime
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
+from ._range_strategy import apply_range_bound_selection
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -208,6 +209,9 @@ class DecisionCoreMixin:
             "rationale": [],
         }
         rationale: List[str] = decision["rationale"]
+
+        # 震荡市策略选择：把感知阶段排序选出的震荡策略带入决策（审计字段 + 理由）
+        apply_range_bound_selection(decision, perception, rationale)
 
         # fail-closed：无法确认权益（None 或 <=0）→ 保守空计划，不调用分配器
         if equity is None or safe_float(equity, 0.0) <= 0:

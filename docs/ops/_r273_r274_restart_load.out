@@ -1,0 +1,44 @@
+r273+r274 重启装载与验证（2026-12-27 03:20–03:27，用户确认「重启验证」）
+boot commit: b263755（tree_clean=true, dirty_count=0, dirty_py=[], config_dirty=[]）
+当前运行引擎: pid=23052, start_time=2026-12-27T03:20:11.25, boot epoch=1798312810
+
+一、启动
+- 启动前独立复核：项目 python.exe=0、8080 无 LISTENING（系统自 01:36 停机后未运行）。
+- WMI Win32_Process.Create 启动 start.py：ReturnValue=0, ProcessId=2612；startup_status phase=running、
+  main_ready/dashboard_ready=true、startup_elapsed=10s。
+- 进程结构正常：8 个 python（start/watchdog/main/dashboard 各 venv 壳+真实解释器成对）；
+  8080 LISTENING pid=19064。
+
+二、健康与状态
+- 03:22:23 health：HTTP 200，status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、
+  risk_state_fresh=true(age=7.61s, updated 03:22:15)、watchdog_phase=running、heartbeat_age=1s、
+  kill_switch_enabled=false、restart_count=0。
+- 03:26:08 复测 health：HTTP 200，status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、
+  risk_state_fresh=true(age=22.76s, updated 03:25:46)、watchdog_phase=running、heartbeat_age=7s、
+  kill_switch_enabled=false、restart_count=0。
+- heartbeat：pid=23052、last_update=03:22:21、uptime=130s+、thread_count=21、status=running。
+- intelligent_agent_state.json：blacklist_overrides=[]、saved_at=03:20:53（新引擎启动后保存仍为空）。
+
+三、r273/r274 装载验证
+- ProfitLockEngine 日志：breakeven=0.40%、exit@=0.25%（r272 配置保持生效）。
+- REGIME 日志：`[REGIME] range_bound | moderate | strength=0.40 | confidence=0.39`（canonical 词表）；
+  RegimeArbiter conflict 正常记录 resolved=range_bound；P32 输出 `GRID+SCALP`（range_bound 目标权重）。
+- allocation shift 防抖（r273）：利用率循环 03:21:10 应用一次（grid 0.0/ema 1.0 -> 0.7368/0.2632）后，
+  300s 内的利用率调用被节流；03:25:56 的第二次 shift 来自 `[AGI] reallocate deploy`（显式调仓 force=True，
+  按设计不受节流），非利用率循环高频抖动。
+- r274 regime 表现反馈数据通路（离线只读验证，与运行时同参数）：load_regime_performance 返回 29 个
+  (strategy, regime) 键；示例 grid×range_bound n=92 wr=0.4348 mult=0.9868、ema_trend×range_bound n=18
+  wr=0.5556 mult=1.0064、trend×trend_bearish n=15 wr=0.7333 mult=1.0238，乘数均在 ±12% 界内。
+- 持仓保护：XRP-USDT-SWAP grid long 0.05（entry 0.8037）在新引擎中被接管，active_orders 存在
+  已确认 SL 0.7832（qty 5.0）+ TP 0.8145/0.8214（qty 3/2），均为 live。
+
+四、日志（03:20 起）
+- 共 22 条 ERROR/CRITICAL，均为已知噪音：日志桥安装 2、#486 权益种子守卫 1、EXTERNAL_FLOW_STALE fetch_gap 1、
+  r175 外部资金流入重锚 +26 1、#129 manual_override_liveness 13、position_manager 同步代理超时 2；
+  Traceback = 0。
+
+五、边界与观察项
+- 仅执行用户确认的启动/验证，未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+- 观察期关注：利用率 allocation shift 保持 ≥300s/次、显式 reallocate deploy 合理频次、trend_phase=exhausting
+  时趋势跟随权重下降/均值回归上升、regime 历史表现乘数生效（grid×range_bound 略降、ema_trend×range_bound 略升）、
+  新持仓/旧仓 SL/TP 保护完整、无新增 Traceback。

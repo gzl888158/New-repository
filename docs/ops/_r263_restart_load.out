@@ -1,0 +1,35 @@
+r263 重启装载与观察期验证
+窗口：2026-12-26 10:24–10:32（Asia/Shanghai）。基线 HEAD 8a0c199（含 r263 feat fe1d779 + docs 8a0c199）。
+
+一、重启前检查
+- 10:24:41 health：status=ok / trading_engine=healthy / trading_ready=true / trading_paused=false / kill_switch=false / watchdog_phase=running / heartbeat_age=8s / risk_state_fresh=true（risk_state_age=26.5s）。
+- 出口 IP：代理 67.159.52.89（scripts/check_ip.py 私有 API code=0，白名单通过，账户权益 253.03 USDT；本地直连公网检测 ConnectionReset 既有噪音）。
+- 工作树干净：HEAD 8a0c199。
+
+二、停栈
+- 10:24:53 stop.py：停栈前在途单普查 0 笔（干净）；通知 6 个进程退出并全部退出；清理 data/app.lock、heartbeat.json、startup_status.json；端口 8080 已释放。
+- 独立复核：okx_quant_trading 相关 python 进程 0；8080 无 LISTENING。
+
+三、启动与就绪
+- 启动：WMI Win32_Process.Create 脱离会话运行 start.py（ReturnValue=0，launcher_pid=18696）。
+- 就绪：startup phase=running、main_ready=true、dashboard_ready=true、elapsed=10s。
+- 指纹：boot commit=8a0c199、pid=30336、tree_clean=true、dirty_count=0、dirty_py=[]、config_dirty=[]；heartbeat start_time=10:25:16.764712、status=running。
+- health（10:27:32 起）：status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、pause_source=none、kill_switch_enabled=false、risk_state_fresh=true/fresh、risk_state_age≈7.5s、watchdog_phase=running、heartbeat_age=5s；10:31:28 复测 heartbeat_age=0s、risk_state_age=0.33s。
+  - 说明：启动后约 130s 内 risk_gate_status.json 仍为上一进程 10:24:45 快照，health 按 r236 保护显示 pre_boot_snapshot/trading_ready=false；10:27:25 新进程写出首份 risk_gate_status.json 后自动转 fresh/ready=true。
+
+四、日志核查（10:25–10:32）
+- Traceback=0；无 OKX 401/50110；ERROR/CRITICAL 均为已知噪音：#486 启动权益种子守卫 1 条（10:25:41）；#129 豁免无持仓放开 13 symbol（10:26:40）；ML sklearn 缺失告警（既有）。
+- 策略加载：oscillation_harvest 加载成功（98.2ms/#5/redis=True/4 标的/1H/enabled=True），prelaunch_allow 门禁通过（opening_blocked=False），启动 -> RUNNING。
+- 分配初始化：initial weights 含 donchian_breakout 0.111；Enhanced rebalance 后 grid 0.424/trend 0.182/ema_trend 0.152/donchian_breakout…；oscillation_harvest 初始 2 USDT 被 Reclaim（utilization 0%），动态分配同步含 oscillation_harvest。
+- 监控循环：10:25:55 起过滤日志 higher_tf_trending（BTC/ETH/XRP）、range_untested（ARB）；10:26:07/10:29:18/10:30:31 ARB 持续 range_untested（已进入评估阶段过滤，过滤自适应窗口开始累积）。
+
+五、r263 新代码实盘验证（AGI 周期 10:30:59，cycle=6970，status=ok，errors=[]）
+- perception.orchestration_view：enabled_available=true、enabled_strategies=[donchian_breakout, ema_trend, grid, oscillation_harvest, trend]、contribution_strategies=[ema_trend, grid, trend]、enabled_without_contribution=[donchian_breakout, oscillation_harvest]、open_position_strategies=[ema_trend]、range_bound_selected=oscillation_harvest、top_level_linkage={available:true, funding_rebalance_needed:false, optimization_pause_advised:false, optimization_advised:false, health_grade:N/A, last_update:10:30:59.728185}、pending_actions={available:true, count:2, by_type:{reallocate:2}, oldest_age_seconds:6144748.7, stale:true}、pending_stale_seconds=3600。
+- decision.coordination：enabled_available=true、planned_strategies=[ema_trend, grid, trend]、unallocated_strategies=[donchian_breakout, oscillation_harvest]、allocation_coverage=0.6、open_position_strategies=[ema_trend]、range_bound_selected=oscillation_harvest、advisories=[pending_actions_stale]。
+- decision.rationale 4 条，含统筹 2 条：「统筹：2 个启用策略未纳入本轮分配计划 ['donchian_breakout', 'oscillation_harvest']（无 24h 贡献或观测/冷启动态，不自动增配）」「统筹：受限执行通道存在 2 条待确认动作（最久 1706.9h），待人工确认」。
+- diagnosis alerts 新增：pending_actions_stale（2 条最久 1706.9h≥1.0h）、enabled_strategy_unallocated（donchian_breakout/oscillation_harvest 无 24h 贡献）；top_level_* 未触发（联动标记均为 false，符合现状）。
+- r262 能力同步延续：strategy_activity oscillation_harvest filter_total=20（higher_tf_trending 15 / range_untested 5）、evaluation_samples=5、range_quality_avg=0.7739、adaptive_filter={samples:5, window:200, min_samples:20, mode neutral}、in_contribution=false；range_bound_selection.selected=oscillation_harvest（score=0.61、冷启动=是）；当前 regime=trending_up 未触发 range_bound 进攻。
+
+六、边界与后续
+- 未改密钥/白名单/代理/风控/分配权重/执行动作/DB；未 push。
+- 待观察：oscillation_harvest 评估样本≥20 且 range_untested 占比≥0.6 是否切 relax_touch（min_touch 2→1、邻近度 0.00225）并产生 entry；首笔成交 exit_reason；2 条历史 pending（spot_grid/spot_martingale reallocate，最久约 71 天）人工确认或清理；TopLevelAGI 联动标记触发时 top_level_* 告警回流。

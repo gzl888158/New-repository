@@ -202,7 +202,12 @@
         #tab-market,
         #tab-events,
         #tab-rejections,
-        #tab-copy {
+        #tab-copy,
+        #tab-tradfi,
+        #tab-spot,
+        #tab-contracts,
+        #tab-trend,
+        #tab-verification {
             flex: 1 1 0%;
             min-height: 0;
             flex-direction: column;
@@ -217,10 +222,24 @@
         #tab-capital > .grid-2x2,
         #tab-market > .grid-2x2,
         #tab-events > .grid-rows-2,
-        #tab-copy > .grid-rows-2 {
+        #tab-copy > .grid-rows-2,
+        #tab-tradfi > .grid-rows-2,
+        #tab-spot > .grid-rows-2,
+        #tab-contracts > .grid-rows-2,
+        #tab-trend > .grid-rows-2,
+        #tab-verification > .grid-2x2 {
             flex: 0 0 auto;
             /* 改为 visible：允许内部 panel/grid 的内容超出时由 #tab-* 容器统一滚动，
                避免 grid 自身裁剪掉首屏外的内容（综合概览/历史表现等被截断）。 */
+            overflow: visible;
+        }
+        /* 后装载模块（TradFi / 现货 / 合约 / 全局趋势 / 开单验证）：面板按内容自然撑开，
+           由 #tab-* 统一纵向滚动，避免被视口裁剪或每格内部分别出现滚动条。 */
+        #tab-tradfi > .grid-rows-2 > *,
+        #tab-spot > .grid-rows-2 > *,
+        #tab-contracts > .grid-rows-2 > *,
+        #tab-trend > .grid-rows-2 > * {
+            flex: 0 0 auto;
             overflow: visible;
         }
         /* 综合概览：上下两行自适应高度，首屏尽量完整展示 */
@@ -238,7 +257,8 @@
         #tab-positions > .grid-2x2,
         #tab-capital > .grid-2x2,
         #tab-market > .grid-2x2,
-        #tab-rejections > .grid-2x2 {
+        #tab-rejections > .grid-2x2,
+        #tab-verification > .grid-2x2 {
             height: clamp(480px, 72vh, 760px);
         }
 
@@ -1351,6 +1371,23 @@
                     <span class="panel-badge purple">symbol</span>
                 </div>
                 <div class="panel-body"><canvas id="rejectionSymbolChart"></canvas></div>
+            </div>
+        </div>
+        <!-- 开仓信号流全链路（进程级 / 累计回放，来自 signal_flow 统计快照） -->
+        <div class="panel" style="flex:0 0 auto;">
+            <div class="panel-header">
+                <span class="panel-title">🔗 信号流全链路（source → signal → executor → order → exchange）</span>
+                <span class="panel-badge blue" id="signalFlowBadge">--</span>
+            </div>
+            <div class="panel-body">
+                <div class="stats-grid cols-6" id="signalFlowStats"><div class="empty-state" style="grid-column:1/-1;">加载中…</div></div>
+                <div class="table-wrapper" style="margin-top:8px; max-height:240px;">
+                    <table class="data-table">
+                        <thead><tr><th>策略</th><th>received 接收</th><th>signal_rejected 信号拒</th><th>executor_queued 入队</th><th>order_rejected 订单拒</th><th>exchange_open_accepted 开仓成功</th><th>source_rejected 源头过滤</th></tr></thead>
+                        <tbody id="signalFlowStrategyTable"></tbody>
+                    </table>
+                </div>
+                <div class="query-note" id="signalFlowNote">统计口径：</div>
             </div>
         </div>
     </div>
@@ -4151,39 +4188,43 @@ function markLoadFailed(elId, hint) {
 }
 
 async function loadRejectionStats() {
+    // 各闭环模块并行加载，避免串行瀑布等待（任一失败不阻塞其余面板）
+    loadRegimeGateStats();
+    loadPerceptionStats();
+    loadOpsSelfHeal();
+    loadAutoOptimization();
+    loadTopLevelAgi();
     const data = await fetchAPI('/api/rejections/stats');
     if (data && data.success) renderRejectionStats(data);
     else if (data) showToast('拒单统计加载失败：' + (data.error || 'unknown'), 'warning');
-    else markLoadFailed('rejectionSummaryStats', '拒单统计不可用');
-    loadRegimeGateStats();
+    else {
+        markLoadFailed('rejectionSummaryStats', '拒单统计不可用（请检查授权 Token）');
+        markLoadFailed('signalFlowStats', '信号流全链路不可用（请检查授权 Token）');
+    }
 }
 
 async function loadRegimeGateStats() {
     const data = await fetchAPI('/api/regime_gate/stats');
     if (data && data.success) renderRegimeGateStats(data);
     else markLoadFailed('regimeGateStats', 'RegimeGate 统计暂不可用');
-    loadPerceptionStats();
 }
 
 async function loadPerceptionStats() {
     const data = await fetchAPI('/api/perception/stats');
     if (data && data.success) renderPerceptionStats(data);
     else markLoadFailed('perceptionStats', '感知侧闭环统计暂不可用');
-    loadOpsSelfHeal();
 }
 
 async function loadOpsSelfHeal() {
     const data = await fetchAPI('/api/ops_self_heal/summary');
     if (data && data.success) renderOpsSelfHeal(data);
     else markLoadFailed('opsSelfHealStats', '运维自愈统计暂不可用');
-    loadAutoOptimization();
 }
 
 async function loadAutoOptimization() {
     const data = await fetchAPI('/api/auto_optimization/summary');
     if (data && data.success) renderAutoOptimization(data);
     else markLoadFailed('autoOptimizationStats', '自动寻优统计暂不可用');
-    loadTopLevelAgi();
 }
 
 async function loadTopLevelAgi() {
@@ -4354,6 +4395,49 @@ function renderRejectionStats(d) {
     renderRejectionBar('rejectionLayerChart', d.by_layer || {}, '#06B6D4', 'rgba(6,182,212,0.6)', false);
     renderRejectionBar('rejectionReasonChart', d.by_reason_code || {}, '#F59E0B', 'rgba(245,158,11,0.6)', true);
     renderRejectionBar('rejectionSymbolChart', d.by_symbol || {}, '#8B5CF6', 'rgba(139,92,246,0.6)', true);
+
+    // 4. 信号流全链路（后端已返回 signal_flow，此前未展示）
+    renderSignalFlow(d.signal_flow || {});
+}
+
+function renderSignalFlow(sf) {
+    const el = document.getElementById('signalFlowStats');
+    if (!el) return;
+    const totals = sf.totals || {};
+    const fmt = v => Number(v ?? 0).toLocaleString();
+    const cards = [
+        ['接收 received', fmt(totals.received), ''],
+        ['信号拒绝 signal_rejected', fmt(totals.signal_rejected), 'red'],
+        ['执行入队 executor_queued', fmt(totals.executor_queued), 'blue'],
+        ['订单拒绝 order_rejected', fmt(totals.order_rejected), 'amber'],
+        ['开仓成功 exchange_open_accepted', fmt(totals.exchange_open_accepted), 'green'],
+        ['源头过滤 source_rejected', fmt(totals.source_rejected), ''],
+    ];
+    el.innerHTML = cards.map(([label, val, cls]) =>
+        `<div class="stat-card"><div class="stat-label">${label}</div><div class="stat-value ${cls}" style="font-size:14px;">${val}</div></div>`
+    ).join('');
+
+    const byStrategy = sf.by_strategy || {};
+    const tbody = document.getElementById('signalFlowStrategyTable');
+    if (tbody) {
+        const entries = Object.entries(byStrategy).sort((a, b) => (b[1].received ?? 0) - (a[1].received ?? 0));
+        tbody.innerHTML = entries.length
+            ? entries.map(([k, v]) =>
+                `<tr><td>${escHtml(k)}</td><td>${fmt(v.received)}</td><td>${fmt(v.signal_rejected)}</td>` +
+                `<td>${fmt(v.executor_queued)}</td><td>${fmt(v.order_rejected)}</td>` +
+                `<td style="color:var(--green);">${fmt(v.exchange_open_accepted)}</td><td>${fmt(v.source_rejected)}</td></tr>`
+              ).join('')
+            : '<tr><td colspan="7" class="empty-state">暂无信号流数据</td></tr>';
+    }
+
+    const badge = document.getElementById('signalFlowBadge');
+    if (badge) badge.textContent = sf.updated_at ? String(sf.updated_at).replace('T', ' ').slice(0, 19) : '--';
+    const note = document.getElementById('signalFlowNote');
+    if (note) {
+        const scope = sf.scope || '--';
+        const started = sf.started_at ? String(sf.started_at).replace('T', ' ').slice(0, 19) : '--';
+        note.textContent = `统计口径：${scope}（自 ${started} 起），每策略逐层转化；只读展示，不参与交易决策。`;
+    }
 }
 
 function renderRejectionBar(id, map, borderColor, bgColor, horizontal) {
@@ -4477,7 +4561,9 @@ let trendSnapshotCache = null;
 async function loadTrendTab(force) {
     loadGainersTab(force);
     try {
-        const resp = await fetch('/api/trend/scan');
+        const resp = await fetch(`${API_BASE}/api/trend/scan`, { headers: authHeaders() });
+        if (resp.status === 401) { openTokenModal(); throw new Error('HTTP 401 未授权'); }
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const body = await resp.json();
         const badge = document.getElementById('trendBadge');
         if (!body.available) {
@@ -4493,6 +4579,12 @@ async function loadTrendTab(force) {
         renderTrendTab();
     } catch (e) {
         console.error('loadTrendTab failed', e);
+        const badge = document.getElementById('trendBadge');
+        if (badge) badge.textContent = '加载失败';
+        document.getElementById('trendSummary').innerHTML =
+            `<div class="empty-state" style="grid-column:1/-1;">趋势快照加载失败（${escHtml(e.message || e)}）</div>`;
+        document.getElementById('trendTable').innerHTML =
+            '<tr><td colspan="12" class="empty-state">趋势快照加载失败</td></tr>';
     }
 }
 
@@ -4574,7 +4666,8 @@ let gainersCache = null;
 async function loadGainersTab(force) {
     const badge = document.getElementById('gainersBadge');
     try {
-        const resp = await fetch('/api/trend/gainers');
+        const resp = await fetch(`${API_BASE}/api/trend/gainers`, { headers: authHeaders() });
+        if (resp.status === 401) { openTokenModal(); throw new Error('HTTP 401 未授权'); }
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const body = await resp.json();
         if (!body.available) {
@@ -4594,9 +4687,13 @@ async function loadGainersTab(force) {
     } catch (e) {
         console.error('loadGainersTab failed', e);
         gainersCache = null;
-        if (badge) badge.textContent = '待装载';
+        const loadFailed = String(e && e.message || e).includes('HTTP 404')
+            || String(e && e.message || e).includes('HTTP 503');
+        if (badge) badge.textContent = loadFailed ? '待装载' : '加载失败';
         const sum = document.getElementById('gainersSummary');
-        if (sum) sum.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">涨幅榜接口尚未加载（需装载新版本后生效）</div>';
+        if (sum) sum.innerHTML = loadFailed
+            ? '<div class="empty-state" style="grid-column:1/-1;">涨幅榜接口尚未加载（需装载新版本后生效）</div>'
+            : `<div class="empty-state" style="grid-column:1/-1;">涨幅榜加载失败（${escHtml(e.message || e)}）</div>`;
         const tb = document.getElementById('gainersTable');
         if (tb) tb.innerHTML = '<tr><td colspan="10" class="empty-state">暂不可用</td></tr>';
     }
@@ -4673,7 +4770,9 @@ async function loadVerificationSummary() {
     }
     const day = dateInput?.value || '';
     try {
-        const resp = await fetch(`/api/verification/summary?date=${encodeURIComponent(day)}`);
+        const resp = await fetch(`${API_BASE}/api/verification/summary?date=${encodeURIComponent(day)}`, { headers: authHeaders() });
+        if (resp.status === 401) { openTokenModal(); throw new Error('HTTP 401 未授权'); }
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const agg = await resp.json();
         const badge = document.getElementById('verifDateBadge');
         if (badge) badge.textContent = `${agg.date || day}${agg.window === 'latest' ? '（最近全量）' : ''}`;
@@ -4693,12 +4792,18 @@ async function loadVerificationSummary() {
             : '<tr><td colspan="2" class="empty-state">无拒单记录</td></tr>';
     } catch (e) {
         console.error('loadVerificationSummary failed', e);
+        const statsEl = document.getElementById('verifSummaryStats');
+        if (statsEl) statsEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">当日开单漏斗加载失败（${escHtml(e.message || e)}）</div>`;
+        const rejEl = document.getElementById('verifRejectTable');
+        if (rejEl) rejEl.innerHTML = '<tr><td colspan="2" class="empty-state">加载失败</td></tr>';
     }
 }
 
 async function loadVerificationRecent() {
     try {
-        const resp = await fetch('/api/verification/recent?limit=30&days=7');
+        const resp = await fetch(`${API_BASE}/api/verification/recent?limit=30&days=7`, { headers: authHeaders() });
+        if (resp.status === 401) { openTokenModal(); throw new Error('HTTP 401 未授权'); }
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const body = await resp.json();
         const items = body.items || [];
         const badge = document.getElementById('verifRecentBadge');
@@ -4719,6 +4824,8 @@ async function loadVerificationRecent() {
             : '<tr><td colspan="6" class="empty-state">近 7 天无开单记录</td></tr>';
     } catch (e) {
         console.error('loadVerificationRecent failed', e);
+        const tb = document.getElementById('verifRecentTable');
+        if (tb) tb.innerHTML = `<tr><td colspan="6" class="empty-state">最近开单验证加载失败（${escHtml(e.message || e)}）</td></tr>`;
     }
 }
 
@@ -4728,7 +4835,9 @@ async function loadVerificationTrace(traceId) {
     if (!id) return;
     if (input) input.value = id;
     try {
-        const resp = await fetch(`/api/verification/trace/${encodeURIComponent(id)}`);
+        const resp = await fetch(`${API_BASE}/api/verification/trace/${encodeURIComponent(id)}`, { headers: authHeaders() });
+        if (resp.status === 401) { openTokenModal(); throw new Error('HTTP 401 未授权'); }
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const body = await resp.json();
         const badge = document.getElementById('verifTraceBadge');
         if (badge) badge.textContent = body.found ? '已找到' : '未找到';
@@ -4770,13 +4879,15 @@ async function loadVerificationTrace(traceId) {
             : '<tr><td colspan="3" class="empty-state">无轨迹数据</td></tr>';
     } catch (e) {
         console.error('loadVerificationTrace failed', e);
+        const tb = document.getElementById('verifTraceTable');
+        if (tb) tb.innerHTML = `<tr><td colspan="3" class="empty-state">轨迹加载失败（${escHtml(e.message || e)}）</td></tr>`;
     }
 }
 
 // ─── r132 告警投递账本（ledger_only 正式兜底，60s 低频） ───
 async function loadDeliveryLedger() {
     try {
-        const res = await fetch('/api/alerts/delivery_recent?limit=50');
+        const res = await fetch(`${API_BASE}/api/alerts/delivery_recent?limit=50`, { headers: authHeaders() });
         if (!res.ok) return;
         const body = await res.json();
         const rows = body.recent_receipts || [];

@@ -1,0 +1,92 @@
+r271: 自动策略持续亏损根因深化（剔除手动/外部盈亏口径，2026-12-26 21:55–22:15，只读）
+口径：trades 表排除 strategy_name in ('sync','manual_override')；pnl_usdt 已扣平仓费、未扣开仓费；真实净估算 = pnl_usdt - 0.4×fees（r265 账单对账开仓/平仓费≈0.45，maker 0.0002 / taker 0.0005；若开仓 taker 则更差）。手动/外部单自身盈亏不计入，但其对自动策略止损保护/净持仓的污染单独列示。
+数据源：data/trading.db、data/manual_override_positions.json、data/conditional_orders.json、data/position_state.json、data/signal_flow_stats.json、logs/trading_2026-12-24/25/26.log(.zip)、config.yaml、core/profit_lock_engine.py、kernel/exit_reason_attribution.py、data/fill_completeness.py、core/adaptive_position_sizer.py、tests/unit/test_small_account_growth_gate.py。
+
+一、自动策略总账（不含手动盈亏）
+- 月度：2026-10 +28.9721（grid 108 笔，唯一正贡献）；2026-11 -7.9482（grid -7.45、ema -0.42、spot_grid -0.39）；2026-12 -0.4388；11+12 合计 -8.3870。lifetime +20.58 全部来自 10 月 grid 早期红利。
+- 近 14 日（12-12~12-26 10:51）：86 笔，trades 口径 -0.8798，平仓费 0.7790，估算总费 1.0906，费用前毛利 -0.1008，真实净 -1.1914。即：毛利≈0（-0.10），费用/滑点把自动策略打成 -1.19，费用贡献约 92% 净亏。
+- 近 5 日（12-21 10:51~12-26 10:51）：55 笔，trades 口径 -1.2945，平仓费 0.2545，估算总费 0.3563，费用前毛利 -1.0402，真实净 -1.3963；剔除已停用 hls 仍 -0.663（ema -0.413、trend -0.227、grid -0.024）。近 5 日已是「毛利本身为负」的止损驱动，不再是单纯费用问题。
+- 近 14 日分策略（真实净估算）：
+  ema_trend 20 笔，pnl -0.2664，fees 0.0822，真实净 -0.2993，14 胜/6 负，avgW +0.0274 / avgL -0.1083，payoff 0.25，PF 0.59，毛利 -0.1842；
+  trend 39 笔，pnl -0.1694，fees 0.1002，真实净 -0.2095，18 胜/21 负，avgW +0.0121 / avgL -0.0184，payoff 0.66，PF 0.56，毛利 -0.0692；
+  grid 34 笔，pnl +0.1817，fees 0.0934，真实净 +0.1443，20 胜/14 负，avgW +0.0416 / avgL -0.0449，payoff 0.93，PF 1.26，毛利 +0.2751；
+  high_leverage_scalp 27 笔，pnl -0.6257，fees 0.5032，真实净 -0.8270，4 胜/23 负，avgW +0.1817 / avgL -0.0588，payoff 3.09，PF 0.54，毛利 -0.1225（已停用，最后交易 12-21 15:35）。
+- 近 5 日按策略：ema -0.4127（15 笔 9 胜，3 stop -0.3166，4 authoritative_fill_recovery -0.1398，其余小盈）、trend -0.2271（32 笔 14 胜，recovered_close 15 笔 -0.1331，stop 6 笔 -0.0897）、hls -0.6311（6 笔 0 胜）、grid -0.0236（2 笔）。
+
+二、根因 1：多套退出/止损体系并存且阈值相互冲突，实际止损距离 0.03%~3.44%
+- 当前同时生效：策略级（ema: atr_sl_mult 2.0 / atr_tp_mult 2.8 / max_stop_loss_pct 0.02 / take_profit_pct 0.03 / min_net_profit_pct 0.004；trend: stop_loss_pct 0.008 / max_stop_loss_pct 0.03 / trailing_stop_initial 0.04 / trailing_stop_min 0.015 / trailing_stop_tier1-3 0.001 / trailing_stop_pct 0.01；grid: stop_loss_pct 0.015 / max_stop_loss_pct 0.035 / trailing_stop_pct 0.01）+ 全局 adaptive_tp_sl（base_sl 0.035 / atr_sl 1.5 / trailing_activation 0.015 / trailing_distance 0.008 / staged TP 1%-2.5%-5%）+ profit_lock（breakeven_pct 0.004 / breakeven_exit_pct 0.001 / partial_pct 0.012 / partial_ratio 0.5 / trailing_activation_mfe_pct 0.01 / trailing_distance 0.005）+ trailing_take_profit + reversal_take_profit + 交易所条件单（exchange_stop_loss / exchange_take_profit）。
+- 实测退出分布（近 14 日）：
+  ema stop_loss 3 笔 avg -1.14%（worst -1.57%，best -0.86%）；
+  trend stop_loss 9 笔 avg -0.22%（worst -3.44% ARB -0.102，best +1.08% 动态抬损）；
+  grid stop_loss 2 笔 avg -0.13%；
+  hls stop_loss 22 笔 avg 0.00%（-0.38%~+0.66%，20x 下微小价格波动触发）；
+  profit_lock：ema 5 笔 avg +0.39%（+0.10%~+1.03%）；grid 7 笔 avg +0.14%（+0.12%~+0.17%，4/7 笔 pnl ≤ +0.0006，其中 3 笔为负，扣开仓费后为净亏）。
+- 结论：策略配置的止损（0.8%/1.5%/2%/3.5%）与 trailing tiers（0.1%）、adaptive_tp_sl（3.5%/0.8%）、profit_lock（0.4%/0.1%/0.5%）互相覆盖，同一策略实际退出距离从 0.03% 到 3.44% 无规律；无法形成可评估的固定盈亏比。趋势策略「止损 0.8%」被 3%/4% 上限覆盖，单笔 -3.44% 尾部亏损吞掉 6 笔盈利；ema 的 2% 止损与 0.1% breakeven 退出形成 8~20 倍不对称。
+- 代码位置：core/profit_lock_engine.py L238-L282（breakeven 阶段：mfe_pct ≥ be_pct 后，pnl_pct ≤ exit_pct 即市价平仓；exit_pct = max(breakeven_exit_pct, breakeven_buffer)）、L547-L562（波动率缩放）；config.yaml L1537-L1550（profit_lock）、L1463-L1469（adaptive_position_sizing）、L692/L712/L750（trend）、L827/L836（ema）、L453/L465（grid）。
+
+三、根因 2：breakeven 阈值错配——失败单从未触发保护，触发时又只锁到成本线附近
+- ema_trend 近 14 日 6 笔亏损明细（mfe_usdt / 名义≈换算价格有利幅度）：
+  12-24 23:48 BTC recovered_close -0.1483，mfe=0；
+  12-25 02:17 BTC stop_loss -0.1616，mfe=0.0254/9.96U≈0.25%；
+  12-25 06:42 BTC stop_loss -0.0898，mfe=0；
+  12-25 21:01 ETH authoritative_fill_recovery -0.0872，mfe=0.0146/6.3U≈0.23%；
+  12-25 21:25 BTC authoritative_fill_recovery -0.0979，mfe=0.0214/9.96U≈0.21%；
+  12-26 10:51 ETH stop_loss -0.0652，mfe=0。
+  → 4/6 笔 mfe=0（开仓即逆向），其余 2 笔最大有利幅度仅 0.21%~0.25%，全部低于 profit_lock breakeven_pct=0.4% 触发线；**6 笔亏损单没有任何一笔启动过 breakeven 保护**，一路持有到 -0.86%~-1.57% 止损/恢复平仓。
+- 而触发了 breakeven 的盈利单：12-24 22:17 ETH +0.0051（mfe 0.0196，捕获 26%）、12-25 08:01 ETH +0.0076（mfe 0.0328，捕获 23%）、12-25 13:23 BTC +0.0051（mfe 0.0341，捕获 15%）；退出时价格仅 +0.13%~+0.17%，而往返成本约 0.165%（taker 0.10% + 滑点/价差），费用占毛利 50%~69%；BTC 该笔 pnl +0.0051、平仓费 0.0050、开仓费≈0.0020，真实净仅 +0.0031。
+- grid 7 笔 profit_lock 退出中 4 笔 pnl ≤ +0.0006（3 笔为负），扣开仓费后净亏；MFE 0.016~0.039 但只锁到 +0.12%~+0.17%。
+- 结论：breakeven 触发线 0.4% 高于失败单典型 MFE（≤0.25%），保护形同虚设；一旦触发，退出线 0.1%+buffer 又贴近/低于真实往返成本，只锁到微利，费用吃掉大部分；形成「赢单锁小、输单跑满止损」的单边亏损结构。ema 14 日 avgW +0.0274 vs avgL -0.1083（4 倍差距），trend avgW +0.0121 vs avgL -0.0184，且 trend 盈利单中位捕获率仅 33%（11/18 <50%）。
+- 补充：ema 近 5 日 15 笔全部做多，12-24~25 BTC/ETH 回调段 4 笔 BTC 亏损合计 -0.4976（-0.1483/-0.1616/-0.0898/-0.0979），而 BTC 盈利仅 +0.1321 → BTC 单币 -0.3655，占 ema 近 5 日亏损 -0.4127 的 88.5%；ETH 7 笔仅 -0.0472。方向偏置 + 回调段反复接多，是 ema 近 5 日主亏来源。
+- r266 收紧过滤（fresh cross/min ADX 22/quality 0.55/min_net_profit 0.4%）于 12-26 15:xx 重启装载，最后一笔自动交易 12-26 10:51 在其之前，尚未经过实盘验证；r267-r269 同样尚无新交易样本。
+
+四、根因 3：交易所侧/恢复平仓未归因 + 手动同 symbol 持仓直接破坏自动仓止损保护
+- 近 14 日 recovery 类退出（recovered_close + authoritative_fill_recovery + ghost_close）：ema 11 笔 8 胜 pnl -0.0739（fees 0.0473，avg move -0.03%，worst -1.44%）；trend 23 笔 14 胜 pnl -0.1359（fees 0.0597，worst -1.84%），占 trend 近 14 日总亏损 -0.1694 的 80%；grid 19 笔 +0.0661；hls 5 笔 +0.3847。recovery 类占 ema 亏损的 27.7%（-0.0739/-0.2664）。
+- 代码路径：data/fill_completeness.py L1-L29（成交补记：交易所已成交但本地未认领，归为 authoritative_fill_recovery）；kernel/exit_reason_attribution.py L1-L28/L60-L94（先用 OKX 算法单历史匹配归因，匹配失败落回 recovered_close/authoritative_fill_recovery）。即：这两类退出多为「交易所侧条件单/手动平仓已发生，但本地未认领或无法匹配触发单」，退出原因丢失，无法区分交易所 SL/TP 触发与手动平仓。
+- 已证实的手动污染链（不计手动盈亏，但直接造成自动仓亏损）：
+  1) 12-25 21:08–21:25 日志连续 `heartbeat skip BTC-USDT-SWAP long: multiple exchange positions share symbol+side (e.g. manual cross + bot)`：同一 symbol+side 同时存在手动仓位（0.04 BTC）与自动仓位（0.0002 BTC），条件单心跳跳过 BTC 止损维护；
+  2) 21:25:43 自动 BTC 多单以 authoritative_fill_recovery 平仓，pnl -0.0979（价格 -0.93%），非策略主动退出，也非止损单触发；
+  3) 21:44:01 risk_events 才登记 orphan_position BTC 0.04（名义约 1,960 USDT，约为权益 8 倍）；
+  4) 12-25 23:47 日志再次出现 manual_override BTC 白名单跳过 stop-loss 注册（`manual_override_liveness ... skipped stop-loss registration for BTC-USDT-SWAP`）。
+  → 手动同 symbol 持仓不仅自身风险失控，还会让自动策略止损心跳被跳过/无法注册，自动仓失去保护并被共同净持仓平仓，造成自动策略亏损 -0.0979。
+- 12-24 23:48 BTC recovered_close -0.1483（价格 -1.44%）发生在 12-24 23:13–23:16 连续重启（pid 23068→20288→20252）之后，无本地退出日志，属交易所侧/状态交接未认领平仓；说明重启/成交认领链路也会丢失退出控制。
+- 结论：要单独评价自动策略，必须同时修复「同 symbol 手动持仓隔离（子账户/持仓模式/禁止同 symbol 混用）」「multi-position 时 bot 仓位独立 reduceOnly 止损/拒开」「fill 认领与退出归因 100% 覆盖」；否则自动策略的止损保护会被外部持仓/重启静默绕过。
+
+五、根因 4：策略级 edge 分化——trend 无 edge，ema 方向/入场错配，仅 grid 薄利
+- trend：近 14 日 39 笔，毛利（扣费前）-0.0692 已为负，真实净 -0.2095；21 笔亏损单中 0 笔 MFE ≥0.01 USDT（≈0.18% 价格）→ 入场后几乎从未向有利方向走出哪怕 0.18%；盈利单平均持有 31 分钟 vs 亏损单 81.5 分钟（拿不住盈利、扛亏损 2.6 倍时间）；盈利单中位 MFE 捕获 33%（11/18 <50%）；亏损后 60 分钟内同策略同币再入场 8 次；recovered_close 18 笔 -0.1359 + stop 9 笔 -0.0432（其中 ARB 单笔 -3.44%/-0.102）→ 结论：趋势策略信号质量/方向选择无优势，靠高频试错+费用/止损消耗，建议先暂停而非继续调参。
+- ema_trend：近 14 日 20 笔 14 胜 6 负，但 6 笔亏损 -0.65 吞掉 14 笔盈利 +0.384；近 5 日 15 笔全做多，BTC 占亏损 88.5%；BTC 名义 9.92U vs ETH 6.30U（见根因 5）；失败单 MFE≤0.25%；r266 过滤尚未验证。建议：先降仓/观察，等 r266 过滤+新退出结构实盘验证 20 笔后再评估。
+- grid：唯一正期望（近 14 日 trades +0.1817，真实净 +0.1443，PF 1.26），但利润薄（+0.144U/14 天，约权益 0.057%），费用占毛利 47%；profit_lock 7 笔中 4 笔近零/负；当前唯一持仓 SUI grid 9 张 @0.5826 浮亏 -0.097（SL 0.5681 已挂，TP 0.5861/0.5905/0.5954），已占单持仓槽 10.7h；SUI 在 blacklist_overrides 中放行；近 5 日 SUI 自动策略 -0.632（主要是已停用 hls -0.631，grid SUI 也有小亏）。建议：保留 grid + anti_harvest EV 门控（34,752 次拒单），取消 SUI override，加旧仓超时/无进展让位；不要因 grid 薄利而放大仓位。
+- high_leverage_scalp：27 笔/4 天，4 胜 23 负，真实净 -0.827，费用 0.704 占亏损 85%，亏损后 60 分钟内再入场 16 次，20x 杠杆下 stop 距离 0.04%~0.38%；已 disabled（最后 12-21），必须保持关闭。
+
+六、根因 5：21U 成长阶段参数与 253U 实际权益脱节 + 名义上限泄漏 + BTC 手数取整过仓
+- config.yaml L1679 `trading.total_capital: 21.0  # 对齐实测 totalEq=21.0299，避免按旧本金 52U 放大仓位`，但当前账户权益 253.10，engine_equity 253.10；测试 tests/unit/test_small_account_growth_gate.py L14-L46 仍钉死 EQUITY_USDT=21.0、max_order_usdt≤6.0、min_notional≥5.0。结果：
+  - 当前仓位名义 5~10U（ema avg 8.25U、trend avg 5.85U、grid avg 5.3U），仅占权益 2%~4%；保证金 2.62U，资金利用率 1.04%，可用 250.56U 闲置；最大回撤/周亏损基线却按 253U 账户算，风险与收益不对称。
+  - 50U 表（ledger 记录：total_capital 21→50、max_single_order_usd 8→9、max_symbol_position_ratio 0.3→0.19、三策略 max_position_usdt 3→4.5、grid.max_daily_loss_usdt 0.4→1.0、adaptive.max_order_usdt 6→9）因 R4「最近 20 笔净正」门槛未达（最近 20 笔净 -1.59U）未生效 → 形成「小仓位→费用占比高→持续负收益→无法达标放大」的死锁。
+- 名义上限并非全局硬约束：配置 max_order_usdt 6.0、risk.max_single_order_usd 8.0、策略 max_position_usdt 3.0，但近 14 日实测单笔名义：ema avg 8.25U / max 9.97U；trend avg 5.85U / max 28.2U；grid avg 5.3U / max 21.4U；hls avg 19.07U / max 113.3U。原因包括：多笔/分层聚合口径；BTC 最小手数 0.0001 BTC≈4.98U < min_notional 5.0U，向上取整到 0.0002 BTC≈9.96U，直接超过 6U 上限 66%（ema BTC 8 笔平均名义 9.92U，是 ETH 6.30U 的 1.57 倍，对应 BTC 单笔止损亏损 -0.09~-0.16U，是 ETH -0.065 的 1.5~2.5 倍）。
+- 杠杆漂移：config 中 ema/trend/grid leverage=1，但 trades 记录实际 leverage=2（nano tier 1.5x boost 向上取整到 2x）；绝对名义损失不变，但保证金占用与相对保证金亏损翻倍，且使得 3U 保证金上限下名义可达 6U；应明确杠杆口径与上限。
+- 代码位置：core/adaptive_position_sizer.py L145-L246（account_balance=实时权益，但被 max_order_usdt=6 硬截断；min_notional 约束先于上限，导致取整过仓）；config.yaml L590-L615（adaptive_position_sizing）、L1463-L1469（max_order_usdt 6.0）、L605（risk max_order_usdt 8.0）；tests/unit/test_small_account_growth_gate.py L14-L46。
+
+七、根因 6：无效策略/风控冻结/单槽锁死（不直接产生亏损，但阻止修复）
+- oscillation_harvest：received=0，source_rejected 2751（higher_tf_trending 2030、range_untested 437、no_entry 220、not_range_bound 18），从未产生可执行信号；donchian_breakout：received 212、signal_rejected 144、executor_queued 68、order_rejected 12、exchange_open_accepted=0（68 queued→0 accepted，执行链存在缺口）；12-26 动态分配仍给 osc≈0.108、don≈0.135（约24%），且 range/breakout regime fit 排前，存在选中「不成交策略」占焦点/资金的结构风险。
+- 12-25 21:00–12-26 02:22 压测门禁以 critical/评分0.14/最大回撤893.6% 封锁全部开仓约5h（60 次 STRESS-OPEN-BLOCK，8 次 prelaunch_blocked；当前重启后 blocked=False，异常值来源待查）；12-15 起 risk_correlation 133 次（12-25 16:52=1.0000>0.8 emergency）、risk_volatility 88 次；12-23~25 L0 kill switch 拦截 156 次；L4 单日 24 笔上限触发 984 次（12-18/21/25 打满）。
+- 当前单持仓槽被 SUI grid 旧仓占用 10.7h：24h 467 次 single_position_limit、110 次 strategy_not_focused，10:51 后无新开仓；grid max_hold_hours 72h，若价格不触发 0.5681 止损/TP，最多可继续锁槽至 ~12-29 10:54，期间所有策略无法交易。
+
+八、因果链总结
+多套退出参数冲突（0.03%~3.44%）+ breakeven 0.4% 高于失败单典型 MFE（≤0.25%）+ 触发后仅锁 0.1%~0.17% 低于/贴近往返成本 → 赢单锁小、输单跑满止损；
+手动同 symbol 持仓/重启导致止损心跳跳过与成交未认领（recovery 退出占 trend 亏损 80%、ema 亏损 28%）→ 自动仓被共同净持仓平仓或交易所侧裸奔；
+21U 成长参数 + 6U 上限 + min_notional/ BTC 手数取整 + 2x 杠杆 → 5~10U 小仓位、费用占毛利 47%~202%、BTC 被迫过仓 1.57 倍、99% 资金闲置且成长门锁死；
+trend 入场无优势（0/21 亏损单 MFE≥0.18%）+ 高换手；ema 全多单撞回调 + 入场即逆向；grid 薄利但被 SUI 旧仓锁死单槽；osc/don 零成交仍占权重；压测/Kill Switch 间歇封锁 → 持续小额失血且无法恢复。
+
+九、修复建议（按优先级，先修结构再谈放大）
+P0（保护自动策略、隔离污染、恢复可观测）：
+1. 同 symbol 手动/自动隔离：手动持仓存在时，自动策略该 symbol 直接拒开/暂停；禁止「manual_override 白名单」按 symbol 跳过止损注册；multi-position 时 bot 必须独立 reduceOnly 止损或拒开，heartbeat 不得静默 skip；核查/隔离 12-25 BTC 0.04 孤儿单。
+2. 恢复/未认领成交 100% 归因：补齐 authoritative_fill_recovery/recovered_close 的算法单/手动来源匹配，无法归因的禁止进入策略统计；对 12-24 23:13-23:16 重启窗口做状态交接审计（条件单/持仓/成交认领）。
+3. 修压测 893.6% 异常、Kill Switch risk_correlation=1.0 退化与全策略冻结逻辑；osc/don 在 0 成交/68 queued→0 accepted 解决前关闭或从分配/聚焦排序剔除；清理 SUI blacklist_override。
+P1（统一风控模型、修策略期望）：
+4. 合并退出参数到单一风控模型：以 ATR/波动率定义唯一初始止损与 trailing，禁用互相覆盖的旧路径；breakeven 触发线按 ATR 对齐（如 0.6~0.8×ATR），退出线必须 ≥ 往返成本+滑点（约 0.25%~0.3%）且仅在 MFE ≥ 1×ATR 后启动；给 profit_lock 增加 min_net_profit 硬门（当前 breakeven 退出 0.1% 与 min_net_profit 0.4% 冲突）。
+5. ema_trend：先降仓/观察 r266 过滤 20 笔样本；失败单 MFE≤0.25% 说明入场时机差，需加回撤/反转过滤与方向确认（避免回调段全多单）；若保留 2% 止损，必须放弃 0.1% breakeven 小锁，改为 ATR trailing（目标捕获 ≥1×ATR）。
+6. trend：暂停/下线重做（毛利为负、0/21 亏损单 MFE≥0.18%、费用占毛利 202%、单笔 -3.44% 尾部、亏损后 1h 再入场 8 次）；若保留需统一 stop_loss_pct/max_stop_loss_pct/trailing 参数并降频至 ≤3-5 笔/日、加 fee-aware EV 门槛。
+7. hls 保持 disabled；grid 保留 anti_harvest EV 门控与低波动 regime，取消 SUI override，加「旧仓超过 N 小时无进展/浮亏则释放单槽」机制；grid profit_lock 7 笔中 4 笔近零/负，需提高 breakeven 退出线或关闭 breakeven 锁。
+P2（资金效率与治理）：
+8. 对齐 total_capital 21U 与真实权益 253U（明确风险预算/成长阶段策略；50U 表仅作为可选阶梯，不应以总权益 253 承担 21U 的收益尺度）；修复 min_notional 5U > BTC 最小手数 4.98U 导致强制取整到 9.96U 的问题（对 BTC 拒单或单独设置合法最小名义/上限）；在 executor 统一强制单笔/单币名义上限，消除 28U/113U 泄漏；明确 2x 实际杠杆 vs 配置 1x 的口径。
+9. 只有在 P1 修复后近 20 笔净为正、PF>1.2、费用/毛利<30%、止损亏损占比<50%、recovery 归因 100% 后，再按 50U→100U 阶梯放大；目标资金利用率从 1% 提升到 ≥30% 必须与期望修复同步，禁止先放大负期望。
+10. 日报/监控新增自动策略真实净 PnL（含开仓费）、毛利/总费/费用占比、止损与 recovery 占比、各退出原因分布、单笔名义/上限违约、同 symbol 手动冲突、旧仓锁槽时长、压测/KS 封锁时长。

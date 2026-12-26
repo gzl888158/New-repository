@@ -305,15 +305,22 @@ class ConditionalOrderManager:
             return True, None
 
     def _heartbeat_restore_blocked(self, inst_id, book_symbols, ownership_enforced) -> bool:
-        """r185：心跳补挂 SL/TP 前的统一闸门（manual_override 白名单 + 引擎台账归属）。"""
+        """r185：心跳补挂 SL/TP 前的统一闸门（manual_override 白名单 + 引擎台账归属）。
+
+        r272：引擎台账归属优先于 symbol 级 manual_override——若该 symbol 在引擎台账内，
+        即使残留手动豁免登记也必须继续保护引擎自己的仓位（否则 12-25 BTC 自动仓失去止损）。
+        同 symbol+side 手动/自动并存的歧义桶仍由 ambiguous_position_buckets 在循环内拦截。
+        """
+        if ownership_enforced:
+            if book_symbols is None or is_foreign_position(inst_id, book_symbols):
+                logger.warning(
+                    f"[guard-disposition] 条件单心跳补挂止损/止盈 skipped {inst_id}: "
+                    f"非引擎台账持仓（手动/框架外），本系统不替它挂 SL/TP"
+                )
+                return True
+            return False
         if is_protected_symbol(inst_id, "条件单心跳补挂止损/止盈"):
             guard_skip_receipt(inst_id, "条件单心跳补挂止损/止盈")
-            return True
-        if ownership_enforced and (book_symbols is None or is_foreign_position(inst_id, book_symbols)):
-            logger.warning(
-                f"[guard-disposition] 条件单心跳补挂止损/止盈 skipped {inst_id}: "
-                f"非引擎台账持仓（手动/框架外），本系统不替它挂 SL/TP"
-            )
             return True
         return False
 
@@ -3012,10 +3019,10 @@ class ConditionalOrderManager:
                     if pos_side not in ("long", "short"):
                         pos_side = "long" if float(pos_data.get("pos", 0) or 0) >= 0 else "short"
                     if (inst_id, pos_side) in _ambiguous_position_sides:
-                        logger.warning(
-                            f"[r255] heartbeat skip {inst_id} {pos_side}: multiple exchange "
+                        logger.critical(
+                            f"[r255/r272] heartbeat skip {inst_id} {pos_side}: multiple exchange "
                             "positions share symbol+side (e.g. manual cross + bot isolated); "
-                            "leave all existing exchange stops untouched, fail-closed"
+                            "leave existing exchange stops untouched, fail-closed; isolate manual/bot exposure"
                         )
                         continue
                     # 账本一致性（修复4）：pos 是 OKX 合约张数，转币数再交 place_stop_loss

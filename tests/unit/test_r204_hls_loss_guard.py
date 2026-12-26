@@ -66,7 +66,8 @@ def _signal(strategy="high_leverage_scalp", **updates):
 def test_r204_repo_config_pauses_hls_and_enforces_only_hls():
     cfg = _repo_config()
     assert cfg["strategies"]["high_leverage_scalp"]["enabled"] is False
-    assert cfg["strategies"]["trend"]["enabled"] in (True, "auto")
+    # r272 P1：trend 近 14 日毛利为负、0/21 亏损单 MFE≥0.18%，暂停观察。
+    assert cfg["strategies"]["trend"]["enabled"] is False
     assert cfg["position_manager"]["dynamic_adjust"]["enabled"] is True
     agi = cfg["agi_signal"]
     assert agi["enabled"] is True

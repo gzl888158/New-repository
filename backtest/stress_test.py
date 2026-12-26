@@ -145,7 +145,9 @@ class StressTestEngine:
             else:
                 price_change = effective_drop
 
-            pnl_pct = price_change * leverage
+            # r272：单仓最大亏损以其保证金为上限（爆仓即损失全部保证金），
+            # 防止 leverage×drop 算出 -8×保证金 的物理不可能回撤（实盘 893.6% 异常）。
+            pnl_pct = max(price_change * leverage, -1.0)
             pnl = margin * pnl_pct
 
             # 只有亏损才累加到 total_loss，盈利不增加回撤
@@ -158,8 +160,10 @@ class StressTestEngine:
             elif pnl_pct <= -0.5:
                 actions.append(f"{pos_symbol} {pos_side} 严重亏损 (损失={pnl_pct:.1%})")
 
-        final_equity = initial_capital + total_loss
-        max_drawdown = abs(total_loss) / initial_capital if initial_capital > 0 else 0
+        # 账户最大亏损不超过初始权益（穿仓由交易所强平/保险基金兜底，回撤上限 100%）
+        total_loss = max(total_loss, -initial_capital)
+        final_equity = max(0.0, initial_capital + total_loss)
+        max_drawdown = min(1.0, abs(total_loss) / initial_capital) if initial_capital > 0 else 0
 
         if max_drawdown < 0.10:
             passed = True
@@ -233,8 +237,8 @@ class StressTestEngine:
 
             total_pnl += pnl
 
-        final_equity = initial_capital + total_pnl
-        max_drawdown = abs(min(0, total_pnl)) / initial_capital if initial_capital > 0 else 0
+        final_equity = max(0.0, initial_capital + total_pnl)
+        max_drawdown = min(1.0, abs(min(0, total_pnl)) / initial_capital) if initial_capital > 0 else 0
 
         passed = max_drawdown < 0.30
 
@@ -348,8 +352,9 @@ class StressTestEngine:
                 f"(滑点 x{slippage_multiplier}, 价差 x{spread_multiplier})"
             )
 
-        final_equity = initial_capital - total_cost
-        max_drawdown = total_cost / initial_capital if initial_capital > 0 else 0
+        total_cost = min(total_cost, initial_capital)
+        final_equity = max(0.0, initial_capital - total_cost)
+        max_drawdown = min(1.0, total_cost / initial_capital) if initial_capital > 0 else 0
 
         # 流动性危机下，滑点/价差导致的成交成本 < 5% 视为风控有效
         passed = max_drawdown < 0.05

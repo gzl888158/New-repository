@@ -477,9 +477,10 @@ strategies:
     tp3_ratio: 0.1
     tp3_trailing_pct: 0.015  # 原 0.03：EnhancedStopLoss TP3 trailing 收紧
     time_exit_enabled: true
-    max_hold_hours: 72.0
+    # r272：旧仓单槽锁死（SUI 10.7h 占满唯一持仓槽）→ 12h 强制释放、6h 部分退出收紧。
+    max_hold_hours: 12.0
     time_exit_partial_pct: 0.5
-    time_exit_after_hours: 48.0
+    time_exit_after_hours: 6.0
     volatility_stop_enabled: true
     vol_spike_threshold: 3.5
     vol_stop_partial_pct: 0.3
@@ -675,7 +676,9 @@ strategies:
     max_daily_trades_per_symbol: 5
     same_symbol_cooldown_minutes: 10
   trend:
-    enabled: auto
+    # r272 P1：近 14 日毛利 -0.0692、21 笔亏损单 0 笔 MFE≥0.18%、费用占毛利 202%，
+    # 先暂停观察（r271 根因 4/修复建议 6），重做后再评估启用。
+    enabled: false
     timeframe: 15m
     confirmation_periods:
     - 4h
@@ -837,8 +840,13 @@ strategies:
     min_fee_coverage: 3.0
     slippage_pct: 0.0005
     min_reward_risk: 1.25
+    # r272 P1：方向确认 + 动量确认，过滤回调段逆势追单与假交叉（失败单 MFE≤0.25%）。
+    require_price_side: true
+    require_impulse_confirmation: true
+    impulse_lookback: 3
   donchian_breakout:
-    enabled: true
+    # r272 P0：68 queued→0 accepted，执行链缺口未解决前停用，避免占用分配/聚焦权重。
+    enabled: false
     timeframe: 1D
     # 收窄 breakout 周期 70→30：日线级 Donchian 通道在小币/震荡市 70 太宽（全年只几次触发），
     # 30 让 trend 更灵敏地捕捉中期趋势反转，避免与 range_bound regime 长期矛盾。
@@ -998,7 +1006,8 @@ strategies:
     take_profit_pct: 0.02
     loop_interval_seconds: 15
   oscillation_harvest:
-    enabled: true
+    # r272 P0：received=0 / source_rejected=2751，从未产生可执行信号 → 停用直至链路验证。
+    enabled: false
     timeframe: 1H
     lookback_bars: 96
     support_band_pct: 0.01
@@ -1540,9 +1549,10 @@ profit_lock:
   # 38%）后激活、冷却 60→120s——r134 §4：保本族占出场 25.6%、MFE 捕获 p50 仅 9.8%，
   # 小峰值噪声被提前落袋网络洗出；r122 的 0.9%/0.7% 为历史口径。
   breakeven_pct: 0.004
-  # r193 盈利深化：0.0→0.001。保本平仓锁 0.1% 利润（≈taker 双边费），消除 8 笔
-  # profit_lock_breakeven 扣费后微亏（合计净 -0.018，胜率 38%）。
-  breakeven_exit_pct: 0.001
+  # r272：保本退出线 0.1% 低于真实往返成本（约 0.165%~0.25%），实测 grid/ema 多笔
+  # breakeven 平仓扣开仓费后为负；退出线抬到 0.25% 并加 0.3% 净利硬门。
+  breakeven_exit_pct: 0.0025
+  min_net_profit_pct: 0.003
   partial_pct: 0.012
   partial_ratio: 0.5
   trailing_distance_pct: 0.005
@@ -1674,6 +1684,8 @@ trading:
   spot_grid_allocation: 0.0
   spot_martingale_allocation: 0.0
   taker_fee_rate: 0.0005
+  # r272：保本缓冲计入滑点/价差（往返成本 = 双边 taker + 滑点）
+  breakeven_slippage_pct: 0.0005
   target_return: 1.5
   target_utilization: 0.6
   total_capital: 21.0  # 对齐实测 totalEq=21.0299，避免按旧本金 52U 放大仓位

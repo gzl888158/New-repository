@@ -39,10 +39,12 @@ class TpSlMonitor:
         trading_cfg = self.config.get("trading", {})
         self._taker_fee = _f(trading_cfg.get("taker_fee_rate", 0.0005))
         self._maker_fee = _f(trading_cfg.get("maker_fee_rate", 0.0002))
+        # r272：保本缓冲可计入滑点/价差（生产 config.yaml 显式设 0.0005；缺省 0 保持旧契约）。
+        self._slippage = max(0.0, _f(trading_cfg.get("breakeven_slippage_pct", 0.0)))
 
     def breakeven_buffer(self) -> float:
-        """统一保本缓冲：往返 taker 手续费 * 安全系数，下限 0.1%"""
-        round_trip = self._taker_fee * 2.0
+        """统一保本缓冲：往返 taker 手续费 + 滑点，乘安全系数，下限 0.1%"""
+        round_trip = self._taker_fee * 2.0 + max(0.0, self._slippage)
         buffer = round_trip * self.BREAKEVEN_SAFETY_MULT
         return max(buffer, self.BREAKEVEN_MIN_BUFFER)
 

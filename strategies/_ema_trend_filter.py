@@ -19,6 +19,7 @@ from typing import Any, Dict, Optional
 
 import numpy as np
 
+from kernel.r272_guards import ema_extra_confirmation
 from strategies._trend_indicators import wilder_adx
 
 
@@ -61,6 +62,12 @@ def ema_signal_filter(
         if not fresh:
             out["reason"] = "no_fresh_cross"
             return out
+
+    # r272：方向确认 + 动量确认（回调段逆势/假交叉过滤），逻辑收敛在 kernel.r272_guards。
+    extra_reason = ema_extra_confirmation(closes, result, d, params)
+    if extra_reason:
+        out["reason"] = extra_reason
+        return out
 
     min_spread = max(0.0, _finite(params.get("min_ema_spread_pct"), 0.0))
     if min_spread > 0:

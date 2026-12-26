@@ -102,6 +102,8 @@ class ProfitLockEngine:
         # ── 梯度阈值（稳健风格默认，见 config.yaml profit_lock 段）──
         self._breakeven_pct = _finite(_f(cfg.get("breakeven_pct"), 0.005), 0.005)
         self._breakeven_exit_pct = _finite(_f(cfg.get("breakeven_exit_pct"), 0.0), 0.0)
+        # r272：保本退出净利硬门——退出线必须覆盖往返成本+滑点，避免锁到 0.1% 微利被费用吃光。
+        self._min_net_profit_pct = max(0.0, _finite(_f(cfg.get("min_net_profit_pct"), 0.0), 0.0))
         self._partial_pct = _finite(_f(cfg.get("partial_pct"), 0.01), 0.01)
         self._partial_ratio = _finite(_f(cfg.get("partial_ratio"), 0.35), 0.35)
         self._trailing_distance_pct = _finite(_f(cfg.get("trailing_distance_pct"), 0.006), 0.006)
@@ -257,7 +259,7 @@ class ProfitLockEngine:
                 )
 
         # ── 保本保护：激活后回落至「成本 + 手续费缓冲」→ 平仓，fee-aware 锁利 ──
-        exit_pct = max(self._breakeven_exit_pct, breakeven_buffer)
+        exit_pct = max(self._breakeven_exit_pct, breakeven_buffer, self._min_net_profit_pct)
         if phase == "breakeven" and pnl_pct <= exit_pct:
             if self._cooldown_ok(st):
                 st["last_action_ts"] = time.time()

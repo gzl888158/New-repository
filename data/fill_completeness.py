@@ -22,6 +22,7 @@ from loguru import logger
 
 from data.fill_ledger import fill_fact_kind
 from kernel.exit_reason_attribution import resolve_algo_exit_reason
+from kernel.r272_guards import exit_attribution_tag
 
 
 RECOVERY_EXIT_REASON = "authoritative_fill_recovery"
@@ -255,6 +256,13 @@ async def audit_recent_closing_fills(runtime: Any, *, fills: Optional[Sequence[D
             resolve_algo_exit_reason, journal, fact.symbol, fact.ord_id,
             RECOVERY_EXIT_REASON, exit_reason_cache)
         fill_data = _build_fill_data(fact, snapshot, exit_reason=exit_reason)
+        fill_data["exit_attribution"] = exit_attribution_tag(exit_reason)
+        if fill_data["exit_attribution"] == "unresolved":
+            # r272：未能归因到算法单/TP/SL 的恢复成交显式打标，避免与真实策略退出混淆。
+            logger.warning(
+                f"r272 exit attribution unresolved: {fact.symbol} ord={fact.ord_id} "
+                f"trade={fact.trade_id} strategy={getattr(snapshot, 'strategy_name', '')}"
+            )
         try:
             created, row = ledger.enqueue_claim(
                 fact.claim_key, symbol=fact.symbol, source="fills",

@@ -50,6 +50,10 @@ class EmaTrendStrategy(TrendStrategyBase):
         self._min_fee_coverage = max(1.0, self._safe_float(self._cfg.get("min_fee_coverage", 1.5), 1.5))
         self._slippage_pct = max(0.0, self._safe_float(self._cfg.get("slippage_pct", 0.0), 0.0))
         self._min_reward_risk = max(0.0, self._safe_float(self._cfg.get("min_reward_risk", 0.0), 0.0))
+        # r272: 方向确认 + 动量确认（过滤回调段逆势追单/假交叉）
+        self._require_price_side = bool(self._cfg.get("require_price_side", False))
+        self._require_impulse_confirmation = bool(self._cfg.get("require_impulse_confirmation", False))
+        self._impulse_lookback = max(1, self._safe_int(self._cfg.get("impulse_lookback", 3), 3))
         self._filter_stats: Dict[str, int] = {}
 
     def _signal_filter_params(self) -> Dict[str, Any]:
@@ -59,6 +63,9 @@ class EmaTrendStrategy(TrendStrategyBase):
             "adx_period": self._adx_period,
             "require_di_alignment": self._require_di_alignment,
             "min_ema_spread_pct": self._min_ema_spread_pct,
+            "require_price_side": self._require_price_side,
+            "require_impulse_confirmation": self._require_impulse_confirmation,
+            "impulse_lookback": self._impulse_lookback,
         }
 
     def _profit_gate_params(self) -> Dict[str, Any]:
@@ -251,6 +258,9 @@ class EmaTrendStrategy(TrendStrategyBase):
                 "min_fee_coverage": self._min_fee_coverage,
                 "slippage_pct": self._slippage_pct,
                 "min_reward_risk": self._min_reward_risk,
+                "require_price_side": self._require_price_side,
+                "require_impulse_confirmation": self._require_impulse_confirmation,
+                "impulse_lookback": self._impulse_lookback,
             },
         })
         return health

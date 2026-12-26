@@ -7,10 +7,25 @@ from loguru import logger
 from execution.agi_signal_guard import agi_order_context, reject_invalid_agi_context
 from kernel.direction_unifier import DirectionUnifier
 from kernel.manual_override_scope import guard_skip_receipt, is_protected_symbol
+from kernel.r272_guards import manual_override_open_conflict
 from ._critical_io import critical_to_thread
 
 class SignalHandlingMixin:
     """Signal handling, orphan risk management, dynamic stop loss, take profit actions, metrics export."""
+
+    def _reject_manual_override_open(self, signal_data: Dict[str, Any], symbol: str,
+                                     strategy_name: str) -> bool:
+        """r272：同 symbol 存在 manual_override 持仓时禁止自动开新仓（隔离手动/自动冲突）。"""
+        conflict = manual_override_open_conflict(
+            getattr(self, "_manual_override_positions", None), symbol)
+        if not conflict:
+            return False
+        logger.warning(
+            f"[r272] Signal rejected: {symbol} {strategy_name} "
+            f"{signal_data.get('signal_type', '')} blocked by manual_override isolation ({conflict})"
+        )
+        self._record_open_rejection(strategy_name, "manual_override_isolation", conflict)
+        return True
 
     async def handle_signal(self, signal_data: Dict[str, Any]) -> bool:
         if self._order_queue is None:
@@ -55,7 +70,7 @@ class SignalHandlingMixin:
             # 安全出场永久旁路。决策日志 exit_decision.v1 全量留痕，失败 fail-open。
             if not self._exit_arbiter_pass(signal_data):
                 return False
-        if reject_invalid_agi_context(self, signal_data, is_close_signal): return False
+        if reject_invalid_agi_context(self, signal_data, is_close_signal) or (not is_close_signal and self._reject_manual_override_open(signal_data, symbol, strategy_name)): return False
         if not is_close_signal:
             # 信号质量阈值
             min_quality = self.config.get("strategies", {}).get(strategy_name, {}).get("min_signal_quality", 0.20)

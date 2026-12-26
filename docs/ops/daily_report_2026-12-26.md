@@ -74,3 +74,10 @@ ange_untested 48、low_range_quality 0、oscillation_harvest_entry 0。说明：
 ange_untested。
 - 首笔成交 exit_reason：暂无 oscillation_harvest 成交（trade_records 查询 0 条），exit_reason 待首笔触发后观察；当前唯一 open 持仓为 XRP grid 空单（02:27 开，margin≈2.85、leverage=2）。
 - AGI range_bound 进攻切换：09:06:47 AGI 周期 regime=trend_bullish、equity=253.28（已修正）、allocation plan 3 策略（ema_trend/grid/trend），未触发 range_bound 进攻，故尚未切换至 oscillation_harvest；待全局 regime 转为 range_bound 后观察 AGI 是否选中 oscillation_harvest 及其资金分配。
+
+
+十二、r262 震荡市深化：AGI 策略活动感知 / 震荡过滤自适应 / 冷启动进攻 / 策略选择（09:10–09:45）
+- 提交 36d3b80（14 文件，+1041/-23）：新增 `_range_strategy.py`（268 行）与 `_oscillation_filter_adaptive.py`（93 行）；AGI 感知新增 `strategy_activity`（策略活动快照 + 震荡策略排序选择），决策写入 `range_bound_selection` 并补理由；震荡市进攻支持冷启动补位（enabled + 评估样本≥10 + 区间质量≥0.5 + score≥0.45，不挤占真实健康候选，boost 按 0.5 缩放）；震荡策略按近期评估过滤窗口自适应触及验证参数（range_untested 占优 → min_touch 2→1、邻近度 ×1.5 封顶 0.004；不放松趋势过滤/质量阈值/区间质量门槛）。
+- 配置：config.yaml `offensive_allocation` 新增 4 个冷启动键（enabled=true、scale=0.5、min_range_quality=0.5、min_evaluations=10）；oscillation_harvest 仍 enabled=true/leverage=2。
+- 验证：新增 22 例全过；定向 650 passed（r262 22 + oscillation 3 + r260 9 + orchestrator 616）；complexity PASS（611 文件/281068 LOC，基线显式刷新 +492）、architecture/blocking_rest/dependency/init_residue PASS；全量回归 8 failed / 9701 passed / 1 skipped / 577.01s（6 红＝回归期间台账引用未入库证据的临时态，文档入库后复跑 test_r49 转绿；2 红＝既有环境问题 test_223/test_r85）；新增 22 例全过。
+- 边界：未改风控/趋势过滤/质量阈值/杠杆/密钥/DB；未重启（须用户确认）；未 push。待观察：`strategy_activity` 字段、`adaptive_filter.mode` 是否切 relax_touch 及首笔 entry、range_bound 冷启动进攻补位、首笔 exit_reason。

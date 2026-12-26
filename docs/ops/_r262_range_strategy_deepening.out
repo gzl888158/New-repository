@@ -1,0 +1,41 @@
+r262 震荡市深化：AGI 策略活动感知 / 震荡过滤自适应 / 冷启动进攻 / 感知-决策策略选择
+窗口：2026-12-26 09:10–09:45（Asia/Shanghai）。基线 HEAD 76d1830（r261 已装载，引擎 pid=20884，health=ok/ready=true，出口 IP 67.159.52.89）。
+
+一、现状缺口（只读取证）
+- AGI 感知只有 contribution（24h 成交口径），oscillation_harvest 因 0 成交不在贡献表，AGI 既看不到策略活动（过滤分布/区间质量/持仓），也无法在震荡市排序选择震荡策略。
+- 震荡市进攻依赖 contribution 中 health_grade A/B + quality score ≥ 0.6，冷启动震荡策略永远无法入选（死锁）。
+- 震荡策略触及验证参数静态（min_band_touch_count=2、touch_proximity_pct=0.0015）；r261 观察期 ARB 48 次 range_untested 无一次验证通过（higher_tf_trending 144 次先于评估过滤）。
+- 决策未携带感知阶段的震荡策略选择，感知→决策链路不可追溯。
+
+二、本轮实现（r262，提交 36d3b80）
+1. 新模块 orchestration/quant_agi_orchestrator/_range_strategy.py（268 行，只读、fail-closed、JSON-safe）：
+   - build_strategy_activity(host, perception)：汇总每策略活动（enabled/range_bound/has_open_position/filter_stats/filter_total/evaluation_samples/range_quality_avg/adaptive_filter/health_grade/total_pnl/in_contribution）；震荡集合内按「基础质量分 + 区间质量修正 ±0.2 + 评估活跃度修正（≥10 样本 +0.05、0 样本 -0.10）」排序，输出 candidates/selected/reason。
+   - select_cold_start_candidates(...)：仅震荡市、仅补位（healthy 未满 max_offensive）、且 enabled + 评估样本≥10 + range_quality_avg≥0.5 + score≥0.45；写入 quality_scores；不挤占真实健康候选。
+   - apply_range_bound_selection(...)：决策写入 range_bound_selection（selected/reason/前 5 候选），仅震荡 regime 追加决策理由。
+2. 感知/决策/诊断接线：
+   - _perception.py：_perceive 末尾写入 perception["strategy_activity"]（异常降级 {}）。
+   - _decision_core.py：_decide_impl 开头调用 apply_range_bound_selection。
+   - _diagnostic_account_plugins.py：_offensive_candidates_and_alert 震荡模式补位冷启动候选；告警新增 cold_start 字段与「冷启动试探」文案。
+   - _offensive_allocation.py：冷启动候选在分桶覆盖后统一按 range_bound_cold_start_scale 缩放 boost（默认 0.5）。
+   - _orchestrator.py / _config_init.py：新增 set_strategy_health_provider 与冷启动 4 配置项（enabled/scale/min_range_quality/min_evaluations）；scheduler _config_builder.py 注入 _agi_strategy_health_snapshot（只读遍历 strategy_manager._strategy_instances.get_health()）。
+3. 震荡策略过滤自适应：
+   - 新模块 strategies/_oscillation_filter_adaptive.py（93 行）：OscillationFilterAdapter 仅记录评估阶段过滤原因（range_untested/low_range_quality/band_too_narrow/no_entry/no_support_resistance），窗口 200、最小样本 20、阈值 0.6；range_untested 占优 → min_touch 2→1、touch_proximity ×1.5（封顶 0.004）；low_range_quality 占优 → 不放宽（tight_range_quality）；不放松 higher_tf_trending/信号质量/区间质量门槛。
+   - strategies/oscillation_harvest_strategy.py：接入适配器（_record_filter 记录、_evaluate 使用有效参数、兼容旧 3 参调用路径）；区间质量 EMA（α=0.3）与 last_range_quality；get_health 暴露 adaptive_filter/range_quality_avg/last_range_quality/has_open_position。
+4. config.yaml：offensive_allocation 新增 range_bound_cold_start_enabled=true、range_bound_cold_start_scale=0.5、range_bound_cold_start_min_range_quality=0.5、range_bound_cold_start_min_evaluations=10（原 dict 读取，不改 schema 既有字段）。
+
+三、定向测试与静态门禁
+- 新增 tests/unit/test_r262_range_strategy_deepening.py 22 例（519 行）：适配器中性/放宽/封顶/收紧/忽略非评估噪声；策略自适应触及验证与布林兜底、区间质量 EMA、过滤记录；策略活动汇总与排序、空 enabled provider 权威 fail-closed；冷启动门控/补位/不挤占/limit；感知→决策选择带入；_diagnose 冷启动告警与 boost 缩放（分桶 0.02×0.5=0.01）；真实健康候选不被挤占。
+- 定向：r262 22 + test_oscillation_harvest 3 + test_r260_range_analysis 9 + test_quant_agi_orchestrator 616 = 650 passed。
+- 门禁：complexity PASS（611 文件 / 281068 LOC，基线显式刷新 +2 文件 +492 LOC）；architecture PASS（包 21 / 环 1 基线 1）；blocking_rest PASS（存量 9）；dependency PASS（反向边 0）；init_residue PASS（违规 0）。
+- 配置校验：yaml.safe_load 通过，4 个冷启动键与 oscillation_harvest enabled=true/leverage=2 读取正确。
+
+四、全量回归（_r262_full_regression.txt）
+- **8 failed / 9701 passed / 1 skipped / 114 warnings in 577.01s**（tests/ 排除 capital_integration；新增 22 例全部通过，用例 9688 → 9710）。
+- 失败 1~6（6 条）：`test_r49_ledger_row_gate_217.py` 取证面判红，原因＝回归运行期间本轮台账新行已引用 `docs/ops/_r262_full_regression.txt` 但该证据文件尚未 git add（untracked）；属回归与文档落库顺序的临时态，文档提交入库后复跑该测试文件验证转绿。
+- 失败 7：`test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode`（本机 Py3.12.4 下 `-X utf-8` 生效，既有环境问题）。
+- 失败 8：`test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file`（`qbot/live_runner.py` 第二写点，既有已知红）。
+
+五、边界与后续
+- 未改风控/趋势过滤/质量阈值/区间质量门槛/资金杠杆/密钥/DB；未重启（须用户确认）；未 push。
+- 重启后观察：AGI 感知 strategy_activity（oscillation_harvest 的 filter_total/evaluation_samples/range_quality_avg/adaptive_filter.mode）；range_untested 占优后 effective min_touch=1 是否产生 oscillation_harvest_entry；冷启动进攻仅在 regime=range_bound 且真实健康候选未占满时补位；首笔成交 exit_reason；range_bound 进攻是否切至 oscillation_harvest。
+- 既有待办：profit_lock 保本早退 B3 回放；get_fills None 告警；3 条历史 pending_fill 清理。

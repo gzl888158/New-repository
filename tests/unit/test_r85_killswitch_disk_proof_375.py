@@ -202,11 +202,15 @@ def test_authorization_key_set_is_declared_once():
     assert "def verify_disable_block(" in text and text.count("def verify_disable_block(") == 1
 
 
+_READONLY_STATE_READERS = {"_read_live_json", "read_json_opt"}
+
+
 def _readonly_exemption_holds(rel: str) -> bool:
     """文件级谓词把「只读 L0 判据 ＋ 用 atomic_write_json 写自有产物」的文件误归入写侧。
 
-    对登记豁免的文件，用 AST 证明 `kill_switch_state.json` 字面量只作为
-    `_read_live_json(...)` 的参数出现（即只读），否则豁免不成立、门禁照红。
+    对登记豁免的文件，用 AST 证明 `kill_switch_state.json` 字面量只作为只读读取函数
+    （`_read_live_json(...)` / `read_json_opt(...)`，含路径拼接参数）的参数出现，
+    否则豁免不成立、门禁照红。
     """
     import ast as _ast
     path = os.path.join(ROOT, rel.replace("/", os.sep))
@@ -217,12 +221,22 @@ def _readonly_exemption_holds(rel: str) -> bool:
         if not isinstance(node, _ast.Call):
             continue
         args = list(node.args) + [kw.value for kw in node.keywords]
-        for arg in args:
-            if isinstance(arg, _ast.Constant) and arg.value == "kill_switch_state.json":
-                fn = node.func
-                if not (isinstance(fn, _ast.Attribute) and fn.attr == "_read_live_json"):
-                    return False
-                mentioned_in_read_call = True
+        has_literal = any(
+            isinstance(sub, _ast.Constant) and sub.value == "kill_switch_state.json"
+            for arg in args for sub in _ast.walk(arg)
+        )
+        if not has_literal:
+            continue
+        fn = node.func
+        if isinstance(fn, _ast.Attribute):
+            fname = fn.attr
+        elif isinstance(fn, _ast.Name):
+            fname = fn.id
+        else:
+            fname = None
+        if fname not in _READONLY_STATE_READERS:
+            return False
+        mentioned_in_read_call = True
     return mentioned_in_read_call
 
 
@@ -250,6 +264,9 @@ def test_only_the_kill_switch_class_writes_the_state_file():
     # 为条件（字面量必须只出现在 `_read_live_json` 调用参数中），不成立即红。
     registered_readonly = {
         "qbot/supervisor.py": "只读 L0 判据；atomic_write_json 仅写 qbot 自有产物（AST 为证）",
+        # qbot 实盘运行器 `_disk_gate` 以 `read_json_opt(self.data_dir / "kill_switch_state.json")`
+        # 只读 L0 判据；同文件 import atomic_write_json 仅写 qbot 自有 journal/heartbeat/halt 产物。
+        "qbot/live_runner.py": "只读 L0 判据（read_json_opt）；atomic_write_json 仅写 qbot 自有产物（AST 为证）",
     }
     for rel in list(writers):
         if rel in registered_readonly:
@@ -260,6 +277,10 @@ def test_only_the_kill_switch_class_writes_the_state_file():
     assert writers == ["core/kill_switch.py"], f"多了一个写 L0 状态文件的站点：{writers}"
     # 第 86 轮登记：`dashboard/authorization_routes.py` 是**只读**新增站点（授权窗口的 GET 要
     # 读 arm_class 判「风险在位」），它 import `_read_kill_switch_state` 因而命中关键词。
+    # 新增只读站点登记：`dashboard/trading_health_view.py` 读取 L0 状态生成交易健康视图；
+    # `qbot/live_exec.py` preflight 以 `read_json_opt` 只读 L0 状态。两者均无写侧代码。
     # 写侧仍只有 `core/kill_switch.py` 一处——判据没被第二把尺复制。
     assert readers == ["dashboard/authorization_routes.py", "dashboard/risk_routes.py",
-                       "live/runner.py", "utils/account_alignment.py"], f"只读面集合变了：{readers}"
+                       "dashboard/trading_health_view.py", "live/runner.py",
+                       "qbot/live_exec.py", "utils/account_alignment.py"], (
+        f"只读面集合变了：{readers}")

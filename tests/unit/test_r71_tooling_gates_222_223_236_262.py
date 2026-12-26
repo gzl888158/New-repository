@@ -203,15 +203,24 @@ def test_223_every_text_mode_subprocess_declares_its_encoding():
 
 
 def test_223_guard_refuses_to_conclude_without_utf8_mode():
-    """反证：`-X utf-8` 拼错/漏传时守卫不作结论，而不是打一行乱码当判词。"""
+    """反证：`-X utf-8` 拼错/漏传时守卫不作结论，而不是打一行乱码当判词。
+
+    需隔离宿主环境：若宿主设置了 PYTHONUTF8=1，解释器即使忽略拼错的
+    `-X utf-8` 仍处于 UTF-8 模式，反证会被环境掩盖而恒绿/恒红。
+    """
     marker = Path(os.environ.get("TEMP", "/tmp")) / "r71_223_marker.json"
+    clean_env = {k: v for k, v in os.environ.items()
+                 if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+    clean_env["PYTHONUTF8"] = "0"
     bad = subprocess.run(
         [sys.executable, "-X", "utf-8", str(_GUARD), "stamp", "--marker", str(marker)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(ROOT))
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        cwd=str(ROOT), env=clean_env)
     assert bad.returncode == 5, (bad.returncode, bad.stdout, bad.stderr)
     good = subprocess.run(
         [sys.executable, "-X", "utf8", str(_GUARD), "stamp", "--marker", str(marker)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(ROOT))
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        cwd=str(ROOT), env=clean_env)
     assert good.returncode == 0, (good.returncode, good.stdout, good.stderr)
     assert "STAMP" in good.stdout
     marker.unlink(missing_ok=True)

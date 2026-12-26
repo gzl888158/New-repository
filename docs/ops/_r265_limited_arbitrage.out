@@ -1,0 +1,41 @@
+r265 有限套利（Limits to Arbitrage）深化：净收益门槛 / 名义与并发上限 / 有限槽位排序
+窗口：2026-12-26 10:40–11:05（Asia/Shanghai）。基线 HEAD 688349c（r264 修复后；r263 已装载引擎 pid=30336 boot 8a0c199 运行中；arbitrage 策略 enabled=false 保持关闭）。
+
+一、现状缺口（只读取证）
+- 资金费率套利仅检查 net_earnings>0，未消费配置 min_net_profit_pct=0.0008，且按固定 1 期结算、未计双边滑点；基差套利完全无手续费/滑点/净收益校验（basis_pnl=abs(basis)*base_position 为毛利）。
+- 仓位仅按 trading_capital*min(allocation,position_limit) 与凯利/风控倍数计算，无单标的/套利总名义上限与最小名义约束；并发仅监控循环入口粗判 max_concurrent，信号层不校验。
+- 资金费率扫描按标的下标顺序先到先得开仓，未在有限槽位/有限资金下按净收益率排序择优。
+
+二、本轮实现（r265，提交 2c8c8d6，10 文件 +823/-31）
+1. 新模块 strategies/arbitrage/_limited.py（纯函数、JSON-safe、fail-closed）：
+   - estimate_funding_net：有限持有期结算次数（max_hold_hours/8h，上限 2 期）+ 同向预测 0.5 期 bonus - 往返手续费(taker_fee×4) - 双边滑点(slippage×2)，要求 net>0 且 net_pct>=min_net_profit_pct。
+   - estimate_basis_net：收敛比例折价（默认 0.7，clamp[0,1]）- 往返手续费 - 双边滑点，同样受 min_net_profit_pct 门槛。
+   - compute_limited_position / evaluate_position_budget：单标的 cap=total_capital×max_symbol_notional_pct、总 cap=total_capital×max_total_notional_pct、剩余额度=cap-当前 open 名义（quantity×entry_price）、并发槽位、最小名义 min_notional；拦截原因 invalid_capital/max_concurrent/total_notional_cap/symbol_notional_cap/below_min_notional。
+   - rank_limited_candidates：过滤 passes=False，按 net_pct 降序→opportunity_score 降序→symbol 升序，返回浅拷贝不改输入。
+   - limited_budget_snapshot：get_health 预算快照（当前名义/总cap/单标的cap/剩余/利用率/并发/净收益门槛/滑点/收敛比例）。
+2. 新模块 strategies/arbitrage/_limited_mixin.py（LimitedArbitrageMixin）：
+   - _init_limited_config 解析 5 项配置；_limited_budget_or_filter / _funding_net_or_filter / _basis_net_or_filter 统一门禁并记录 filter_stats；_open_limited_funding_candidates 有限槽位排序执行；_limited_arbitrage_snapshot 健康快照。
+   - ArbitrageStrategy 继承 LimitedArbitrageMixin（arbitrage_strategy.py +2 行）。
+3. 既有流程接线（尽量薄）：
+   - _signals.py：资金费率信号在 ticker 前施加有限预算门禁（被拦不请求 ticker），净收益改走 _funding_net_or_filter；基差信号施加有限预算门禁 + _basis_net_or_filter，expected_earnings 改为净收益、新增 gross_expected_earnings/total_cost/net_earnings，日志输出 gross/cost/net。
+   - _monitor.py：_check_funding_rates 改为有限槽位（target_slots=max_concurrent-open）下收集候选→净收益门禁→排序执行，不再先到先得；低净收益候选记 net_earnings_insufficient。
+   - _reporting.py：get_health 新增 limited_arbitrage 快照。
+   - _config.py：__init__ 调用 _init_limited_config；update_config 支持 5 项热更新。
+4. config.yaml（strategies.arbitrage，仍 enabled=false）：新增 max_symbol_notional_pct: 0.25、max_total_notional_pct: 0.60、limited_slippage_pct: 0.0005、limited_basis_convergence_ratio: 0.7、limited_min_notional: 5.0。
+
+三、定向测试与静态门禁
+- 新增 tests/unit/test_r265_limited_arbitrage.py 17 例：净收益估算（结算次数/成本/阈值/反向预测/坏输入 fail-closed）、基差收敛折价与阈值/收敛比例 clamp、有限仓位 cap 与 5 类拦截原因、open 持仓名义统计、候选排序稳定性与不修改输入、健康快照、基差净收益门禁过滤、基差/资金费率有限预算先于 ticker 拦截、资金费率候选排序（1 槽位选净收益率更高者）、低净收益候选过滤、get_health 快照、update_config 热更新。
+- 定向：r265 17 + test_arbitrage_strategy 63 = 80 passed。
+- 门禁：complexity PASS（614 文件 / 281819 LOC，基线显式刷新 +2 文件 +393 LOC；[C] 超长函数告警已通过 mixin 抽离消除）；architecture PASS（包 21 / 环 1）；blocking_rest PASS（存量 9）；dependency PASS（反向边 0）；init_residue PASS（违规 0）。
+- 配置校验：yaml.safe_load 通过，strategies.arbitrage 5 项新键读取正确，enabled=false 未变。
+
+四、全量回归（_r265_full_regression.txt）
+- **3 failed / 9738 passed / 1 skipped / 114 warnings in 801.69s**（tests/ 排除 capital_integration；新增 17 例全部通过，用例 9722 → 9742；回归基于 r265 提交 2c8c8d6 + 并发 r264 提交 4e9545f）。
+- 失败 1：`test_ops_drift_and_backup_coverage.py::test_338_check_reaches_the_persist_call_but_refuses_the_live_data_dir` —— 实盘引擎运行中并发写 data/*.json（last_good_epoch 在测试窗口变化），属测试与实盘同写干扰；单独复跑已通过（1 passed）。
+- 失败 2：`test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode`（本机 Py3.12.4 下 `-X utf-8` 生效，既有环境问题）。
+- 失败 3：`test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file`（`qbot/live_runner.py` 第二写点，既有已知红）。
+- 说明：全量回归期间并发完成 SQLAlchemy 弃用修复 7f779e2（data/sqlite_storage.py），随后由定向验证覆盖（import `-W error::DeprecationWarning` 通过、test_storage_sharding 10 passed、test_arbitrage_strategy 63 passed），未重跑全量；complexity 基线随该修复刷新为 614 文件 / 281822 LOC。
+
+五、边界与后续
+- 只改 arbitrage 策略内部约束，策略仍 enabled=false（不新增实盘敞口）；未改风控/杠杆/密钥/DB；未重启（须用户确认）；未 push。
+- 后续若启用 arbitrage：先纸面/小仓验证有限套利门槛（min_net_profit_pct 与 taker_fee×4+slippage×2 下所需 funding/basis 水平），观察 filter_stats 中 net_earnings_insufficient/max_concurrent/total_notional_cap 分布、get_health.limited_arbitrage 利用率与首笔净收益。

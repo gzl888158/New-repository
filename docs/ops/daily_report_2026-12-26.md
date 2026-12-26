@@ -121,3 +121,18 @@ ange_untested。
 - 实盘链修复（用户确认后执行）：备份 `backups/audit_jsonl_before_r264_20261226_104759.jsonl`（13504621 B，SHA256 049A232E…）；`stop.py` 停栈（在途单 0 笔、6 进程退出、8080 释放、独立复核 zero）；运行 `scripts/archive/_rebuild_audit_chain.py` 重建（脚本另留 `data/strategy_manager/audit.jsonl.bak`）：9258 行全量保留、业务内容字段 0 变更，仅重编 event_id 为 `strat_audit_000001..009258` 并重算 `hash_prev/hash_current`，校验 bad_entries=0、dup_event_ids=0、chain_continuous=True。
 - 重启装载与观察：WMI 启动 `start.py`（launcher_pid=16692），startup READY elapsed=11s；boot commit=688349c、pid=29092；health（10:51:10）status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、kill_switch_enabled=false、risk_state_fresh=true（pre_boot_snapshot 约 130s 后转 fresh）；日志 Traceback=0，ERROR/CRITICAL 均为已知噪音（#368 脏树、#486 权益种子、#129 无持仓豁免、#174 量纲门禁）；重启后新审计行 `strat_audit_009259..009263` 续链成功，`verify()` 返回 valid=True / total_entries=9263 / broken_at=None / invalid_entries=[]。
 - 遗留说明：历史 2342 条测试 fixture 行按审计不可删原则保留在账本内（已重链为合法历史），看板 pause/exit 统计仍含该批行；如运营者要求可另做一次性隔离归档（需再停栈重建）。重启时工作区存在并发产生的未提交 r265 有限套利改动（`strategies/arbitrage/*`、`config.yaml`，`arbitrage.enabled=false` 未启用，语法编译通过），boot_fingerprint 记为 dirty=6；未改密钥/白名单/代理/风控/分配权重/执行动作/DB；未 push。
+
+
+十七、r265 有限套利深化：净收益门槛 / 名义与并发上限 / 有限槽位排序（10:40–11:08）
+- 提交 2c8c8d6（10 文件，+823/-31）：新增 `strategies/arbitrage/_limited.py`（纯函数、JSON-safe、fail-closed）与 `_limited_mixin.py`（LimitedArbitrageMixin），`ArbitrageStrategy` 继承该 mixin；config.yaml 增 5 项（max_symbol_notional_pct 0.25、max_total_notional_pct 0.60、limited_slippage_pct 0.0005、limited_basis_convergence_ratio 0.7、limited_min_notional 5.0），arbitrage 仍 `enabled=false`。
+- 净收益门槛：`estimate_funding_net` 按有限持有期结算次数（max_hold_hours/8h，上限 2 期）+ 同向预测 0.5 期 bonus − 往返手续费（taker_fee×4）− 双边滑点（slippage×2），要求 net>0 且 net_pct≥min_net_profit_pct（原先未消费该配置）；`estimate_basis_net` 按收敛折价（默认 0.7）扣同样成本，基差套利首次具备净收益/成本校验（原先只算毛利）。
+- 有限预算：单标的 cap=总权益×0.25、总 cap=总权益×0.60、剩余额度扣减当前 open 名义（quantity×entry_price）、并发槽位 max_concurrent、最小名义 5U；拦截原因 invalid_capital / max_concurrent / total_notional_cap / symbol_notional_cap / below_min_notional，信号层在请求 ticker 前先拦截并记 filter_stats。
+- 有限槽位排序：`_check_funding_rates` 先收集候选并过滤低净收益（记 net_earnings_insufficient），`rank_limited_candidates` 按 net_pct 降序→机会分降序→标的升序，在 `target_slots=max_concurrent-open` 内择优开仓，不再按标的下标先到先得。
+- 可观测性：`get_health` 新增 `limited_arbitrage` 快照（当前名义/总cap/单标的cap/剩余/利用率/并发/门槛/滑点/收敛比例）；`update_config` 支持 5 项热更新。
+- 验证：新增 `tests/unit/test_r265_limited_arbitrage.py` 17 例，套利单测合计 80 passed（63+17）；complexity PASS（614 文件 / 281819 LOC，基线显式刷新 +2 文件 +393 LOC，[C] 超长函数告警经 mixin 抽离消除）；architecture/blocking_rest/dependency/init_residue PASS；全量回归 3 failed / 9738 passed / 1 skipped / 801.69s（test_338 为实盘并发写 data 干扰，单独复跑通过；test_223/test_r85 既有环境红；新增 17 例全过）。
+- 边界：只改 arbitrage 策略内部约束，策略仍 disabled（不新增实盘敞口）；未改风控/杠杆/密钥/DB；未重启（须用户确认）；未 push。证据见 `docs/ops/_r265_limited_arbitrage.out` 与 `docs/ops/_r265_full_regression.txt`。
+
+
+十八、SQLAlchemy 弃用警告修复（11:03）
+- 提交 7f779e2（data/sqlite_storage.py + 基线，+8/-5）：`declarative_base` 改从 `sqlalchemy.orm` 导入消除 `MovedIn20Warning`；显式 `sqlite3.register_adapter(datetime, lambda val: val.isoformat(" "))` 消除 Python 3.12 默认 datetime 适配器弃用警告（格式与旧默认一致）。
+- 验证：`python -W error::DeprecationWarning -c "import data.sqlite_storage"` 通过；`test_storage_sharding.py` 10 passed、`test_arbitrage_strategy.py` 63 passed，警告中无 SQLAlchemy/sqlite 弃用项（仅剩实盘运行 state-guard RuntimeWarning）；complexity 基线刷新为 614 文件 / 281822 LOC 并 PASS。

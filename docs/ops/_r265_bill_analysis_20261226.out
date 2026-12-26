@@ -19,7 +19,7 @@
   - grid：7 fills，net -0.0088
   - profit_lock（平仓管理模块，非独立开仓策略）：9 fills，net +0.0806
   - oscillation_harvest：0 fills（启用但未触发开仓）
-- 按标的（账单口径）：BTC -0.3920、ARB -0.0929、XRP -0.0862、ETH -0.0654、SUI -0.0033。
+- 按标的（近48h 账单口径）：BTC -0.3920、ARB -0.0929、ETH -0.0654、XRP -0.0315、SUI -0.0033；12-24 00:00 起三日另含 12-24 00:32 XRP -0.0547，三日累计 BTC -0.3920、ARB -0.0929、XRP -0.0862、ETH -0.0654、SUI -0.0033（合计 -0.6398）。
 - 按平仓日（本地 trades，自动不含 sync）：12-24 n=8 win5 pnl_usdt -0.0897；12-25 n=18 win9 -0.4019；12-26 n=2 win0 -0.1066（pnl_usdt 不含开仓费）。
 - 按退出原因（本地 trades，自 12-24 00:00 起 28 笔自动）：stop_loss n=8 pnl -0.4034；recovered_close n=5 -0.1370；authoritative_fill_recovery n=9 -0.1354；dynamic_tp2_sl_uplift_stop n=1 -0.0050；profit_lock_breakeven/partial/trailing n=5 +0.0826。
 

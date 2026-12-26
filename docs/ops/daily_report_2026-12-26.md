@@ -147,7 +147,7 @@ ange_untested。
 二十、最近两天自动交易账单分析（11:58，只读）
 - 窗口：近48小时 12-24 11:56 ~ 12-26 11:54（另附 12-24 00:00 起三日与按日）；数据源 OKX `/api/v5/account/bills`（152 条）、`/api/v5/asset/bills`（无充提）、本地 trading.db/orders.db 只读。
 - 总览：近48h 账单净额 **+11.4312 USDT**（交易 +11.4332、资金费 -0.0020；type=6/162 保证金划转 -180.68 为内部零和）；权益 241.48 → 253.19（+11.71，+4.85%）；12-24 00:00 起三日累计 +22.88（含 12-24 08:43 GPRO 外部交易 +11.50）。
-- 自动策略：84 fills，gross -0.4001 / fee -0.1850 / **net -0.5851**；本地 trades 27 笔已平仓胜率 14/27=51.9%，pnl_usdt -0.5414（不含开仓费 0.0437，对账一致）。按模块：ema_trend -0.5298、trend -0.1272、grid -0.0088、profit_lock +0.0806、oscillation_harvest 0 fills。按标的：BTC -0.3920、ARB -0.0929、XRP -0.0862、ETH -0.0654、SUI -0.0033。
+- 自动策略：84 fills，gross -0.4001 / fee -0.1850 / **net -0.5851**；本地 trades 27 笔已平仓胜率 14/27=51.9%，pnl_usdt -0.5414（不含开仓费 0.0437，对账一致）。按模块：ema_trend -0.5298、trend -0.1272、grid -0.0088、profit_lock +0.0806、oscillation_harvest 0 fills。按标的（近48h）：BTC -0.3920、ARB -0.0929、ETH -0.0654、XRP -0.0315、SUI -0.0033；三日累计另含 12-24 00:32 XRP -0.0547（三日 XRP -0.0862，合计 -0.6398）。
 - 外部/人工（引擎外同一账户）：近48h **+13.4962**（WET +6.4711、BTC +3.2048、INIT +1.7478、XRP +1.3675、CRML +0.7050；CRML 为本地 sync 对账 192 手）；三日另含 GPRO +11.5007。外部大单（BTC 4.32/5.8/5.96 合约、INIT 243 手、XRP 14.84 合约、WET 多笔）均不在本地 trades/orders。
 - 风控处置：12-25 15:31 外部 XRP 大仓被 global_risk 平 11.16 合约，net **-1.4778**（excluded_external，r203 证据）；剩余 3.68 合约外部 15:51 平仓 +1.3675。
 - 异常：12-24 四次 L0 自动上锁（risk_margin UNKNOWN，代理/API 不可达）合计约 1h13m；12-25 15:36→16:54 L0 上锁约 1h18m（risk_correlation=1.0 单标的误触发，16:54 r204 修复后解除）；框架外持仓告警 2 次（CRML 192、BTC 0.04）；近48h 本地订单 98 笔（filled 49 / rejected 46 / orphan cancelled 3），拒单率 46.9%（trend 37、ema_trend 8、profit_lock 1）。

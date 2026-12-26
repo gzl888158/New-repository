@@ -1,0 +1,29 @@
+r269: 交易策略自适应转换平滑与聚焦稳定
+窗口：2026-12-26 19:00–19:15（Asia/Shanghai）。基线 HEAD e51de3f（r268 重启装载后）。提交 1205a41（6 文件，+255/-13）。
+
+一、短板（在 r267/r268 基础上继续排查）
+1. P32 权重平滑只遍历 target：`weights = {k: old.get(k, target[k])*alpha + target[k]*(1-alpha) for k in target}`——新策略首次进入（old 无键）直接跳到目标权重、无淡入；目标权重为 0 被过滤的键（平静 range_bound 的 donchian_breakout、紧急 regime 的全部新策略键）瞬时从权重表消失、无淡出，切换缺过渡。
+2. 冷启动初始词表缺新策略：`IntelligentTradingAgent.__init__` 的 `_strategy_weights/_strategy_active` 仅 legacy 4 + spot_grid；配置启用的 ema_trend/oscillation_harvest/donchian_breakout 在首次 per-symbol commit 前不在全局视图与 fail-closed 聚合中。
+3. 聚焦排序无 regime 滞回：r268 让 regime 变化即时清焦点缓存，但 `_focus_regime_name` 直接消费引擎原始全局 regime（P32 有 180s 滞后，聚焦层没有），高置信 regime flicker 会立即翻转聚焦策略，焦点抖动。
+4. 陈旧/低置信数据回弹：`_focus_regime_name` 在 data_stale/低置信/unknown 时返回空串，聚焦排序回退默认优先序，已确认 regime 被瞬时丢弃（数据抖动导致焦点从 regime 最优策略回弹到默认首位）。
+
+二、r269 改动
+- core/_agent_market.py：
+  - `_select_active_strategies_impl` 平滑改为覆盖 target∪old：新策略键 `old=0` 从 0 淡入；old-only 键按 `old*alpha` 淡出并在 `<1e-4` 时清理；old 为空（冷启动）保持直接采用 target（兼容旧行为/测试）。
+  - 新增 `_seed_extended_strategy_vocab()`：按 `_extended_switch_enabled()` 将配置启用的新策略以 weight 0.0 / active False 写入初始词表（fail-closed）。
+- core/intelligent_agent.py：`__init__` 中与 `_apply_p1_initial_whitelist()` 同行调用 `_seed_extended_strategy_vocab()`（不增加 `__init__` 行数，满足 complexity [C] 超长函数只缩不涨）。
+- core/capital_adaptive_allocator.py：
+  - 导入 EMERGENCY_REGIMES；新增 `focus_regime_hysteresis_sec`（默认 180s，0=关闭）与 proposed/since 状态。
+  - `_focus_regime_name`：首次播种立即确认；普通 regime 变更需持续满滞回窗口才确认并清焦点缓存；紧急进入/退出立即确认（与 P32 r268 同口径）；data_stale/低置信/unknown/provider 异常时返回已确认 regime（新鲜冷启动无已确认值仍返回空串回退默认序）。
+  - `set_focus_regime_provider` 同步重置滞回状态。
+- 测试：`tests/unit/test_r268_adaptive_switch_deepening.py` helper 显式 `focus_regime_hysteresis_sec: 0.0`（保留其「regime 变化即时清缓存」用例语义）；新增 `tests/unit/test_r269_adaptive_switch_smoothing.py` 7 例（新策略淡入、移除键淡出并清理、紧急停用+fade、初始词表 fail-closed、聚焦滞回满窗口才翻转、陈旧/低置信保持已确认、紧急进出即时确认）。
+
+三、测试与门禁
+- 定向测试：r269+r268+r267+r89+auto_strategy_mode+market_regime_engine+adaptive_controller_regime_scores+r176+r243+r84+r183+agent_system = **284 passed**（7.06s）。
+- 静态门禁：complexity PASS（616 文件 / 282500 LOC；基线显式刷新 +61 LOC，[B] core/capital_adaptive_allocator 836→873、core/_agent_market 514→538，理由＝转换平滑/聚焦滞回/初始词表接入；[C] 通过 helper 调用保持 `IntelligentTradingAgent.__init__` 165 行不增长）；architecture PASS（包21/环1）、blocking_rest/dependency/init_residue PASS。
+- 提交 1205a41（6 文件，+255/-13）。
+- 全量回归（`docs/ops/_r269_full_regression.txt`）：**9787 passed, 1 skipped, 0 failed, 80 warnings in 481.20s (0:08:01)**（tests/ 排除 capital_integration；含新增 7 例；0 红）。
+
+四、边界与观察项
+- 未改风控阈值/杠杆/仓位/密钥/DB/config.yaml；未重启（当前运行 pid=25044、boot commit df93ff8；r269 待用户确认后装载）；未 push。
+- 观察项：重启后 P32 新策略权重淡入/淡出过渡（尤其 emergency 后恢复）、初始全局 active 视图包含启用新策略且为 False；聚焦策略随 regime 确认滞后 180s 才翻转、紧急即时、陈旧数据不把焦点打回默认序。

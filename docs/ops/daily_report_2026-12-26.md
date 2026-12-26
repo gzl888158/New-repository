@@ -136,3 +136,9 @@ ange_untested。
 十八、SQLAlchemy 弃用警告修复（11:03）
 - 提交 7f779e2（data/sqlite_storage.py + 基线，+8/-5）：`declarative_base` 改从 `sqlalchemy.orm` 导入消除 `MovedIn20Warning`；显式 `sqlite3.register_adapter(datetime, lambda val: val.isoformat(" "))` 消除 Python 3.12 默认 datetime 适配器弃用警告（格式与旧默认一致）。
 - 验证：`python -W error::DeprecationWarning -c "import data.sqlite_storage"` 通过；`test_storage_sharding.py` 10 passed、`test_arbitrage_strategy.py` 63 passed，警告中无 SQLAlchemy/sqlite 弃用项（仅剩实盘运行 state-guard RuntimeWarning）；complexity 基线刷新为 614 文件 / 281822 LOC 并 PASS。
+
+
+十九、test_223 与 test_r85 两条既有红修复（11:10–11:25）
+- test_223 根因：宿主环境 PYTHONUTF8=1 / PYTHONIOENCODING=utf-8，子进程传拼错 `-X utf-8` 仍处 UTF-8 模式（utf8_mode=1），守卫按契约返回 0 而非 5，反证被环境掩盖。修复：子进程 env 隔离（剔除 PYTHONUTF8/PYTHONIOENCODING 并显式 PYTHONUTF8=0），bad 用例返回 5、good 用例 `-X utf8` 返回 0 且输出 STAMP；守卫判据未改。
+- test_r85 根因：①文件级谓词把 `qbot/live_runner.py` 误归写侧（其 `_disk_gate` 以 `read_json_opt(self.data_dir / "kill_switch_state.json")` 只读 L0，atomic_write_json 仅写 qbot 自有 journal/heartbeat/halt）；②写侧修复后暴露 readers 集合漂移（未登记只读站点 `dashboard/trading_health_view.py`、`qbot/live_exec.py`）。修复：豁免 AST 谓词扩展支持 `_read_live_json`/`read_json_opt` 及 Name/Attribute 调用与路径拼接参数；`registered_readonly` 登记 `qbot/live_runner.py`；readers 期望集合显式登记两处只读站点；写侧封闭集仍仅 `core/kill_switch.py`。
+- 验证：两测试文件合计 **36 passed**（r71 23 + r85 13，31.05s）；complexity/architecture/blocking_rest/dependency/init_residue 全部 PASS（生产 LOC 不变）；提交 e1d08fd（2 测试文件，+42/-12）；未改生产代码/风控/密钥/DB，未重启，未 push。证据见 `docs/ops/_r265_test_223_r85_fix.out`。

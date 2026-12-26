@@ -1,0 +1,22 @@
+r265 附：test_223 / test_r85 修复（环境隔离与文件级只读豁免）
+窗口：2026-12-26 11:10–11:25（Asia/Shanghai）。基线 HEAD daf8951。
+
+一、test_223（tests/unit/test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode）
+- 根因：宿主环境设置 PYTHONUTF8=1 / PYTHONIOENCODING=utf-8，子进程即使传入拼错的 `-X utf-8`（解释器静默忽略该选项）仍因环境变量处于 UTF-8 模式（sys.flags.utf8_mode=1），守卫按契约不作拒绝，returncode=0 ≠ 期望 5；该测试的「反证」被宿主环境掩盖。
+- 修复：子进程 env 隔离——复制 os.environ 剔除 PYTHONUTF8/PYTHONIOENCODING 并显式 PYTHONUTF8=0；bad 用例（-X utf-8）utf8_mode=0 → 守卫返回 5；good 用例（-X utf8）utf8_mode=1 → 返回 0 且输出 STAMP。
+- 说明：守卫判据不变（仍检查 sys.flags.utf8_mode，不新增本地编码逻辑）。
+
+二、test_r85（tests/unit/test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file）
+- 根因 1：文件级谓词（同文件出现 kill_switch_state + atomic_write_json ⇒ 写侧）把 qbot/live_runner.py 误归写侧——该文件 `_disk_gate` 用 `read_json_opt(self.data_dir / "kill_switch_state.json")` 只读 L0 判据，atomic_write_json 仅写 qbot 自有 journal/heartbeat/halt 产物。
+- 根因 2：修复写侧后暴露 readers 集合漂移：新增只读站点 dashboard/trading_health_view.py（读取 L0 状态生成交易健康视图）与 qbot/live_exec.py（preflight 以 read_json_opt 只读 L0）未登记，原断言停留在旧集合。
+- 修复：
+  1) 豁免 AST 谓词扩展为 `_READONLY_STATE_READERS = {"_read_live_json", "read_json_opt"}`，支持 Name/Attribute 调用与路径拼接参数（ast.walk 子树查 kill_switch_state.json 字面量），字面量若出现在其他调用即豁免不成立；
+  2) `registered_readonly` 登记 qbot/live_runner.py（只读 L0；atomic_write_json 仅写自有产物）；
+  3) readers 期望集合显式登记 dashboard/trading_health_view.py 与 qbot/live_exec.py（两者均无写侧代码），写侧封闭集仍仅 `["core/kill_switch.py"]`。
+- 未改动生产代码；未改风控/密钥/DB；未重启；未 push。
+
+三、验证
+- `pytest tests/unit/test_r71_tooling_gates_222_223_236_262.py tests/unit/test_r85_killswitch_disk_proof_375.py -q` → **36 passed**（r71 23 + r85 13），31.05s；此前两条红均转绿。
+- 静态门禁：complexity PASS（614 文件 / 281822 LOC 不变）；architecture PASS（包 21 / 环 1）；blocking_rest PASS（存量 9）；dependency PASS（反向边 0）；init_residue PASS（违规 0）。
+- 提交 e1d08fd（2 测试文件，+42/-12）。
+- 说明：全量回归未重跑（本轮仅测试文件改动，生产 LOC/行为零变化；此前 r265 全量 3 failed 中 2 红即本次修复项，另 1 红 test_338 已单独复跑通过）。

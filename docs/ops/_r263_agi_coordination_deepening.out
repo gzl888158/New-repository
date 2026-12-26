@@ -1,0 +1,41 @@
+r263 AGI 统筹能力深化：全策略覆盖 / 跨闭环联动 / 待确认队列统筹
+窗口：2026-12-26 09:50–10:10（Asia/Shanghai）。基线 HEAD ebccf49（r262 已装载，引擎 pid=24736，boot 0988ca4，health ok/ready=true/fresh，出口 IP 67.159.52.89）。
+
+一、现状缺口（只读取证）
+- AGI 资金分配仅覆盖 contribution（24h 成交）策略：实盘 cycle=6962 strategy_names=[grid, ema_trend, trend]，启用但无 24h 成交的 donchian_breakout/oscillation_harvest 被排除在分配计划外，AGI 看不到全量策略覆盖缺口。
+- 顶层 TopLevelAGICoordinator 单向聚合 QuantAGI 报告，其联动状态（funding_rebalance_needed/optimization_pause_advised/health_grade）未回流 QuantAGI 感知/诊断/决策，跨闭环联动单向。
+- 受限执行通道待人工确认队列（data/agi_pending_actions.json，实测 2 条 2026-10-16 的 reallocate pending，积压约 71 天）未进入 AGI 感知/诊断，执行闭环无统筹可见性。
+
+二、本轮实现（r263，提交 fe1d779，12 文件 +747/-12）
+1. 新模块 orchestration/quant_agi_orchestrator/_coordination.py（255 行，只读、fail-closed、JSON-safe）：
+   - build_orchestration_view(host, perception)：汇总启用策略全集（runtime deployable provider，空集合权威 fail-closed）、贡献策略、enabled_without_contribution 覆盖缺口、持仓策略、震荡选择、顶层联动状态（available/funding_rebalance_needed/optimization_pause_advised/optimization_advised/health_grade/last_update）、待确认队列（available/count/by_type/oldest_age_seconds/stale）。
+   - diagnose_coordination_gaps(host, perception, alerts)：只追加告警不改动作——top_level_funding_rebalance(info)、top_level_optimization_pause(warning)、pending_actions_stale(warning，最久等待≥pending_stale_seconds)、enabled_strategy_unallocated(info，启用策略无 24h 贡献)；可按 coordination.linkage_alert_enabled/coverage_alert_enabled 关闭。
+   - apply_coordination_to_decision(host, decision, perception, rationale)：决策输出 decision["coordination"]（enabled/planned/unallocated_strategies、allocation_coverage、open_position_strategies、range_bound_selected、top_level_linkage、pending_actions、advisories），并追加统筹理由（未纳入分配计划的启用策略仅观测/冷启动态，不自动增配；顶层联动提示；待确认积压提示）。
+2. 感知/诊断/决策接线：
+   - _perception.py：_perceive 末尾写入 perception["orchestration_view"]（异常降级 {}）。
+   - _diagnosis.py：_diagnose 末尾调用 diagnose_coordination_gaps（异常降级，不影响既有诊断）。
+   - _decision_core.py：_decide_impl 在正常返回与权益 fail-closed 返回前调用 apply_coordination_to_decision。
+   - _orchestrator.py：新增 set_top_level_linkage_provider / set_pending_actions_provider。
+   - _config_init.py：读取 agi_orchestrator.coordination 三项（pending_stale_seconds=3600、coverage_alert_enabled=true、linkage_alert_enabled=true）。
+3. 跨闭环与执行队列数据源：
+   - scheduler _config_builder.py：装配受限执行通道后注入 _agi_pending_actions_snapshot；装配 TopLevelAGICoordinator 后注入 _agi_top_level_linkage_snapshot。
+   - scheduler _agi_orchestrator.py：新增两个只读快照方法（top_level_agi.get_linkage_state()、restricted_execution_channel.get_pending_summary()，异常/缺失返回 {}）。
+   - core/restricted_execution_channel.py：新增 get_pending_summary()（只读读取待确认队列，统计 count/by_type/oldest_age_seconds，缺失/损坏返回零值，兼容 naive 与 tz-aware 时间戳）。
+4. config.yaml：agi_orchestrator 新增 coordination 块（pending_stale_seconds: 3600、coverage_alert_enabled: true、linkage_alert_enabled: true）。
+
+三、定向测试与静态门禁
+- 新增 tests/unit/test_r263_agi_coordination_deepening.py 12 例（372 行）：统筹视图字段/缺口/持仓/震荡选择/联动/待确认；缺失 provider 降级与空 enabled provider 权威；四类统筹告警与开关/新鲜队列静默；决策 coordination 摘要与 4 条统筹理由；无计划/无视图边界；编排器 _perceive/_decide/_diagnose 集成；受限通道待确认摘要（缺失文件/类型计数/最久年龄/坏时间戳/非 dict 跳过/只读）；scheduler 两个快照辅助（正常/缺失/异常）。
+- 定向：r263 12 + test_quant_agi_orchestrator 616 + r262 22 + restricted_execution_channel 49 + top_level_agi 21 = 720 passed。
+- 门禁：complexity PASS（612 文件 / 281426 LOC，基线显式刷新 +1 文件 +358 LOC）；architecture PASS（包 21 / 环 1 基线 1）；blocking_rest PASS（存量 9）；dependency PASS（反向边 0）；init_residue PASS（违规 0）。
+- 配置校验：yaml.safe_load 通过，coordination 三项读取正确。
+
+四、全量回归（_r263_full_regression.txt）
+- **8 failed / 9713 passed / 1 skipped / 115 warnings in 475.90s**（tests/ 排除 capital_integration；新增 12 例全部通过，用例 9710 → 9722）。
+- 失败 1~6（6 条）：`test_r49_ledger_row_gate_217.py` 取证面判红，原因＝回归运行期间本轮台账新行已引用 `docs/ops/_r263_full_regression.txt` 但该证据文件尚未 git add（untracked）；属回归与文档落库顺序的临时态，文档提交入库后复跑该测试文件验证转绿。
+- 失败 7：`test_r71_tooling_gates_222_223_236_262.py::test_223_guard_refuses_to_conclude_without_utf8_mode`（本机 Py3.12.4 下 `-X utf-8` 生效，既有环境问题）。
+- 失败 8：`test_r85_killswitch_disk_proof_375.py::test_only_the_kill_switch_class_writes_the_state_file`（`qbot/live_runner.py` 第二写点，既有已知红）。
+
+五、边界与后续
+- 只读统筹，不改风控/分配权重/执行动作/密钥/DB；未重启（须用户确认）；未 push。
+- 重启后观察：AGI state perception.orchestration_view 字段；decision.coordination 中 enabled/planned/unallocated 与 allocation_coverage；诊断告警 top_level_* / pending_actions_stale（2 条历史 pending 最久约 71 天）/ enabled_strategy_unallocated（donchian_breakout/oscillation_harvest）；TopLevelAGI 联动标记是否回流并被感知。
+- 既有待办：2 条历史 pending（spot_grid/spot_martingale reallocate）人工确认或清理；profit_lock 保本早退 B3 回放；get_fills None 告警。

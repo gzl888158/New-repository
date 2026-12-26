@@ -91,3 +91,13 @@ ange_untested。
 - 日志：Traceback=0、无 OKX 401/50110；ERROR/CRITICAL 均为已知噪音（#486 启动权益种子守卫 1 条、#129 豁免无持仓 13 symbol、order_executor leverage degraded 非阻塞 1 条、ML sklearn 告警）。oscillation_harvest 加载成功（81.8ms/#5/redis=True/4 标的/1H/enabled=True），prelaunch_allow 通过；过滤日志 higher_tf_trending（BTC/ETH/XRP）、not_range_bound（ARB）。
 - r262 实盘验证（AGI 周期 09:45:52，cycle=6962，status=ok，errors=[]）：`perception.strategy_activity` 已生成（oscillation_harvest：enabled=true、filter_total=20={higher_tf_trending:15, not_range_bound:5}、evaluation_samples=0、range_quality_avg=null、adaptive_filter.samples=0、in_contribution=false）；`range_bound.selected=oscillation_harvest`（score=0.40、冷启动=是、评估样本=0）；`decision.range_bound_selection` 已携带；当前 regime=trend_bullish 按设计不追加震荡理由；allocation plan 3 策略无异常。冷启动进攻待 regime 转 range_bound 触发；过滤自适应窗口从 0 累积，待 range_untested 样本≥20 且占比≥0.6 观察 relax_touch。
 - 边界：未改密钥/白名单/代理/风控/阈值/杠杆/DB；未 push。证据见 `docs/ops/_r262_restart_load.out`。
+
+
+十四、r263 AGI 统筹能力深化：全策略覆盖 / 跨闭环联动 / 待确认队列统筹（09:50–10:10）
+- 提交 fe1d779（12 文件，+747/-12）：新增 `_coordination.py`（255 行，只读、fail-closed、JSON-safe）与测试 12 例（372 行）。
+- 感知新增 `perception.orchestration_view`：启用策略全集（runtime deployable，空集合权威 fail-closed）、贡献策略、`enabled_without_contribution` 覆盖缺口（实盘 donchian_breakout/oscillation_harvest）、持仓策略、震荡选择、顶层联动状态（funding_rebalance_needed/optimization_pause_advised/health_grade）、受限执行通道待确认队列（count/by_type/oldest_age_seconds/stale；实测 2 条 2026-10-16 积压约 71 天）。
+- 诊断新增只读统筹告警：`top_level_funding_rebalance`(info)、`top_level_optimization_pause`(warning)、`pending_actions_stale`(warning，最久等待≥3600s)、`enabled_strategy_unallocated`(info，启用策略无 24h 贡献)，可由 `coordination.*_enabled` 关闭；不改动作生成。
+- 决策新增 `decision.coordination`（enabled/planned/unallocated、allocation_coverage、open_position_strategies、range_bound_selected、top_level_linkage、pending_actions、advisories）并追加统筹理由（未纳入计划策略仅观测/冷启动态不自动增配）。
+- 接线：`_perception`/`_diagnosis`/`_decision_core` 钩子；`_orchestrator` 新增 `set_top_level_linkage_provider`/`set_pending_actions_provider`；`_config_init` 读取 `agi_orchestrator.coordination` 三项（config.yaml 已增块）；scheduler 注入 TopLevelAGI `get_linkage_state()` 与受限通道 `get_pending_summary()`（新增只读方法，兼容 naive/tz-aware 时间戳）。
+- 验证：定向 720 passed（r263 12 + orchestrator 616 + r262 22 + channel 49 + top_level_agi 21）；complexity PASS（612 文件/281426 LOC，基线显式刷新 +1 文件 +358 LOC）；architecture/blocking_rest/dependency/init_residue PASS；全量回归 8 failed / 9713 passed / 1 skipped / 475.90s（6 红＝回归期间台账引用未入库证据的临时态，文档入库后复跑 test_r49 转绿；2 红＝既有环境问题 test_223/test_r85）；新增 12 例全过。
+- 边界：只读统筹，未改风控/分配权重/执行动作/密钥/DB；未重启（须用户确认）；未 push。待观察：orchestration_view 与 decision.coordination 实盘输出、2 条历史 pending 积压告警、enabled_strategy_unallocated 覆盖缺口提示、TopLevelAGI 联动回流。

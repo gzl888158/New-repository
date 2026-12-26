@@ -70,6 +70,9 @@ class ArbitrageConfigMixin:
         self._alert_integration = arb_cfg.get("alert_integration", True)
         self._max_net_exposure_pct = arb_cfg.get("max_net_exposure_pct", 0.05)
 
+        # ---- r265 有限套利约束（解析逻辑见 _limited_mixin）----
+        self._init_limited_config(arb_cfg)
+
         # ---- TWAP 执行器 ----
         self._twap_executor: Optional[Any] = None
         if _TWAP_AVAILABLE and self._batch_execution:
@@ -192,6 +195,11 @@ class ArbitrageConfigMixin:
             "atr_stop_enabled": "atr_stop_enabled",
             "atr_stop_multiplier": "atr_stop_mult",
             "min_opportunity_score": "min_opportunity_score",
+            "max_symbol_notional_pct": "max_symbol_notional_pct",
+            "max_total_notional_pct": "max_total_notional_pct",
+            "limited_slippage_pct": "limited_slippage_pct",
+            "limited_basis_convergence_ratio": "limited_basis_convergence_ratio",
+            "limited_min_notional": "limited_min_notional",
         }
         for cfg_key, attr_name in attr_map.items():
             if cfg_key in updates:

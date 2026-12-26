@@ -310,6 +310,17 @@ class ArbitrageMonitorMixin:
     # ============================================================
 
     async def _check_funding_rates(self):
+        # r265 有限套利：有限槽位下先收集候选、按净收益率排序后再执行（不再先到先得）
+        open_count = sum(1 for p in self._positions.values() if p.get("status") == "open")
+        target_slots = max(0, int(getattr(self, "_max_concurrent_arbitrage", 5)) - open_count)
+        if target_slots <= 0:
+            return
+
+        ranking_notional = max(0.0, self._get_effective_capital())
+        if ranking_notional <= 0:
+            ranking_notional = 1.0
+        candidates: List[Dict[str, Any]] = []
+
         for symbol in self._all_symbols:
             if symbol in self._positions:
                 continue
@@ -350,8 +361,21 @@ class ArbitrageMonitorMixin:
                     pass
 
                 opportunity_score = self._calculate_opportunity_score(symbol, rate, "funding", volume_data)
-                if opportunity_score >= self._dynamic_min_opportunity_score():
-                    await self._generate_arbitrage_signal(symbol, rate, opportunity_score)
+                if opportunity_score < self._dynamic_min_opportunity_score():
+                    continue
+                forecast_rate = self._rate_forecast_cache.get(symbol, rate)
+                net_est = self._funding_net_or_filter(symbol, rate, forecast_rate, ranking_notional)
+                if net_est is None:
+                    continue
+                candidates.append({
+                    "symbol": symbol,
+                    "rate": rate,
+                    "opportunity_score": opportunity_score,
+                    "net_pct": net_est["net_pct"],
+                    "passes": True,
+                })
+
+        await self._open_limited_funding_candidates(candidates, target_slots)
 
     async def _check_arbitrage_condition(self, symbol: str, rate: float) -> bool:
         history = self._funding_history.get(symbol, [])

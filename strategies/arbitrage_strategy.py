@@ -49,6 +49,7 @@ except ImportError:
     logger.warning("TWAP executor not available, batch execution disabled")
 
 from strategies.arbitrage._config import ArbitrageConfigMixin
+from strategies.arbitrage._limited_mixin import LimitedArbitrageMixin
 from strategies.arbitrage._scoring import ArbitrageScoringMixin
 from strategies.arbitrage._monitor import ArbitrageMonitorMixin
 from strategies.arbitrage._signals import ArbitrageSignalMixin
@@ -62,6 +63,7 @@ from strategies.arbitrage._reporting import ArbitrageReportingMixin
 
 class ArbitrageStrategy(
     ArbitrageConfigMixin,
+    LimitedArbitrageMixin,
     ArbitrageScoringMixin,
     ArbitrageMonitorMixin,
     ArbitrageSignalMixin,

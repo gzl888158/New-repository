@@ -74,6 +74,12 @@ class ArbitrageSignalMixin:
         if self._risk_gate:
             base_position *= self._risk_gate.get_leverage_multiplier()
 
+        # r265 有限套利：有限资金/有限槽位约束（单标的/总名义上限、并发上限、最小名义）
+        limited_position = self._limited_budget_or_filter(symbol, base_position, total_capital)
+        if limited_position is None:
+            return
+        base_position = limited_position
+
         ticker = await self.okx_client.get_ticker_async(symbol)
         if not ticker:
             self._record_filter(symbol, "no_ticker")
@@ -110,23 +116,15 @@ class ArbitrageSignalMixin:
 
         forecast_rate = self._rate_forecast_cache.get(symbol, rate)
 
-        # 净收益检查
+        # 净收益检查（r265 有限套利：有限持有期结算次数 + 往返手续费 + 双边滑点 + 最低净收益率）
         position_value = base_position * self._leverage
-        total_cost_pct = self._taker_fee * 4
-        total_cost = position_value * total_cost_pct
-
-        expected_funding = abs(rate) * position_value * 1.0
-        forecast_contribution = 0
-        if forecast_rate * rate > 0:
-            forecast_contribution = abs(forecast_rate) * position_value * 0.5
-        gross_earnings = expected_funding + forecast_contribution
-        net_earnings = gross_earnings - total_cost
-        net_earnings_pct = net_earnings / position_value if position_value > 0 else 0
-
-        if net_earnings <= 0:
-            logger.debug(f"Arbitrage skipped {symbol}: net_earnings={net_earnings:.4f} <= 0")
-            self._record_filter(symbol, "net_earnings_insufficient")
+        net_est = self._funding_net_or_filter(symbol, rate, forecast_rate, position_value)
+        if net_est is None:
             return
+        total_cost = net_est["cost"]
+        gross_earnings = net_est["gross"]
+        net_earnings = net_est["net"]
+        net_earnings_pct = net_est["net_pct"]
 
         # ATR动态止损
         stop_loss, take_profit = self._calculate_dynamic_stop_loss(symbol, price, direction)
@@ -309,9 +307,19 @@ class ArbitrageSignalMixin:
         if self._risk_gate:
             base_position *= self._risk_gate.get_leverage_multiplier()
 
-        quantity = base_position / futures_price
+        # r265 有限套利：有限资金/有限槽位约束 + 基差净收益门槛
+        limited_position = self._limited_budget_or_filter(symbol, base_position, total_capital)
+        if limited_position is None:
+            return
+        base_position = limited_position
 
-        basis_pnl = abs(basis) * base_position
+        net_est = self._basis_net_or_filter(symbol, basis, base_position)
+        if net_est is None:
+            return
+
+        quantity = base_position / futures_price
+        basis_pnl = net_est["gross"]
+        net_basis_pnl = net_est["net"]
 
         history = self._basis_history.get(symbol, [])
         avg_basis = float(np.mean(history)) if history else basis
@@ -374,7 +382,10 @@ class ArbitrageSignalMixin:
             "forecast_rate": 0,
             "entry_time": datetime.now(),
             "status": "open",
-            "expected_earnings": basis_pnl,
+            "expected_earnings": net_basis_pnl,
+            "gross_expected_earnings": basis_pnl,
+            "total_cost": net_est["cost"],
+            "net_earnings": net_basis_pnl,
             "actual_earnings": 0,
             "arbitrage_type": "basis",
             "entry_basis": basis,
@@ -393,8 +404,9 @@ class ArbitrageSignalMixin:
         self._record_metric("arbitrage_signal_confidence", signal.confidence, {"symbol": symbol, "direction": direction, "type": "basis"})
 
         logger.info(f"Basis arbitrage signal: {direction} {symbol} @ {futures_price:.4f}, spot: {spot_price:.4f}, "
-                    f"basis: {basis:.4%}, basis_std: {basis_std:.4%}, expected: {basis_pnl:.2f} USDT, "
-                    f"score: {opportunity_score:.2f}, arb_id={arb_id}")
+                    f"basis: {basis:.4%}, basis_std: {basis_std:.4%}, gross: {basis_pnl:.2f} USDT, "
+                    f"cost: {net_est['cost']:.2f}, net: {net_basis_pnl:.2f} USDT "
+                    f"({net_est['net_pct']:.4%}), score: {opportunity_score:.2f}, arb_id={arb_id}")
 
     async def _calculate_hedge_quantity(self, symbol: str, main_qty: float, futures_price: float, arb_type: str) -> float:
         if arb_type == "basis":

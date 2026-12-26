@@ -161,6 +161,7 @@ class ArbitrageReportingMixin:
             "adaptive_controller_injected": self._adaptive_controller is not None,
             "filter_stats": dict(self._filter_stats),
             "open_positions": sum(1 for p in self._positions.values() if p.get("status") == "open"),
+            "limited_arbitrage": self._limited_arbitrage_snapshot(),
         }
 
     # ============================================================

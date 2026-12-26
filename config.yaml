@@ -427,6 +427,12 @@ strategies:
     correlation_lookback: 48
     correlation_kline_bar: 1H
     risk_lock_quality_boost: 0.1
+    # r265 limited arbitrage constraints: notional/concurrency caps, net-profit gate, ranking
+    max_symbol_notional_pct: 0.25
+    max_total_notional_pct: 0.60
+    limited_slippage_pct: 0.0005
+    limited_basis_convergence_ratio: 0.7
+    limited_min_notional: 5.0
   grid:
     enabled: auto
     # ghost_close 专项 Phase 4：成交回执驱动仓位写入（近一日 56 笔 ghost_close×pnl=0 污染绩效统计）

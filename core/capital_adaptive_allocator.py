@@ -33,6 +33,7 @@ from kernel.focus_starvation import FocusStarvationBreaker
 from kernel.focus_candidate_pool import CandidatePool
 from kernel.independent_lane import is_independent_lane_strategy
 from kernel.strategy_switch_matrix import (
+    EMERGENCY_REGIMES,
     EXTENDED_SWITCH_STRATEGIES,
     canonical_regime,
     regime_fit,
@@ -142,6 +143,10 @@ class CapitalAdaptiveAllocator:
         # r268: 低置信/陈旧 regime 不重排聚焦；regime 变化时使焦点缓存立即失效
         self._focus_regime_min_confidence = _f(cfg.get("focus_regime_min_confidence"), 0.5)
         self._last_focus_regime = ""
+        # r269: 聚焦 regime 滞回（默认 180s，与 P32 滞后同口径；0=关闭），防高置信 flicker 立即翻转焦点
+        self._focus_regime_hysteresis_sec = max(0.0, _f(cfg.get("focus_regime_hysteresis_sec"), 180.0))
+        self._focus_regime_proposed = ""
+        self._focus_regime_proposed_since = 0.0
         self._unproductive_regime_conf_threshold = _f(cfg.get("focus_unproductive_regime_conf_threshold"), 0.6)
         self._unproductive_low_conf_ratio = _f(cfg.get("focus_unproductive_low_conf_ratio"), 0.4)
         # 缓存：聚焦标的/策略按需懒计算；黑名单有 2h/6h/24h 到期，TTL 后必须重算
@@ -243,7 +248,9 @@ class CapitalAdaptiveAllocator:
 
     def _focus_regime_name(self) -> str:
         """r267: 读取全局 regime 名称；provider 缺失/异常返回空串（保持原优先序，fail-safe）。
-        r268: data_stale=True 或置信度低于阈值时不重排（返回空串）；regime 变化时清焦点缓存。
+        r268: data_stale=True 或置信度低于阈值时不重排；regime 变化时清焦点缓存。
+        r269: 聚焦 regime 滞回（默认 180s）：普通 regime 变更需持续窗口才确认并清缓存；
+        首次播种/紧急进入与退出立即确认；陈旧/低置信时保持已确认 regime（不清空回默认优先序）。
         """
         provider = self._focus_regime_provider
         if provider is None:
@@ -252,24 +259,52 @@ class CapitalAdaptiveAllocator:
             raw = provider()
         except Exception as e:
             logger.debug(f"Focus regime provider failed: {e}")
-            return ""
+            return self._last_focus_regime
         if isinstance(raw, dict):
             if raw.get("data_stale") is True:
-                return ""
+                return self._last_focus_regime
             conf_raw = raw.get("confidence")
             if conf_raw is not None:
                 conf = _f(conf_raw, -1.0)
                 if conf < 0 or conf < self._focus_regime_min_confidence:
-                    return ""
+                    return self._last_focus_regime
             raw = raw.get("regime")
         if not raw:
-            return ""
+            return self._last_focus_regime
         name = canonical_regime(raw)
         if name in ("", "unknown"):
-            return ""
-        if name != self._last_focus_regime:
+            return self._last_focus_regime
+
+        confirmed = self._last_focus_regime
+        if not confirmed:
             self._last_focus_regime = name
+            self._focus_regime_proposed = ""
             self._cached_focus = None
+            return name
+        if name == confirmed:
+            self._focus_regime_proposed = ""
+            return name
+        if name in EMERGENCY_REGIMES or confirmed in EMERGENCY_REGIMES:
+            # 紧急进入/退出立即确认（与 P32 r268 同口径），不等待滞回窗口
+            self._last_focus_regime = name
+            self._focus_regime_proposed = ""
+            self._cached_focus = None
+            return name
+        hyst = self._focus_regime_hysteresis_sec
+        if hyst <= 0:
+            self._last_focus_regime = name
+            self._focus_regime_proposed = ""
+            self._cached_focus = None
+            return name
+        now = time.monotonic()
+        if self._focus_regime_proposed != name:
+            self._focus_regime_proposed = name
+            self._focus_regime_proposed_since = now
+        if now - self._focus_regime_proposed_since < hyst:
+            return confirmed
+        self._last_focus_regime = name
+        self._focus_regime_proposed = ""
+        self._cached_focus = None
         return name
 
     def _configured_symbols(self):
@@ -532,6 +567,8 @@ class CapitalAdaptiveAllocator:
         """r267: 注入全局 regime 查询（用于 AUTO 聚焦策略按 regime 适配度排序）。"""
         self._focus_regime_provider = provider
         self._last_focus_regime = ""
+        self._focus_regime_proposed = ""
+        self._focus_regime_proposed_since = 0.0
         self._cached_focus = None
 
     def _symbol_regime_confidence(self, symbol: str) -> Optional[float]:

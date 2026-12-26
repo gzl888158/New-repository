@@ -225,7 +225,7 @@ class IntelligentTradingAgent(AgentBlacklistMixin, AgentStrategyLifecycleMixin, 
         self._apply_p0_hard_blacklist()
 
         # P1: 正期望符号白名单种子（待 6h 学习重排后自动覆盖）
-        self._apply_p1_initial_whitelist()
+        self._apply_p1_initial_whitelist(); self._seed_extended_strategy_vocab()  # r269: 新策略初始词表 fail-closed
 
     # ========== 统一市场状态引擎注入（复用 MarketRegimeEngine 多因子融合） ==========
 

@@ -185,7 +185,20 @@ class AgentMarketMixin:
             # #22: 动态平滑 alpha（按置信度/紧急度）+ per-symbol old 隔离，消除跨币污染
             alpha = self._compute_smoothing_alpha(confidence, is_emergency)
             old = self._strategy_weights_by_symbol.get(symbol) or {}
-            weights = {k: old.get(k, target[k]) * alpha + target[k] * (1 - alpha) for k in target}
+            if old:
+                # r269: 平滑覆盖 target∪old——新策略键从 0 淡入、目标归零/移除的键按 alpha 淡出
+                # （旧逻辑只遍历 target：新策略首现直接跳到目标权重、旧键瞬时消失，切换缺过渡）。
+                weights = {}
+                for k in set(target) | set(old):
+                    t_val = target.get(k, 0.0)
+                    w = old.get(k, 0.0) * alpha + t_val * (1 - alpha)
+                    if k not in target and w < 1e-4:
+                        continue  # 已淡出至噪声量级，清理键避免永久残留
+                    weights[k] = w
+                if not weights:
+                    weights = dict(target)
+            else:
+                weights = dict(target)  # 冷启动无 old：直接采用目标（保持旧行为）
 
             self._commit_strategy_weights(symbol, now, weights, active)
             # #25: regime 切换落库 order_attempts（confidence/phase 便于事后复盘）
@@ -248,6 +261,17 @@ class AgentMarketMixin:
             if flag is True or str(flag).lower() == "auto":
                 enabled.add(name)
         return enabled
+
+    def _seed_extended_strategy_vocab(self) -> None:
+        """r269: 配置启用的新策略纳入初始词表（权重 0 / active False，fail-closed），
+        冷启动首拍前全局视图与 fail-closed 聚合即可见，不再等首次 per-symbol commit。"""
+        try:
+            enabled = self._extended_switch_enabled()
+        except Exception:
+            enabled = set()
+        for name in enabled:
+            self._strategy_weights.setdefault(name, 0.0)
+            self._strategy_active.setdefault(name, False)
 
     def _apply_regime_hysteresis(self, symbol: str, regime_str: str, is_emergency: bool) -> str:
         # AGI-Enh3: Regime 滞后稳定器——新 regime 需持续 3 分钟才确认切换，紧急 regime 绕过

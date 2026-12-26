@@ -179,6 +179,9 @@ class TestFocusRegimeGating:
                 "symbol_priority": ["BTC-USDT-SWAP"],
                 "single_position": True, "focus_switch_unproductive_sec": 0.0,
                 "focus_cache_ttl_sec": 60.0,
+                # r269: 本文件验证「regime 变化即时清缓存」，显式关闭聚焦 regime 滞回；
+                # 滞回行为见 test_r269_adaptive_switch_smoothing.py。
+                "focus_regime_hysteresis_sec": 0.0,
             },
             "currencies": {"tier1_symbols": ["BTC-USDT-SWAP"]},
             "strategies": {

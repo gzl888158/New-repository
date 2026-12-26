@@ -226,3 +226,12 @@ ange_untested。
 - P1：①`ProfitLockEngine` 新增 `min_net_profit_pct` 保本退出硬门（exit=max(exit_pct, buffer, min_net_profit)），config `breakeven_exit_pct` 0.001→0.0025、`min_net_profit_pct=0.003`；②`TpSlMonitor.breakeven_buffer` 计入滑点（生产 config `breakeven_slippage_pct=0.0005`，缓冲 0.15%→0.225%；缺省 0 保持旧契约）；③`ema_trend` 新增 `require_price_side=true` + `require_impulse_confirmation=true/impulse_lookback=3`（过滤回调段逆势与假交叉）；④`trend.enabled` auto→false 暂停观察；⑤`grid` `max_hold_hours` 72→12、`time_exit_after_hours` 48→6 释放旧仓单槽；⑥hls 保持 disabled。
 - 验证：新增 `test_r272_auto_loss_p0_p1.py` 11 例；定向通过；complexity PASS（617 文件/282611 LOC，显式刷新基线 +111 LOC，[C]=0）、architecture（包21/环1）/blocking_rest/dependency/init_residue PASS；全量回归 9797 passed / 1 skipped / 1 failed（`test_r71_probe_window_kit_289` 与运行中引擎写 data/ 临时文件竞态，单跑 41 passed，与改动无关）/923.25s。
 - 边界与后续：未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push，未重启（当前运行 pid=20136、boot commit 60c77b8）；待用户确认后重启装载，观察手动 override 冲突拒开、心跳归属优先补挂、压测回撤≤100%、profit_lock 保本退出≥0.3%、ema 新过滤命中与旧仓 6h/12h 退出。P2 未做（total_capital 21 vs 权益 253、BTC 手数取整过仓、executor 名义上限、2x 杠杆口径、recovery 100% 归因与重启交接审计、osc/don 执行链缺口）。证据见 `docs/ops/_r272_p0_p1_fix.out` 与 `docs/ops/_r272_full_regression.txt`。
+
+
+三十一、r272 重启装载与观察期验证（00:07–00:15，用户确认）
+- 第一次重启（00:07）：stop.py 在途单 0 笔、6 进程全退、8080 释放、独立复核 zero；WMI 启动 start.py 就绪 10s（pid=16108，boot commit=2777746，tree_clean=true）。发现 SUI `blacklist_overrides` 被旧引擎 23:07 学习保存回写覆盖，运行中改文件会被内存态回写。
+- 第二次重启（00:11）：停栈后定向清理 `data/intelligent_agent_state.json` `blacklist_overrides=[]` 再启动（WMI ReturnValue=0，ProcessId=2860，就绪 10s，pid=25036，boot commit=2777746）。当前 8 个 python 进程成对正常，8080 LISTENING pid=29504；启动后 00:11:56 保存状态仍为 `blacklist_overrides=[]`。
+- 健康：首启 00:08:20 pre_boot_snapshot（预期保护态），00:10:25 转 fresh/ok；当前 00:14:39 HTTP 200 status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、risk_state_fresh=true(age=5.66s)、watchdog_phase=running、heartbeat_age=5s、kill_switch=false；heartbeat pid=25036 uptime 110s+。
+- 装载验证：ProfitLockEngine exit@=0.25% 生效；Allocation shift 仅 grid/ema_trend（0.7368/0.2632），无 trend/osc/don 权重；manual_protection protected_symbols=[]、coverage_gaps=[]；首启 pid=16108 于 00:09:24 由新 grid 超时策略以 `tp_time_full` 平掉 SUI 旧仓（-0.1254 USDT / -2.34%），随后重建 SUI 网格；当前 position_state positions={}、active_orders={}。
+- 日志（00:07 起）：无 Traceback；ERROR/CRITICAL 18 条均为已知噪音（日志桥 2、#486 1、#129 liveness 14、代理超时 1-2 偶发）。
+- 边界：仅重启与 SUI override 清理，未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push；当前运行 pid=25036、boot commit=2777746。证据见 `docs/ops/_r272_restart_load.out`。

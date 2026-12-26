@@ -44,3 +44,13 @@
 - 校验：yaml 解析通过；定向 19 passed（小账户门禁 7 + r260 9 + oscillation 3）；complexity/architecture/blocking_rest PASS（无 Python 改动）；全量回归首轮 3 failed/9684 passed（1 新红已修），复跑 2 failed/9685 passed/1 skipped/963.59s（2 红均为既有环境问题 r85/test_223）。
 - 装载：运行中引擎不热加载新增策略，需重启生效（待用户确认）；重启前实盘零变化。回滚预案：恢复 enabled: false 并重启。
 - 风险提示：该策略历史仅 7 笔样本（+0.27，胜率 28.6%）；启用后由 r260 区间质量门槛 + 既有质量/冷却约束把关，重启后观察 low_range_quality 拦截占比、首笔成交 exit_reason、AGI range_bound 进攻是否切换至 oscillation_harvest。
+
+
+九、r261 重启装载与 P1 告警：OKX 私有 API 出口 IP 白名单失配（08:14–08:18）
+- 停机：stop.py 优雅退出（在途单普查 0 笔，6 进程退出，launcher 壳 [16108,23096] 清理，8080 释放）；WMI 启动 start.py，startup phase=running、main_ready/dashboard_ready=true、elapsed=10s、launcher_pid=18464。
+- 指纹：boot commit=12a6f66（含 r261 配置启用 + r260），pid=20884；boot 时 tree_clean=false dirty_count=1 仅 docs/ops/_r261_full_regression.txt 行尾差异（dirty_py=[]、config_dirty=[]），已还原。
+- 策略装载：日志确认 oscillation_harvest 加载成功（129.6ms，#5，状态持久化 redis=True，标的 BTC/ETH/XRP/ARB 四个，bar=1H，enabled=True）；发现既有提示「Circular dependency among {trend, arbitrage, oscillation_harvest}」但拓扑加载完成。
+- **P1 故障**：启动后所有 OKX 私有接口返回 HTTP 401 / OKX code 50110「Your IP 118.166.46.77 is not included in your API key's IP whitelist」。日志：[OKX-50110] 出口 118.166.46.77 不在密钥指纹 3efdd6ec 的白名单内，7 把密钥在出口 118.166.46.77 上全部无可用白名单。代理仍为 http://127.0.0.1:7897，但代理出口 IP 已变为 118.166.46.77（02:22 上次装载时可用，之后变更）；curl 经代理复核出口 IP 确为 118.166.46.77；本机无 Clash 控制 API（9090 不可达）。
+- 影响：account/positions/trade-fee 全部 401 → Global risk equity baseline unavailable; trading is fail-closed → health=degraded、trading_paused=true（pause_source=global，reason=Equity baseline unavailable）、trading_ready=false、kill_switch=false；持仓同步连续失败（streak 14/3，保留本地快照）。无新下单、无在途单，资金无新增风险敞口。
+- 自愈路径限制：#354 规定权益基准恢复后暂停不自动解除（sticky self-lock），需运营者显式 global_resume；引擎当前保持运行并周期重试（08:17:12 仍报 Cannot initialize global risk）。
+- 处置建议（需用户操作其一）：A. 在 OKX 官网把 118.166.46.77 加入 7 把 API Key 的 IP 白名单；B. 把本地代理（127.0.0.1:7897）切回上次可用出口 IP 节点；恢复后执行 global_resume 并复核 health=ok/ready=true。未改密钥/白名单/代理配置、未 push。

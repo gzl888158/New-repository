@@ -1,0 +1,50 @@
+r275: 闭环深化——regime×策略反馈全链路闭环 + 审计快照（2026-12-27，系统运行中实施，未重启）
+依据：用户指令「闭环深化」+ r274 后仍存在的断点：反馈乘数只作用于 AdaptiveController 分数，
+P32 目标权重与 AUTO 聚焦排序未消费；反馈结果无持久化快照/可观测日志，闭环不可审计。
+
+一、断点定位
+1) r274 的 regime_performance_feedback 仅接入 AdaptiveController._calculate_regime_scores，
+   P32 _select_regime_target_weights 仍按静态 regime_fit/phase 产出权重；CapitalAdaptiveAllocator
+   _enabled_strategies 聚焦排序只看 regime_fit×trend_phase，不消费历史表现反馈——「识别」与
+   「聚焦/目标权重」两层未闭环。
+2) 反馈加载无审计落盘、无应用日志，无法核对某次决策使用了哪些乘数；provider/配置解析在
+   controller 内重复实现，P32/聚焦无法复用同一口径。
+
+二、修复内容（r275）
+1) 反馈模块增强（kernel/regime_performance_feedback.py）：
+   - load_regime_performance 新增 snapshot_path 参数（计入缓存 key）；每次新鲜加载后原子写入
+     data/regime_performance_feedback.json（generated_at/lookback_days/count/entries，fail-open），
+     并 INFO 日志 `r275 regime performance feedback: keys=N lookback=30d`。
+   - 新增 apply_feedback_to_weights（目标权重按乘数缩放）、feedback_multiplier_map（策略→乘数映射）、
+     make_regime_performance_provider（从 adaptive_strategy 配置构造缓存 provider，默认快照路径
+     data/regime_performance_feedback.json）、resolve_feedback_stats（provider 优先，否则按配置启用加载，
+     fail-open {}）。
+2) P32 闭环（core/_agent_market.py）：
+   - _select_regime_target_weights 末尾调用 _apply_regime_performance_to_target：在 canonical regime
+     非 unknown/emergency 且配置启用时，对 legacy+扩展目标权重统一乘 regime×策略历史表现乘数，
+     provider 可注入（_regime_performance_provider），缺省从配置加载；应用时 DEBUG 记录 symbol/regime/倍率；
+     异常 fail-open 返回原权重。
+3) AUTO 聚焦闭环（core/capital_adaptive_allocator.py + orchestration/scheduler/_config_builder.py）：
+   - 新增 set_regime_performance_provider；_enabled_strategies 排序键加入 performance multiplier
+     （provider 未注入/异常时为空映射，旧排序不变）；配置构建器在 adaptive_strategy.
+     regime_performance_feedback_enabled=true 时注入 make_regime_performance_provider。
+4) AdaptiveController 复用 resolve_feedback_stats（去掉重复配置解析，行为不变）。
+5) config.yaml adaptive_strategy 新增 regime_performance_snapshot_path: data/regime_performance_feedback.json。
+
+三、测试与门禁
+- 新增 tests/unit/test_r275_closed_loop_deepening.py（8 例：apply_feedback_to_weights/multiplier_map 纯函数、
+  快照落盘与字段、resolve_feedback_stats 优先级/禁用/自动加载、make_provider 配置生效、P32 目标权重
+  乘数缩放、紧急/禁用跳过、聚焦排序乘数翻转与 provider 异常 fail-open、config 锚定）。
+- 定向回归：r275 + r274 + r273 + r267 + r268 + r269 + auto_strategy_mode 共 161 passed。
+- 门禁：complexity_freeze 显式 --update 刷新基线（619 文件/283190 LOC，净增 +132 LOC，[C]=0）；PASS。
+  architecture PASS（包 21/环 1）；blocking_rest_guard PASS（存量 9）；blocking_rest_transitive 存量 9 条未新增；
+  dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
+- 全量回归：9843 passed, 1 skipped, 0 failed in 486.84s（系统运行中执行，无失败），
+  证据见 docs/ops/_r275_full_regression.txt。
+
+四、边界与观察项
+- 系统当前运行中（engine pid=23052，boot commit b263755），本轮未重启；新代码/配置需用户确认后重启装载。
+- 未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+- 重启后观察：data/regime_performance_feedback.json 每 ≥300s 刷新一次且 entries 与 trading.db 归因一致；
+  P32 日志中目标权重体现乘数（grid×range_bound 略降、ema_trend×range_bound 略升）；AUTO 聚焦排序随
+  表现反馈调整；紧急 regime 与 unknown 不受乘数影响；provider 异常不改变旧行为。

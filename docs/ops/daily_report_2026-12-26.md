@@ -257,3 +257,10 @@ ange_untested。
 - 装载验证：ProfitLockEngine exit@=0.25%；REGIME 日志 canonical `range_bound`、P32 输出 `GRID+SCALP`；利用率 allocation shift 03:21:10 应用一次后被 300s 节流，03:25:56 第二次来自 `[AGI] reallocate deploy`（force=True 显式调仓，按设计不受节流）；r274 表现反馈离线同参验证返回 29 键（grid×range_bound n=92 mult=0.9868、ema_trend×range_bound n=18 mult=1.0064、trend×trend_bearish n=15 mult=1.0238，均在 ±12% 界内）；XRP grid long 0.05 被新引擎接管，已挂确认 SL 0.7832 + TP 0.8145/0.8214（live）。
 - 日志（03:20 起）：22 条 ERROR/CRITICAL 均已知噪音（日志桥 2、#486 1、EXTERNAL_FLOW_STALE 1、r175 重锚 1、#129 liveness 13、position_manager 同步超时 2），Traceback=0。
 - 边界：仅启动/验证，未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push；当前运行 pid=23052、boot commit=b263755。证据见 `docs/ops/_r273_r274_restart_load.out`。
+
+
+三十五、r275 闭环深化：regime×策略反馈全链路闭环 + 审计快照（08:10–08:30，提交 de065dc，系统运行中实施，未重启）
+- 断点：r274 表现反馈只接入 AdaptiveController 分数，P32 目标权重与 AUTO 聚焦排序未消费；反馈加载无落盘快照/应用日志，闭环不可审计；provider/配置解析在 controller 内重复。
+- 修复：①`kernel/regime_performance_feedback.py` 新增 `snapshot_path`（计入缓存 key，每次新鲜加载原子写 `data/regime_performance_feedback.json`：generated_at/lookback_days/count/entries，fail-open）与 INFO 日志；新增 `apply_feedback_to_weights`/`feedback_multiplier_map`/`make_regime_performance_provider`/`resolve_feedback_stats`；②P32 `_select_regime_target_weights` 末尾 `_apply_regime_performance_to_target` 对 legacy+扩展目标权重统一乘乘数（canonical 非 unknown/emergency、配置启用；provider 可注入；异常 fail-open）；③`CapitalAdaptiveAllocator` 新增 `set_regime_performance_provider`，`_enabled_strategies` 排序键加入乘数（未注入/异常保持旧排序），`_config_builder` 在配置启用时注入 provider；④AdaptiveController 复用 `resolve_feedback_stats`；⑤config 新增 `regime_performance_snapshot_path: data/regime_performance_feedback.json`。
+- 验证：新增 `test_r275_closed_loop_deepening.py` 8 例；定向 161 passed；complexity PASS（显式刷新基线 619 文件/283190 LOC，+132 LOC，[C]=0）、architecture/blocking_rest/dependency/init_residue PASS；全量回归 9843 passed / 1 skipped / 0 failed / 486.84s（系统运行中执行无失败）。
+- 边界与后续：系统当前仍运行 pid=23052（boot commit b263755），本轮未重启，新代码/配置需确认后重启装载；未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。重启后观察 `data/regime_performance_feedback.json` 每 ≥300s 刷新、P32 日志目标权重体现乘数、AUTO 聚焦随反馈调整、紧急/unknown 不受乘数影响。证据见 `docs/ops/_r275_closed_loop.out` 与 `docs/ops/_r275_full_regression.txt`。

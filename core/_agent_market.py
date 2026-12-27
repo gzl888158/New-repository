@@ -25,6 +25,10 @@ from kernel.strategy_switch_matrix import (
     extended_target_weights,
 )
 from kernel.regime_adaptation import apply_trend_phase_to_weights
+from kernel.regime_performance_feedback import (
+    apply_feedback_to_weights,
+    resolve_feedback_stats,
+)
 
 
 class AgentMarketMixin:
@@ -404,7 +408,30 @@ class AgentMarketMixin:
             )
             target.update({k: v for k, v in ext["weights"].items() if v > 0})
             active.update(ext["active"])
-        return target
+        # r275: 闭环——regime×策略历史表现反馈应用到 P32 目标权重（与控制器/聚焦同口径）
+        return self._apply_regime_performance_to_target(symbol, regime_str, target)
+
+    def _apply_regime_performance_to_target(self, symbol: str, regime_str: str,
+                                            target: Dict[str, float]) -> Dict[str, float]:
+        """r275: scale P32 target weights by regime-conditional performance multiplier."""
+        try:
+            canon = canonical_regime(regime_str)
+            if not isinstance(target, dict) or not target:
+                return target
+            if canon in ("", "unknown") or canon in EMERGENCY_REGIMES:
+                return target
+            cfg = (getattr(self, "_config", None) or {}).get("adaptive_strategy", {}) or {}
+            stats = resolve_feedback_stats(getattr(self, "_regime_performance_provider", None), cfg)
+            if not stats:
+                return target
+            adjusted = apply_feedback_to_weights(target, stats, canon)
+            changed = {s: round(adjusted.get(s, 0.0) / target[s], 4)
+                       for s in target if target[s] and adjusted.get(s) != target[s]}
+            if changed:
+                logger.debug(f"r275 P32 feedback applied {symbol} {canon}: {changed}")
+            return adjusted
+        except Exception:
+            return target
 
     def _commit_strategy_weights(self, symbol: str, now, weights, active) -> None:
         active["spot_grid"] = bool(active.get("grid", False))  # #391 A案：镜像 grid 判定，硬开的 spot_grid 自此有仲裁通道

@@ -1493,6 +1493,8 @@ adaptive_strategy:
   regime_performance_prior_weight: 8
   regime_performance_max_adjust: 0.12
   regime_performance_cache_ttl_sec: 300
+  # r275：闭环快照（审计用，只读加载成功时原子写入；不参与交易决策）
+  regime_performance_snapshot_path: data/regime_performance_feedback.json
 risk_budget:
   enabled: true
   daily_risk_budget_pct: 0.02

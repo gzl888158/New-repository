@@ -25,6 +25,7 @@ from risk.global_risk import GlobalRiskControl
 from risk.notebook_fallback import NotebookFallbackControl
 from kernel.profit_optimizer import ProfitOptimizer
 from kernel.independent_lane import lane_position_ceilings
+from kernel.regime_performance_feedback import make_regime_performance_provider
 from risk.adaptive_controller import AdaptiveController
 from risk.pnl_reconciler import PnLReconciler
 from risk.correlation_risk import CorrelationRiskControl
@@ -318,6 +319,11 @@ class ConfigBuilderMixin:
 
         self.account_manager = AccountManager(self.config, self.okx_client, self.redis_cache, equity_monitor=self.equity_monitor)
         self.capital_adaptive_allocator = CapitalAdaptiveAllocator(self.config, account_manager=self.account_manager)
+        # r275: 闭环——把 regime×策略历史表现反馈注入聚焦排序（未启用/无配置不注入）
+        _adaptive_fb_cfg = self.config.get("adaptive_strategy", {}) or {}
+        if isinstance(_adaptive_fb_cfg, dict) and _adaptive_fb_cfg.get("regime_performance_feedback_enabled", False):
+            self.capital_adaptive_allocator.set_regime_performance_provider(
+                make_regime_performance_provider(_adaptive_fb_cfg))
         self.unified_layer.event_bus.subscribe(
             EventType.ORDER_REJECTED,
             self.capital_adaptive_allocator.record_execution_rejection,

@@ -39,6 +39,7 @@ from kernel.strategy_switch_matrix import (
     regime_fit,
 )
 from kernel.regime_adaptation import trend_phase_strategy_factor
+from kernel.regime_performance_feedback import feedback_multiplier_map
 
 
 DECISION_LOG_SCHEMA = "allocation_decision.v1"
@@ -141,6 +142,8 @@ class CapitalAdaptiveAllocator:
         self._regime_provider = None
         # r267: 全局 regime provider——用于 AUTO 聚焦策略按统一适配矩阵排序（未注入保持旧优先序）
         self._focus_regime_provider = None
+        # r275: regime×策略历史表现反馈 provider（显式注入；未注入保持旧排序）
+        self._regime_performance_provider = None
         # r268: 低置信/陈旧 regime 不重排聚焦；regime 变化时使焦点缓存立即失效
         self._focus_regime_min_confidence = _f(cfg.get("focus_regime_min_confidence"), 0.5)
         self._last_focus_regime = ""
@@ -244,9 +247,17 @@ class CapitalAdaptiveAllocator:
         regime = self._focus_regime_name()
         if regime and len(result) > 1:
             phase = getattr(self, "_last_focus_trend_phase", "")
+            perf: Dict[str, float] = {}
+            perf_provider = getattr(self, "_regime_performance_provider", None)
+            if perf_provider is not None:
+                try:
+                    perf = feedback_multiplier_map(perf_provider() or {}, result, regime)
+                except Exception:
+                    perf = {}
             indexed = list(enumerate(result))
             indexed.sort(key=lambda pair: (
-                -regime_fit(pair[1], regime) * trend_phase_strategy_factor(pair[1], phase, regime),
+                -regime_fit(pair[1], regime) * trend_phase_strategy_factor(pair[1], phase, regime)
+                * perf.get(pair[1], 1.0),
                 pair[0]))
             result = [s for _, s in indexed]
         return result
@@ -577,6 +588,11 @@ class CapitalAdaptiveAllocator:
         self._last_focus_regime = ""
         self._focus_regime_proposed = ""
         self._focus_regime_proposed_since = 0.0
+        self._cached_focus = None
+
+    def set_regime_performance_provider(self, provider) -> None:
+        """r275: 注入 regime×策略历史表现 provider（用于 AUTO 聚焦排序闭环）。"""
+        self._regime_performance_provider = provider
         self._cached_focus = None
 
     def _symbol_regime_confidence(self, symbol: str) -> Optional[float]:

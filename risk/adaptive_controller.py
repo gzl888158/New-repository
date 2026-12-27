@@ -44,7 +44,7 @@ from kernel.regime_adaptation import (
 )
 from kernel.regime_performance_feedback import (
     get_regime_performance_multiplier,
-    load_regime_performance,
+    resolve_feedback_stats,
 )
 
 class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, AdaptiveCapitalUtilizationMixin, AdaptiveSignalRelaxationMixin, AdaptiveSizingMixin, AdaptiveHealthMonitorMixin, AdaptiveTuningClosedLoopMixin):
@@ -631,17 +631,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
             return scores
         provider = getattr(self, "_regime_performance_provider", None)
         try:
-            if provider is not None:
-                stats = provider()
-            else:
-                stats = load_regime_performance(
-                    db_path=str(cfg.get("regime_performance_db", "data/trading.db")),
-                    lookback_days=int(cfg.get("regime_performance_lookback_days", 30)),
-                    min_samples=int(cfg.get("regime_performance_min_samples", 8)),
-                    prior_weight=float(cfg.get("regime_performance_prior_weight", 8.0)),
-                    max_adjust=float(cfg.get("regime_performance_max_adjust", 0.12)),
-                    cache_ttl_sec=float(cfg.get("regime_performance_cache_ttl_sec", 300.0)),
-                )
+            stats = resolve_feedback_stats(provider, cfg)
         except Exception:
             return scores
         for s in list(scores):

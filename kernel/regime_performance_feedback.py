@@ -9,12 +9,15 @@ in the current regime. Read-only, fail-open, cached.
 from __future__ import annotations
 
 import bisect
+import json
 import os
 import re
 import sqlite3
 import time
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+from loguru import logger
 
 from kernel.strategy_switch_matrix import canonical_regime
 
@@ -139,12 +142,14 @@ def load_regime_performance(
     max_adjust: float = 0.12,
     cache_ttl_sec: float = 300.0,
     now_ts: Optional[float] = None,
+    snapshot_path: Optional[str] = None,
 ) -> Dict[Tuple[str, str], Dict[str, Any]]:
     """Load cached regime-conditional strategy performance; fail-open -> {}."""
     now = time.time() if now_ts is None else float(now_ts)
     try:
         key = (os.path.abspath(str(db_path)), int(lookback_days), int(min_samples),
-               float(prior_weight), float(max_adjust))
+               float(prior_weight), float(max_adjust),
+               os.path.abspath(str(snapshot_path)) if snapshot_path else "")
     except (TypeError, ValueError):
         return {}
     if _CACHE.get("key") == key and (now - float(_CACHE.get("ts", 0.0))) < max(0.0, float(cache_ttl_sec)):
@@ -161,7 +166,30 @@ def load_regime_performance(
     except Exception:
         return {}
     _CACHE.update({"key": key, "ts": now, "data": stats})
+    if snapshot_path:
+        _persist_snapshot(snapshot_path, stats, lookback_days, now)
+    logger.info(f"r275 regime performance feedback: keys={len(stats)} lookback={lookback_days}d")
     return stats
+
+
+def _persist_snapshot(path: str, stats: Dict[Tuple[str, str], Dict[str, Any]],
+                      lookback_days: int, now_ts: float) -> None:
+    """r275: persist closed-loop feedback snapshot for audit/observability (fail-open)."""
+    try:
+        payload = {
+            "generated_at": datetime.fromtimestamp(now_ts).isoformat(timespec="seconds"),
+            "lookback_days": int(lookback_days),
+            "count": len(stats),
+            "entries": {f"{s}|{r}": v for (s, r), v in stats.items()},
+        }
+        target = os.path.abspath(path)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        tmp = f"{target}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, target)
+    except Exception:
+        pass
 
 
 def get_regime_performance_multiplier(
@@ -179,3 +207,68 @@ def get_regime_performance_multiplier(
         return float(row.get("multiplier", 1.0))
     except (TypeError, ValueError):
         return 1.0
+
+
+def feedback_multiplier_map(
+    stats: Optional[Dict[Tuple[str, str], Dict[str, Any]]],
+    strategies: Iterable[str],
+    regime: str,
+) -> Dict[str, float]:
+    """r275: {strategy: multiplier} for current regime (1.0 for missing)."""
+    return {str(s): get_regime_performance_multiplier(stats, s, regime) for s in (strategies or [])}
+
+
+def apply_feedback_to_weights(
+    weights: Optional[Dict[str, float]],
+    stats: Optional[Dict[Tuple[str, str], Dict[str, Any]]],
+    regime: str,
+) -> Dict[str, float]:
+    """r275: multiply target weights by regime-conditional performance multipliers."""
+    if not isinstance(weights, dict):
+        return {}
+    out: Dict[str, float] = {}
+    for s, w in weights.items():
+        mult = get_regime_performance_multiplier(stats, s, regime)
+        try:
+            out[s] = max(0.0, float(w) * mult)
+        except (TypeError, ValueError):
+            out[s] = w
+    return out
+
+
+def make_regime_performance_provider(adaptive_cfg: Any) -> Callable[[], Dict[Tuple[str, str], Dict[str, Any]]]:
+    """Build a cached provider from adaptive_strategy config."""
+    cfg = adaptive_cfg if isinstance(adaptive_cfg, dict) else {}
+
+    def _provider() -> Dict[Tuple[str, str], Dict[str, Any]]:
+        return load_regime_performance(
+            db_path=str(cfg.get("regime_performance_db", "data/trading.db")),
+            lookback_days=int(cfg.get("regime_performance_lookback_days", 30)),
+            min_samples=int(cfg.get("regime_performance_min_samples", 8)),
+            prior_weight=float(cfg.get("regime_performance_prior_weight", 8.0)),
+            max_adjust=float(cfg.get("regime_performance_max_adjust", 0.12)),
+            cache_ttl_sec=float(cfg.get("regime_performance_cache_ttl_sec", 300.0)),
+            snapshot_path=str(cfg.get("regime_performance_snapshot_path",
+                                      "data/regime_performance_feedback.json")),
+        )
+
+    return _provider
+
+
+def resolve_feedback_stats(
+    provider: Optional[Callable[[], Dict[Tuple[str, str], Dict[str, Any]]]],
+    adaptive_cfg: Any,
+) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """r275: provider wins; else load from config when feedback enabled; fail-open {}."""
+    if provider is not None:
+        try:
+            return provider() or {}
+        except Exception:
+            return {}
+    cfg = adaptive_cfg if isinstance(adaptive_cfg, dict) else {}
+    if not cfg.get("regime_performance_feedback_enabled", False):
+        return {}
+    try:
+        return make_regime_performance_provider(cfg)()
+    except Exception:
+        return {}

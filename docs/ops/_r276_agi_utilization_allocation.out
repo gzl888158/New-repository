@@ -1,0 +1,59 @@
+r276: 资金利用率交给 AGI，深化分配（2026-12-27，系统运行中实施，未重启）
+依据：用户指令「资金利用率交给agi，深化分配」。
+现状断点：
+1) 资金利用率分配仍由 AdaptiveController 利用率循环直接执行：_run_utilization_engine_analysis 末尾
+   `_apply_allocation_shift(report.allocation_shift, force=False)` 直接改权重；AGI 只感知 capital_reconciliation
+   （账户 vs 台账保证金），未感知利用率快照（当前/目标/缺口/容量/策略目标）。
+2) AGI 的分配动作只有基于 allocation_plan.idle_cash 的 idle_cash_deploy 和利用率过高/趋势收敛，缺少
+   「低利用率→按 strategy_targets 有界加配」「高利用率/超容→按 strategy_targets 有界减配」的对称闭环；
+   利用率目标、容量帽、策略目标未进入 AGI 决策/动作/审计链路。
+
+修复内容（r276）：
+1) 新模块 orchestration/quant_agi_orchestrator/_utilization_allocation.py：
+   - 纯函数 build_utilization_actions(util, plan, ...)：读取 current/dynamic_target/capacity_target/
+     strategy_targets/action/tier/margin_reconciliation_ok；目标先按 capacity_target 收敛；gap=target-current；
+     - 低利用率 gap>=min_gap(0.05)：对 plan 权重低于 util strategy_targets 的策略，按
+       step=min(max_step 0.10, delta*alpha 0.5) 生成 reallocate increase（cap max_target 0.80，最多 2 条），
+       reason 带 agi_utilization_low 与 util/target/gap/权重变化；
+     - 高利用率 gap<=-high_gap(0.05) 或 action∈{force_rebalance,reduce_exposure} 或 tier∈high/critical_high：
+       对高于 util target 的策略按同口径减配（floor min_target 0.05），reason 带 agi_utilization_high；
+     - emergency_freeze/emergency tier、margin_reconciliation_ok=False、无目标/无计划 → 返回 []。
+   - UtilizationAllocationMixin._utilization_allocation_actions(decision, alerts)：配置启用才产出；
+     capital_reconciliation_failed/kill_switch_active 告警时返回 []；异常 fail-open。
+2) AGI 感知/决策/动作闭环：
+   - QuantAGIOrchestrator 新增 set_capital_utilization_provider；_perceive 增加 perception["capital_utilization"]
+     （provider 注入，异常置 {"available": False}）；_decide 把 capital_utilization 写入 decision；
+     _act 在 _utilization_trend_actions 之后追加 _utilization_allocation_actions；
+     动作经既有 _reconcile_actions（降风险优先、同策略取最小目标）与 RestrictedExecutionChannel
+     reallocate 部署器（autonomous=true、reconciliation fail-closed）执行与审计。
+   - 调度器新增 _agi_capital_utilization_snapshot：读取 controller.get_capital_utilization()，归一化
+     current_utilization/dynamic_target/utilization_gap，仅 status 非 unavailable/unknown/warming_up 且 target>0
+     时 available=true；_config_builder 在 AGI 装配时注入 provider。
+3) 利用率循环让渡所有权（risk/_adaptive_capital_utilization.py）：
+   - 新增 _agi_owns_capital_utilization()：仅当 agi_orchestrator.enabled 且
+     agi_orchestrator.utilization_allocation.enabled 同时为真才返回 True；
+   - _run_utilization_engine_analysis 末尾仅在非 AGI 接管时调用 _apply_allocation_shift(report.allocation_shift,
+     force=False)。AGI 接管时利用率引擎仍更新报告/目标/strategy_targets，但权重调整由 AGI 决策→reallocate 完成；
+     任一开关关闭自动回退旧直改路径（测试/降级安全）。
+4) config.yaml agi_orchestrator 新增 utilization_allocation：enabled=true、min_gap=0.05、high_gap=0.05、
+   alpha=0.5、max_step=0.10、max_actions=2、min_target=0.05、max_target=0.80。
+
+测试与门禁：
+- 新增 tests/unit/test_r276_agi_utilization_allocation.py（8 例：低利用率按 strategy_targets 加配与步长/上限、
+  高利用率减配、紧急/对账失败/容量帽守卫、mixin 启停与告警、调度器快照归一化与 warming_up 不可用、
+  AGI 感知/决策透传、AGI 接管跳过直改且关闭后回退旧路径、config 锚定）。
+- 定向回归：r276 + r263 20 passed；AGI/利用率/自适应相关 9 个测试文件 863 passed。
+- 门禁：complexity 显式 --update 刷新基线（620 文件/283438 LOC，净增 +245 LOC，新模块 + 链路接线；
+  [C]=0）；architecture PASS（包 21/环 1）；blocking_rest_guard PASS（存量 9）；blocking_rest_transitive
+  存量 9 未新增；dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
+- 全量回归：9851 passed, 1 skipped, 0 failed in 488.57s（系统运行中执行，无失败），
+  证据见 docs/ops/_r276_full_regression.txt。
+
+边界与观察项：
+- 系统当前运行中（engine pid=22508，boot commit f0e98a2），本轮未重启；新代码/配置需用户确认后重启装载。
+- 未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+- 重启后观察：AGI 感知日志/决策报告含 capital_utilization（available/current/target/gap）；
+  低利用率时 AGI 产出 reallocate increase（步长≤0.10、最多 2 条）并进入 action_results 审计；
+  高利用率/force_rebalance 时产出 decrease；利用率循环不再直接调用 _apply_allocation_shift（日志无
+  利用率循环 allocation shift，由 AGI reallocate 部署）；emergency/对账失败/kill switch 不产出动作；
+  AGI 关闭或 utilization_allocation 关闭时回退旧直改路径。

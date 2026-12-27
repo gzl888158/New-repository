@@ -585,6 +585,9 @@ class ActionDispatchMixin:
 
             kept.append(a)
 
+        # 4b. r280: risk_response 优先，抑制集中度驱动的对手策略减仓
+        risk_priority = self._suppress_concentration_under_risk_response(best_realloc, dropped)
+
         # 合并去重后的 reallocate 动作
         kept.extend(best_realloc.values())
         # 合并去重后的 param_adjust 动作
@@ -598,11 +601,52 @@ class ActionDispatchMixin:
             "dropped_count": len(dropped),
             "dropped": dropped,
             "renormalized_decrease": renormalized,
+            "risk_response_priority_strategies": risk_priority,
         }
         logger.info(
             f"[AGI-Act] reconciliation: kept={len(kept)}, dropped={len(dropped)}"
         )
         return kept
+
+
+    def _suppress_concentration_under_risk_response(
+            self, best_realloc: Dict[str, Dict[str, Any]],
+            dropped: List[Dict[str, Any]]) -> List[str]:
+        """r280: risk_response 减仓优先，抑制集中度驱动的对手策略减仓。
+
+        两策略池中集中度减仓会把 risk_response 释放的权重倒回对手策略，
+        导致风险收敛目标（如 grid→0.1）永远达不到；按用户口径以 risk_response
+        为最高优先级，被抑制的集中度动作记 dropped_reason 供审计。
+        """
+        risk_strategies = sorted({
+            str(a.get("strategy"))
+            for a in best_realloc.values()
+            if a.get("strategy")
+            and a.get("action") == "decrease"
+            and str(a.get("reason") or "").startswith("risk_response:")
+        })
+        if not risk_strategies:
+            return []
+        risk_set = set(risk_strategies)
+        suppressed: List[str] = []
+        for key in list(best_realloc.keys()):
+            action = best_realloc[key]
+            reason = str(action.get("reason") or "")
+            if (action.get("action") == "decrease"
+                    and reason.startswith(("diversification:", "portfolio_concentration_trend:"))
+                    and str(action.get("strategy")) not in risk_set):
+                dropped.append({
+                    **action,
+                    "dropped_reason": "risk_response_priority_concentration",
+                })
+                best_realloc.pop(key, None)
+                suppressed.append(str(action.get("strategy")))
+        if suppressed:
+            logger.info(
+                "[AGI-Act] risk_response priority: suppressed concentration decrease "
+                f"for {suppressed} (risk_response={risk_strategies})"
+            )
+        return risk_strategies
 
 
     def _renormalize_all_enabled_decreases(

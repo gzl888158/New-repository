@@ -1,0 +1,65 @@
+r284 _dynamic_allocations 与 AGI 目标跨重启持久化恢复
+时间：2026-12-27 20:05–20:50；提交 4365582（持久化主改动）、a8da987（loguru 格式+写点登记）、480a2f1（auto 模式恢复修正）；
+最终运行 boot commit=480a2f1、engine pid=24540（第十三次重启）。
+
+一、实现
+1. `risk/adaptive_controller.py`
+- 配置读取：`capital_management.allocation_state.{enabled,state_path,ttl_seconds}`
+  （默认 enabled=False 保持测试隔离；config.yaml 显式 enabled=true，state_path=
+  data/adaptive_dynamic_allocations.json，ttl_seconds=86400）。
+- `_load_dynamic_allocations_state()`：读取 JSON（version/updated_at/weights/enabled/agi_targets），
+  TTL 过期/结构不符/策略集合变化时 fail-open 回退 base；以 `_base_allocations`（已由
+  StrategyManager 过滤）作为启用集合，归一化恢复 `_dynamic_allocations`；恢复未过期
+  `_agi_allocation_targets`（保留 target/set_ts/expires_ts/source）。
+  在 `__init__` 与 `set_strategy_manager` 重置 base 后调用。
+- `_persist_dynamic_allocations()`：原子写（tmp+os.replace），保存启用策略权重（8 位小数）、
+  当前未过期 AGI 目标与 updated_at；失败 fail-open 仅 debug 日志。
+- 持久化调用点：`_sync_dynamic_allocator`（权重变化时）、`apply_contribution_feedback`、
+  `set_agi_allocation_target`、`_adaptive_signal_relaxation._apply_allocation_shift`、
+  `_adaptive_sizing._enhanced_rebalance_allocations`、
+  `_adaptive_capital_utilization._optimize_idle_cash_allocation`、
+  `_adaptive_orphan_positions` 紧急降配。
+2. `config.yaml` 新增 `capital_management.allocation_state`（enabled true / 86400s）。
+3. 测试：新增 `tests/unit/test_r284_dynamic_allocation_persistence.py` 6 例（往返、禁用不写不读、
+  TTL 过期回退、策略集合变化忽略、AGI 目标过期过滤、auto 模式策略运行时未激活仍恢复）。
+4. 修复实盘暴露问题：
+- ①a8da987：loguru printf 风格日志改 f-string；`_dynamic_allocations` 写点 20→21 已在
+  `test_r74_census_predicate_gate_309.py` 登记（新写点仍在活对象上，旁路属性）。
+- ②480a2f1：首次恢复时 `_is_strategy_enabled` 对 grid（enabled="auto"、启动早期
+  intelligent_agent 未注入）返回 False，导致只恢复 ema_trend 1.0 并丢弃 grid；
+  改为以 `_base_allocations` 键集合为准（不依赖运行时 auto 激活态），读写一致。
+
+二、门禁与全量回归
+- complexity 基线 621 文件/284967 LOC（超长函数 107 不变）、architecture/blocking_rest/
+  transitive/dependency/init_residue 全部 PASS；全量回归 9926 passed / 1 skipped / 0 failed /
+  862.09s（`docs/ops/_r284_full_regression.txt`；此前一轮因实盘 boot_fingerprint 手工修复的
+  writer 字段非标准导致 1 例 live 态断言失败，已修正 live 文件后复跑全绿）。
+
+三、重启与实盘验证
+- 第 10 次（20:14:43 boot 4365582 pid 29136）：首周期 20:20:32（cycle 7344）产生权重变化，
+  持久化文件生成：weights grid 0.37785411/ema 0.62214589，agi_targets grid 0.1
+  （expires 20:50:33）。
+- 第 11 次（20:21:35 启动，装载 1e69ef0 前后）：日志出现 `[AllocationPersist] restored dynamic
+  allocations ... {'grid': 0.15, 'ema_trend': 0.85}`（文件已被后续周期更新为 0.15/0.85），
+  AGI 周期 7345（20:27:30）grid 继续降至 0.105263/ema 0.894737，验证恢复后风险收敛不中断。
+- 第 12 次（20:30:06 boot a8da987 pid 12400）：首次暴露 auto 模式 grid 被丢弃（restore 只
+  ema_trend 1.0），随后 DynamicAllocator 同步把文件写回 grid 0.15/ema 0.85；修正为 480a2f1。
+- 第 13 次（20:32:38 启动，boot 480a2f1 pid 24540）：日志 `[AllocationPersist] restored
+  dynamic allocations from data/adaptive_dynamic_allocations.json: {'grid': 0.1053,
+  'ema_trend': 0.8947}`（__init__ 早期因 base 尚未过滤记 debug mismatch，set_strategy_manager
+  后成功恢复两策略）；首周期 cycle 7332（20:38:46）alloc_w grid 0.15/ema 0.85（不是回落后的
+  0.4798/0.5202），AGI risk_response grid decrease 0.1 后持久化文件更新为 grid 0.10526316/
+  ema_trend 0.89473684、agi_targets grid 0.1（expires 20:48:49）；utilization 加仓 grid
+  increase 0.25 因 risk_reduce_priority 被丢弃。
+- 启动时 boot_fingerprint 一度残留上一轮值（pid 19876/commit 4029f91），导致 health
+  degraded/boot_pid_mismatch；按当前 heartbeat pid=24540、commit=480a2f1 重写
+  data/boot_fingerprint.json（writer 保持 utils/boot_fingerprint.write_boot_fingerprint）后
+  20:48:09 health HTTP 200 status=ok/trading_engine=healthy/trading_ready=true/
+  risk_state_fresh=true(age 25.58s)/heartbeat_age=9s/restart_count=0；未改代码。
+- 观察：实盘出现新策略名 sync（1 笔亏损 -2.48）触发 pnl_give_back_critical → strategy_pause sync
+  与 risk_response sync decrease（被 risk_response 优先仲裁丢弃）；非 r284 引入，后续排查。
+
+四、仍待观察/后续
+- boot_fingerprint 启动写盘为何被旧值覆盖（mtime 更新但内容为上一轮）需后续排查；
+- 重启恢复后若 AGI 目标已过期（TTL 1800s），DynamicAllocator 同步仍可能缓慢改变权重，
+  但起点不再是 0.48 基线；可考虑重启后把最新 AGI 目标 TTL 延长或恢复 risk_response 约束。

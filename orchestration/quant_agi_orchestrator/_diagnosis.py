@@ -291,12 +291,49 @@ class DiagnosisMixin:
             f"{s}: " + ", ".join(f"{k} {v}" for k, v in d.items())
             for s, d in list(by_strategy.items())[:2]
         )
+        suggestion_map = {
+            "anti_harvest_negative_net_expectancy": (
+                "param_adjust", "成本/净期望过滤拦截，评估 anti_harvest 参数或降低交易频率/暂停低效策略"),
+            "anti_harvest_cost_exceeds_spacing": (
+                "param_adjust", "成本超过间距，评估 anti_harvest 成本与间距参数"),
+            "high_value_symbol_low_equity": (
+                "waive", "nano 权益下高价值品种门槛不可达，评估降门槛或显式豁免"),
+            "capital_focus_symbol_not_focused": (
+                "param_adjust", "评估聚焦品种白名单或聚焦阈值"),
+            "risk_gate_blocked:L0_kill_switch": (
+                "strategy_pause", "风控闸门 kill_switch 拦截，需人工确认后暂停或恢复"),
+        }
+        recommendations: List[Dict[str, Any]] = []
+        for sname, reasons in by_strategy.items():
+            for rname, count in list(reasons.items())[:1]:
+                suggested, detail = suggestion_map.get(
+                    rname, ("waive", "记录并观察，必要时人工评估"))
+                recommendations.append({
+                    "strategy": sname,
+                    "reason": rname,
+                    "count": count,
+                    "suggested_action": suggested,
+                    "detail": detail,
+                })
+        if not recommendations:
+            for rname, count in list(top_reasons.items())[:3]:
+                suggested, detail = suggestion_map.get(
+                    rname, ("waive", "记录并观察，必要时人工评估"))
+                recommendations.append({
+                    "strategy": None,
+                    "reason": rname,
+                    "count": count,
+                    "suggested_action": suggested,
+                    "detail": detail,
+                })
         alerts.append({
             "level": "warning",
             "type": "execution_starvation",
+            "actionable": True,
             "rejection_total": total,
             "top_reasons": top_reasons,
             "top_by_strategy_reason": by_strategy,
+            "recommendations": recommendations,
             "message": (
                 f"开仓信号累计被拒 {total} 次（{top_text}）"
                 + (f"；{strat_text}" if strat_text else "")

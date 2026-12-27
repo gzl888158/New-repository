@@ -90,6 +90,12 @@ def test_execution_starvation_diagnostic_replaces_generic_utilization_alert(tmp_
     assert starvation["top_by_strategy_reason"]["grid"][
         "anti_harvest_negative_net_expectancy"] == 34752
     assert "91800" in starvation["message"]
+    assert starvation["actionable"] is True
+    recs = {r["strategy"]: r for r in starvation["recommendations"]}
+    assert recs["grid"]["suggested_action"] == "param_adjust"
+    assert recs["grid"]["reason"] == "anti_harvest_negative_net_expectancy"
+    assert recs["ema_trend"]["suggested_action"] == "waive"
+    assert recs["ema_trend"]["reason"] == "high_value_symbol_low_equity"
 
 
 def test_execution_starvation_diagnostic_skips_below_threshold(tmp_path):
@@ -125,6 +131,35 @@ def test_utilization_min_gap_scales_with_nano_capacity_target():
     util["current_utilization"] = 0.0107
     util["utilization_gap"] = 0.0
     assert build_utilization_actions(util, plan, min_gap=0.05) == []
+
+
+def test_projection_accuracy_excludes_zero_activity_legacy_samples(tmp_path):
+    orch = _orch(tmp_path)
+    orch._projection_min_accuracy_samples = 2
+    orch._decision_quality_use_cycle_pnl = True
+    orch._last_decision_total_pnl = 100.0
+    orch._last_projection = {
+        "available": True, "projection_cycle": 1, "regime": "trend_up",
+        "total": {"base_case": {"per_cycle": -0.01}},
+    }
+    orch._projection_accuracy.extend(
+        [{"actual": 0.0, "bias_ratio": -0.0, "regime": "trend_up"}] * 16
+        + [{"actual": -0.01, "bias_ratio": -0.45, "regime": "trend_up"}] * 2
+    )
+    acc = orch._track_projection_accuracy({"contribution": {"total_pnl": 100.0}})
+    assert acc["raw_sample_count"] == 18
+    assert acc["sample_count"] == 2
+    assert acc["median_bias_ratio"] == pytest.approx(-0.45)
+    assert acc["low_confidence"] is False
+    assert acc["correction_factor"] == pytest.approx(0.5)
+    assert len(acc["history"]) == 2
+
+    orch._projection_min_accuracy_samples = 3
+    acc2 = orch._track_projection_accuracy({"contribution": {"total_pnl": 100.0}})
+    assert acc2["sample_count"] == 2
+    assert acc2["low_confidence"] is True
+    assert acc2["correction_factor"] == pytest.approx(1.0)
+    assert acc2["median_bias_ratio"] == pytest.approx(1.0)
 
 
 def test_proxy_utilization_component_uses_achievement_ratio():

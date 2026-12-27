@@ -568,25 +568,35 @@ class PnLAttributionMixin:
             if not (math.isfinite(bias) and abs(bias) < 1000):
                 bias = 1.0
             last_bias = bias
-            self._projection_accuracy.append({
-                "cycle": self._cycle_count,
-                "forecast_cycle": safe_int(self._last_projection.get("projection_cycle"), 0),
-                "due_cycle": self._cycle_count,
-                "projected": projected,
-                "actual": actual,
-                "bias_ratio": bias,
-                "regime": _canonical_projection_regime(self._last_projection.get("regime")),
-                "settled": True,
-            })
+            # r282: 零活动周期（actual=0）不写入准确度窗口，避免 legacy 直调分支用 -0.0 污染中位数
+            if abs(actual) > 1e-9:
+                self._projection_accuracy.append({
+                    "cycle": self._cycle_count,
+                    "forecast_cycle": safe_int(self._last_projection.get("projection_cycle"), 0),
+                    "due_cycle": self._cycle_count,
+                    "projected": projected,
+                    "actual": actual,
+                    "bias_ratio": bias,
+                    "regime": _canonical_projection_regime(self._last_projection.get("regime")),
+                    "settled": True,
+                })
 
-        samples = len(self._projection_accuracy)
+        # r282: 仅以有效样本（有实际盈亏变动）计算准确度/校正系数；
+        # 排除历史遗留的 actual=0 退化样本，low_confidence 按有效样本数判定
+        samples_raw = len(self._projection_accuracy)
+        effective_samples = [
+            x for x in self._projection_accuracy
+            if isinstance(x, dict)
+            and ("actual" not in x or abs(safe_float(x.get("actual"), 0.0)) > 1e-9)
+        ]
+        samples = len(effective_samples)
         if samples < self._projection_min_accuracy_samples:
             correction = 1.0
             low_conf = True
             median_bias = 1.0
         else:
             biases = sorted(safe_float(x.get("bias_ratio"), 1.0)
-                           for x in self._projection_accuracy)
+                           for x in effective_samples)
             mid = len(biases) // 2
             median_bias = biases[mid]
             correction = max(self._projection_min_correction,
@@ -599,15 +609,18 @@ class PnLAttributionMixin:
         # 不同 regime 下推算偏差不同（趋势市推算更准、震荡市偏差大），分桶校正更精确
         regimes = {
             _canonical_projection_regime(sample.get("regime"))
-            for sample in self._projection_accuracy
+            for sample in effective_samples
             if isinstance(sample, dict)
         }
-        for regime in regimes:
+        for regime in set(self._correction_factor_by_regime) | regimes:
             regime_samples = [
-                sample for sample in self._projection_accuracy
+                sample for sample in effective_samples
                 if _canonical_projection_regime(sample.get("regime")) == regime
             ]
             if len(regime_samples) < self._projection_min_accuracy_samples:
+                # r282: 有效样本不足时清除历史被零活动样本污染的分桶校正
+                if regime in self._correction_factor_by_regime:
+                    self._correction_factor_by_regime[regime] = 1.0
                 continue
             r_biases = sorted(
                 safe_float(sample.get("bias_ratio"), 1.0)
@@ -627,11 +640,12 @@ class PnLAttributionMixin:
             "median_bias_ratio": median_bias,
             "correction_factor": correction,
             "sample_count": samples,
+            "raw_sample_count": samples_raw,
             "low_confidence": low_conf,
             "settled_count": len(due),
             "pending_count": len(self._pending_projection_settlements),
             "history": [safe_float(x.get("bias_ratio"), 1.0)
-                       for x in self._projection_accuracy],
+                       for x in effective_samples],
         }
 
     def _queue_projection_settlement(

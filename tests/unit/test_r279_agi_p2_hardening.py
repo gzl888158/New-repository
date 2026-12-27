@@ -292,8 +292,8 @@ def test_reflect_uses_proxy_when_health_unmeasurable(tmp_path):
     assert refl["risk_appetite"] == pytest.approx(0.53)
     pending, _ = orch._efficacy_state()
     assert len(pending) == 1
-    assert pending[0]["metric"] == "proxy_feedback"
-    assert pending[0]["baseline"] == pytest.approx(0.8)
+    assert pending[0]["metric"] == "proxy_weight_tracking"
+    assert pending[0]["baseline"] == pytest.approx(1.0)
 
 
 def test_reflect_keeps_health_source_when_measurable(tmp_path):

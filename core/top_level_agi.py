@@ -67,6 +67,12 @@ class TopLevelAGICoordinator:
             0.0, safe_float(self._config.get("idle_action_cooldown_seconds"), 300.0)
         )
         self._last_idle_action_monotonic: Optional[float] = None
+        # r283: 联动标记 TTL/去重，避免 funding_rebalance_needed 等一次性事件永久粘滞
+        self._linkage_flag_ttl_seconds = max(
+            0.0, safe_float(self._config.get("linkage_flag_ttl_seconds"), 1800.0)
+        )
+        self._linkage_set_at: Dict[str, float] = {}
+        self._optimization_advised_seen = False
 
         # 联动状态（跨闭环共享标记，供各闭环循环/人工读取）
         self._linkage_state: Dict[str, Any] = {
@@ -245,7 +251,36 @@ class TopLevelAGICoordinator:
     # 2. 联动诊断 Diagnose
     # ─────────────────────────────────────────────────────────────
 
+    def _mark_linkage_flag(self, flag: str) -> None:
+        """r283: 仅在 False→True 时记录时间戳，避免每周期刷新导致 TTL 失效。"""
+        if not self._linkage_state.get(flag):
+            self._linkage_state[flag] = True
+            self._linkage_set_at[flag] = time.time()
+
+    def _expire_linkage_flags(self) -> None:
+        """r283: 联动标记 TTL 到期自动复位（下一次新事件再触发）。"""
+        ttl = getattr(self, "_linkage_flag_ttl_seconds", 1800.0)
+        if ttl <= 0:
+            return
+        now = time.time()
+        set_at = getattr(self, "_linkage_set_at", None)
+        if not isinstance(set_at, dict):
+            set_at = {}
+            self._linkage_set_at = set_at
+        for flag in ("funding_rebalance_needed", "optimization_pause_advised",
+                     "optimization_advised"):
+            if not self._linkage_state.get(flag):
+                continue
+            ts = safe_float(set_at.get(flag), 0.0)
+            if ts <= 0:
+                set_at[flag] = now
+                continue
+            if now - ts >= ttl:
+                self._linkage_state[flag] = False
+                set_at.pop(flag, None)
+
     def _diagnose_linkage(self, state: Dict[str, Any]) -> list:
+        self._expire_linkage_flags()
         actions = []
 
         # 当前快照关键指标
@@ -283,7 +318,7 @@ class TopLevelAGICoordinator:
                 "level": "info",
                 "reason": f"寻优侧上线 {deployed} 次参数变更，建议资金侧重评估分配",
             })
-            self._linkage_state["funding_rebalance_needed"] = True
+            self._mark_linkage_flag("funding_rebalance_needed")
 
         # 联动 2：运维策略异常告警增加 → 寻优暂停建议
         if strategy_alerts > self._last["strategy_alerts"]:
@@ -292,7 +327,7 @@ class TopLevelAGICoordinator:
                 "level": "warning",
                 "reason": "运维侧策略异常告警增加，建议暂停相关策略的自动寻优",
             })
-            self._linkage_state["optimization_pause_advised"] = True
+            self._mark_linkage_flag("optimization_pause_advised")
 
         # 联动 3：资金侧健康度恶化（F/D）→ 全局告警建议（仅在「进入」F/D 时触发一次，避免每周期刷屏）
         prev_grade = self._last.get("grade")
@@ -315,9 +350,29 @@ class TopLevelAGICoordinator:
                     f"{self._concentration_high_threshold:.0%}，建议资金侧重评估分散化"
                 ),
             })
-            self._linkage_state["funding_rebalance_needed"] = True
+            self._mark_linkage_flag("funding_rebalance_needed")
 
         # 联动 5：资金利用率过低（闲置资金过高，跨阈值）→ 寻优触发建议
+        prev_idle_pct = safe_float(self._last.get("idle_pct"), 0.0)
+        if idle_pct <= self._idle_high_threshold:
+            self._optimization_advised_seen = False
+        actions.extend(self._idle_action_suggestions(state, idle_pct, prev_idle_pct, grade))
+
+        self._last = {
+            "deployed": deployed,
+            "strategy_alerts": strategy_alerts,
+            "grade": grade,
+            "concentration": concentration,
+            "idle_pct": idle_pct,
+        }
+        return actions
+
+    def _idle_action_suggestions(
+        self, state: Dict[str, Any], idle_pct: float,
+        prev_idle_pct: float, grade: str,
+    ) -> list:
+        """r283: 闲置资金高企时的部署/建议动作（提取以保持 _diagnose_linkage 复杂度）。"""
+        actions: list = []
         now_monotonic = time.monotonic()
         idle_action_due = (
             idle_pct > self._idle_high_threshold
@@ -327,46 +382,53 @@ class TopLevelAGICoordinator:
                 >= self._idle_action_cooldown_seconds
             )
         )
-        if idle_action_due:
-            self._last_idle_action_monotonic = now_monotonic
-            quant_report = self._as_mapping(state.get("quant_agi"))
-            source_actions = quant_report.get("actions") or []
-            source_time = quant_report.get("timestamp")
-            source_is_fresh = False
-            try:
-                source_dt = datetime.fromisoformat(str(source_time).replace("Z", "+00:00"))
-                now_dt = datetime.now(source_dt.tzinfo) if source_dt.tzinfo else datetime.now()
-                source_is_fresh = (
-                    0 <= (now_dt - source_dt).total_seconds() <= self._max_source_age_seconds
-                )
-            except (TypeError, ValueError):
-                pass
-            source_cycle = safe_int(quant_report.get("cycle"), 0)
-            source_decision_id = str(quant_report.get("decision_id") or "")
-            deploy_actions = []
-            for index, source_action in enumerate(source_actions):
-                if (not isinstance(source_action, dict)
-                        or source_action.get("type") != "idle_cash_deploy"
-                        or not str(source_action.get("strategy") or "").strip()):
-                    continue
-                action = copy.deepcopy(source_action)
-                identity = source_decision_id or f"cycle-{source_cycle}"
-                action.setdefault("trace_id", f"agi-{identity}-{index}")
-                deploy_actions.append(action)
-            safe_to_auto_deploy = (
-                self._auto_execute_low_risk
-                and source_is_fresh
-                and grade not in ("D", "F")
+        if not idle_action_due:
+            return actions
+        self._last_idle_action_monotonic = now_monotonic
+        quant_report = self._as_mapping(state.get("quant_agi"))
+        source_actions = quant_report.get("actions") or []
+        source_time = quant_report.get("timestamp")
+        source_is_fresh = False
+        try:
+            source_dt = datetime.fromisoformat(str(source_time).replace("Z", "+00:00"))
+            now_dt = datetime.now(source_dt.tzinfo) if source_dt.tzinfo else datetime.now()
+            source_is_fresh = (
+                0 <= (now_dt - source_dt).total_seconds() <= self._max_source_age_seconds
             )
-            if safe_to_auto_deploy and deploy_actions:
-                for action in deploy_actions:
-                    action["source"] = "quant_agi"
-                    action["level"] = "low"
-                    action["reason"] = (
-                        f"QuantAGI 已审核的闲置资金建议；闲置占比 {idle_pct:.0%}"
-                    )
-                    actions.append(action)
-            else:
+        except (TypeError, ValueError):
+            pass
+        source_cycle = safe_int(quant_report.get("cycle"), 0)
+        source_decision_id = str(quant_report.get("decision_id") or "")
+        deploy_actions = []
+        for index, source_action in enumerate(source_actions):
+            if (not isinstance(source_action, dict)
+                    or source_action.get("type") != "idle_cash_deploy"
+                    or not str(source_action.get("strategy") or "").strip()):
+                continue
+            action = copy.deepcopy(source_action)
+            identity = source_decision_id or f"cycle-{source_cycle}"
+            action.setdefault("trace_id", f"agi-{identity}-{index}")
+            deploy_actions.append(action)
+        safe_to_auto_deploy = (
+            self._auto_execute_low_risk
+            and source_is_fresh
+            and grade not in ("D", "F")
+        )
+        if safe_to_auto_deploy and deploy_actions:
+            for action in deploy_actions:
+                action["source"] = "quant_agi"
+                action["level"] = "low"
+                action["reason"] = (
+                    f"QuantAGI 已审核的闲置资金建议；闲置占比 {idle_pct:.0%}"
+                )
+                actions.append(action)
+        else:
+            # r283: 同一轮闲置高企只提示一次；TTL 到期后需闲置回落再上穿才重新提示
+            should_advise = (
+                not self._optimization_advised_seen
+                or prev_idle_pct <= self._idle_high_threshold
+            )
+            if should_advise:
                 actions.append({
                     "type": "optimization_advised",
                     "level": "info",
@@ -375,15 +437,9 @@ class TopLevelAGICoordinator:
                         f"{self._idle_high_threshold:.0%}；无新鲜且已审核的低风险部署动作，保持建议模式"
                     ),
                 })
-            self._linkage_state["optimization_advised"] = True
-
-        self._last = {
-            "deployed": deployed,
-            "strategy_alerts": strategy_alerts,
-            "grade": grade,
-            "concentration": concentration,
-            "idle_pct": idle_pct,
-        }
+                self._optimization_advised_seen = True
+        if not self._linkage_state.get("optimization_advised"):
+            self._mark_linkage_flag("optimization_advised")
         return actions
 
     @staticmethod

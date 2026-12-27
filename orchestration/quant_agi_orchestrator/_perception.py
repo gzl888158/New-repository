@@ -208,11 +208,13 @@ class PerceptionMixin:
                 min_utilization_gap=min_gap,
             )
             perception["proxy_feedback"] = proxy
+            self._last_proxy_feedback = proxy
         except Exception as exc:
             logger.debug(f"[AGI-Perceive] proxy feedback failed: {exc}")
             perception["proxy_feedback"] = {
                 "available": False, "score": None, "components": {}, "sample_count": 0,
             }
+            self._last_proxy_feedback = perception["proxy_feedback"]
 
     async def _perceive(self) -> Dict[str, Any]:
         perception: Dict[str, Any] = {
@@ -385,6 +387,14 @@ class PerceptionMixin:
         except Exception as exc:
             logger.warning("[AGI-Perceive] orchestration view failed: {}", exc)
             perception["orchestration_view"] = {}
+
+        # r283: 感知缺口显式化（correlation/freeze 等空数据不再静默为 {}）
+        gaps: Dict[str, str] = {}
+        if not perception.get("correlation"):
+            gaps["correlation"] = "unavailable: no_ready_strategy_correlation"
+        if not perception.get("freeze_state"):
+            gaps["freeze_state"] = "unavailable: no_freeze_state_data"
+        perception["perception_gaps"] = gaps
 
         # 低成交期代理反馈（r279：健康度不可测时驱动反思/效果闭环）
         self._attach_proxy_feedback(perception)

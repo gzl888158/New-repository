@@ -232,9 +232,24 @@ class LearningStateMixin:
             for item in ls.get("efficacy_pending") or []:
                 if isinstance(item, dict) and "due_cycle" in item and "metric" in item:
                     pending_dq.append(item)
+            # r283: 迁移/归档 r277 前遗留样本（通知类动作、0→0 健康度零信号样本）
+            archived_legacy = 0
             for item in ls.get("efficacy_history") or []:
-                if isinstance(item, dict) and "verdict" in item:
-                    history_dq.append(item)
+                if not isinstance(item, dict) or "verdict" not in item:
+                    continue
+                legacy_type = str(item.get("action_type") or "")
+                legacy_metric = str(item.get("metric") or "")
+                if legacy_type in ("alert_action", "allocation_recommendation"):
+                    archived_legacy += 1
+                    continue
+                if (legacy_metric in ("strategy_health", "portfolio_health")
+                        and item.get("verdict") == "unchanged"
+                        and abs(safe_float(item.get("baseline"), 0.0)) <= 1e-12
+                        and abs(safe_float(item.get("current"), 0.0)) <= 1e-12):
+                    archived_legacy += 1
+                    continue
+                history_dq.append(item)
+            self._efficacy_legacy_archived_count = archived_legacy
             # 进攻序列学习历史恢复（sequence_learning）：跨重启续用
             for k, v in (ls.get("offensive_sequence_history") or {}).items():
                 if isinstance(v, list):

@@ -3,6 +3,9 @@ import pytest
 
 from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
 from orchestration.quant_agi_orchestrator._proxy_feedback import build_proxy_feedback
+from orchestration.quant_agi_orchestrator._diagnostic_account_plugins import (
+    _offensive_candidates_and_alert,
+)
 from orchestration.quant_agi_orchestrator._utilization_allocation import (
     build_utilization_actions,
 )
@@ -160,6 +163,136 @@ def test_projection_accuracy_excludes_zero_activity_legacy_samples(tmp_path):
     assert acc2["low_confidence"] is True
     assert acc2["correction_factor"] == pytest.approx(1.0)
     assert acc2["median_bias_ratio"] == pytest.approx(1.0)
+
+
+def test_param_adjust_proxy_fallback_only_defensive(tmp_path):
+    orch = _orch(tmp_path)
+    orch._param_adaptation_enabled = True
+    orch._param_adapt_min_interval_cycles = 0
+    orch._param_adapt_proxy_enabled = True
+    orch._param_adapt_proxy_low_score = 0.35
+    alerts = [{"type": "possible_consecutive_losses", "strategy": "grid",
+               "message": "连续亏损"}]
+    orch._last_proxy_feedback = {"available": True, "score": 0.2}
+    actions = orch._param_adjust_actions(alerts)
+    assert len(actions) == 1
+    assert actions[0]["type"] == "param_adjust"
+    assert actions[0]["strategy"] == "grid"
+    assert actions[0]["param"] == "leverage"
+    assert actions[0]["value"] == pytest.approx(orch._param_declining_leverage)
+    assert "proxy_feedback_low" in actions[0]["reason"]
+    assert "proxy_score=0.20" in actions[0]["reason"]
+
+    orch._last_proxy_feedback = {"available": True, "score": 0.8}
+    assert orch._param_adjust_actions(alerts) == []
+    orch._last_proxy_feedback = {"available": False, "score": None}
+    assert orch._param_adjust_actions(alerts) == []
+
+
+def test_offensive_proxy_cold_start_uses_enabled_strategies(tmp_path):
+    orch = _orch(tmp_path)
+    orch._offensive_proxy_cold_start_enabled = True
+    orch._offensive_proxy_cold_start_min_score = 0.5
+    orch._offensive_max_offensive_strategies = 2
+    orch._offensive_range_bound_strategies = {"grid", "oscillation_harvest"}
+    perception = {
+        "contribution": {"strategies": {"grid": {"health_grade": "N/A"}}},
+        "strategy_activity": {"strategies": {
+            "grid": {"enabled": True},
+            "ema_trend": {"enabled": True},
+            "oscillation_harvest": {"enabled": False},
+        }},
+        "proxy_feedback": {"available": True, "score": 0.7},
+    }
+    alerts = []
+    _offensive_candidates_and_alert(
+        orch, perception, "trend_bullish", 0.65, True, False, None, 1.0, alerts)
+    assert len(alerts) == 1
+    action = alerts[0]
+    assert action["type"] == "offensive_opportunity"
+    assert set(action["strategies"]) == {"grid", "ema_trend"}
+    assert set(action["proxy_cold_start"]) == {"grid", "ema_trend"}
+    assert set(action["cold_start"]) == {"grid", "ema_trend"}
+    assert "代理冷启动" in action["message"]
+
+    alerts_low = []
+    perception["proxy_feedback"] = {"available": True, "score": 0.3}
+    _offensive_candidates_and_alert(
+        orch, perception, "trend_bullish", 0.65, True, False, None, 1.0, alerts_low)
+    assert alerts_low == []
+
+
+def test_efficacy_reallocate_uses_weight_tracking_submetric(tmp_path):
+    orch = _orch(tmp_path)
+    perception = {"proxy_feedback": {
+        "available": True, "score": 0.7,
+        "components": {"weight_tracking": 0.8, "execution_success": 0.5},
+    }}
+    registered = orch._efficacy_register(
+        [{"type": "reallocate", "strategy": "grid", "action": "decrease"}],
+        perception, cycle=10)
+    assert registered == 1
+    pending, _ = orch._efficacy_state()
+    assert pending[-1]["metric"] == "proxy_weight_tracking"
+    assert pending[-1]["baseline"] == pytest.approx(0.8)
+
+
+def test_efficacy_legacy_history_archived_on_load(tmp_path):
+    import json
+    orch = _orch(tmp_path)
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"learning_state": {"efficacy_history": [
+        {"action_type": "alert_action", "metric": "portfolio_health",
+         "baseline": 0.0, "current": 0.0, "verdict": "unchanged"},
+        {"action_type": "reallocate", "metric": "strategy_health",
+         "baseline": 0.0, "current": 0.0, "verdict": "unchanged"},
+        {"action_type": "reallocate", "metric": "proxy_weight_tracking",
+         "baseline": 0.8, "current": 0.9, "verdict": "improved"},
+    ]}}), encoding="utf-8")
+    orch._load_learning_state()
+    _, history = orch._efficacy_state()
+    assert len(history) == 1
+    assert history[0]["metric"] == "proxy_weight_tracking"
+    assert orch._efficacy_legacy_archived_count == 2
+
+
+def test_top_level_linkage_flag_ttl_expires():
+    import time as _time
+    from core.top_level_agi import TopLevelAGICoordinator
+    top = TopLevelAGICoordinator(config={"linkage_flag_ttl_seconds": 1.0})
+    top._linkage_state["funding_rebalance_needed"] = True
+    top._linkage_set_at["funding_rebalance_needed"] = _time.time() - 5.0
+    top._expire_linkage_flags()
+    assert top._linkage_state["funding_rebalance_needed"] is False
+
+    top._linkage_state["funding_rebalance_needed"] = True
+    top._linkage_set_at["funding_rebalance_needed"] = _time.time()
+    top._expire_linkage_flags()
+    assert top._linkage_state["funding_rebalance_needed"] is True
+
+
+def test_coordination_advisory_plan_includes_optimization_advised_waiver(tmp_path):
+    from orchestration.quant_agi_orchestrator._coordination import (
+        apply_coordination_to_decision,
+    )
+    orch = _orch(tmp_path)
+    perception = {"orchestration_view": {
+        "enabled_available": True, "enabled_strategies": ["grid"],
+        "top_level_linkage": {
+            "available": True, "funding_rebalance_needed": False,
+            "optimization_pause_advised": False, "optimization_advised": True,
+            "health_grade": "N/A",
+        },
+    }}
+    decision = {"allocation_plan": {"strategy_allocations": {
+        "grid": {"target_weight": 1.0}}}}
+    rationale = []
+    apply_coordination_to_decision(orch, decision, perception, rationale)
+    coord = decision["coordination"]
+    assert "top_level_optimization_advised" not in coord["advisories"]
+    plan = coord["advisory_plan"]["top_level_optimization_advised"]
+    assert plan["status"] == "waived"
+    assert plan["waiver_reason"] == "idle_deploy_observed_no_auto_action"
 
 
 def test_proxy_utilization_component_uses_achievement_ratio():

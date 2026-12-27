@@ -250,6 +250,19 @@ class ConfigInitMixin:
             oa_cfg.get("range_bound_cold_start_min_range_quality"), 0.5)
         self._offensive_range_bound_cold_start_min_evaluations = max(1, safe_int(
             oa_cfg.get("range_bound_cold_start_min_evaluations"), 10))
+        # r283: 低数据期代理反馈冷启动与参数自适应兜底
+        self._offensive_proxy_cold_start_enabled = bool(
+            oa_cfg.get("proxy_cold_start_enabled", True))
+        self._offensive_proxy_cold_start_min_score = safe_float(
+            oa_cfg.get("proxy_cold_start_min_score"), 0.5)
+        pa_cfg = agi_cfg.get("param_adaptation", {}) or {}
+        if not isinstance(pa_cfg, dict):
+            pa_cfg = {}
+        self._param_adapt_proxy_enabled = bool(
+            pa_cfg.get("proxy_fallback_enabled", True))
+        self._param_adapt_proxy_low_score = safe_float(
+            pa_cfg.get("proxy_low_score"), 0.35)
+        self._last_proxy_feedback = None
         # r263: AGI 统筹（跨闭环联动 / 待确认队列 / 启用策略覆盖缺口）
         coord_cfg = agi_cfg.get("coordination", {}) or {}
         if not isinstance(coord_cfg, dict):

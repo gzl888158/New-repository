@@ -92,6 +92,13 @@ class ActionEfficacyMixin:
         elif metric == "proxy_feedback":
             proxy = perception.get("proxy_feedback")
             raw = proxy.get("score") if isinstance(proxy, dict) and proxy.get("available") else None
+        elif metric.startswith("proxy_"):
+            # r283: 按动作目标子指标归因（如 reallocate → proxy_weight_tracking）
+            proxy = perception.get("proxy_feedback")
+            if isinstance(proxy, dict) and proxy.get("available"):
+                raw = (proxy.get("components") or {}).get(metric[len("proxy_"):])
+            else:
+                raw = None
         else:
             raw = None
         try:
@@ -141,14 +148,18 @@ class ActionEfficacyMixin:
             metric, strategy = self._efficacy_target_metric(action)
             baseline = self._efficacy_metric_value(perception, metric, strategy)
             if baseline is None:
-                # r279: 健康度不可测时回退到低成交期代理反馈分数（proxy_feedback）
-                proxy = perception.get("proxy_feedback")
-                if isinstance(proxy, dict) and proxy.get("available") and proxy.get("score") is not None:
-                    try:
-                        baseline = float(proxy["score"])
-                        metric, strategy = "proxy_feedback", None
-                    except (TypeError, ValueError):
-                        baseline = None
+                # r279/r283: 健康度不可测时回退到低成交期代理反馈；
+                # 按动作目标选子指标（reallocate/auto/idle → weight_tracking），再兜底整分
+                atype = str(action.get("type") or "")
+                if atype in ("reallocate", "allocation_auto_action", "idle_cash_deploy"):
+                    fallback_metrics = ("proxy_weight_tracking", "proxy_feedback")
+                else:
+                    fallback_metrics = ("proxy_feedback",)
+                for fallback_metric in fallback_metrics:
+                    baseline = self._efficacy_metric_value(perception, fallback_metric, None)
+                    if baseline is not None:
+                        metric, strategy = fallback_metric, None
+                        break
             if baseline is None:
                 continue
             pending.append({

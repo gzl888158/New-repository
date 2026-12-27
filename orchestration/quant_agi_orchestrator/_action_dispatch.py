@@ -1100,6 +1100,16 @@ class ActionDispatchMixin:
             return []
         actions: List[Dict[str, Any]] = []
         seen: set = set()
+        # r283: 低数据期（health N/A）代理反馈兜底：仅允许防御性降杠杆，不升杠杆
+        proxy = getattr(self, "_last_proxy_feedback", None)
+        proxy_low = False
+        proxy_score: Optional[float] = None
+        if (getattr(self, "_param_adapt_proxy_enabled", True)
+                and isinstance(proxy, dict) and proxy.get("available")
+                and proxy.get("score") is not None):
+            proxy_score = safe_float(proxy.get("score"), 1.0)
+            proxy_low = proxy_score < safe_float(
+                getattr(self, "_param_adapt_proxy_low_score", 0.35), 0.35)
         for alert in alerts or []:
             atype = alert.get("type")
             strategy = alert.get("strategy")
@@ -1108,6 +1118,10 @@ class ActionDispatchMixin:
             if atype == "strategy_health_critical":
                 value = self._param_health_f_leverage
             elif atype == "strategy_declining":
+                value = self._param_declining_leverage
+            elif (proxy_low
+                  and atype in ("possible_consecutive_losses", "strategy_losing_streak")):
+                atype = "proxy_feedback_low"
                 value = self._param_declining_leverage
             else:
                 continue
@@ -1152,12 +1166,15 @@ class ActionDispatchMixin:
 
             seen.add(strategy)
             self._param_adapt_last_cycle[str(strategy)] = self._cycle_count
+            reason = f"param_adaptation:{atype}: {alert.get('message', '')}"
+            if atype == "proxy_feedback_low" and proxy_score is not None:
+                reason += f" (proxy_score={proxy_score:.2f})"
             actions.append({
                 "type": "param_adjust",
                 "strategy": strategy,
                 "param": "leverage",
                 "value": value,
-                "reason": f"param_adaptation:{atype}: {alert.get('message', '')}",
+                "reason": reason,
             })
         return actions
 

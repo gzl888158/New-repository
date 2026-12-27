@@ -53,6 +53,12 @@ ADVISORY_RULES: Dict[str, Dict[str, Any]] = {
         "waiver_reason": "reconciled_in_plan",
         "cooldown_seconds": 3600.0,
     },
+    "top_level_optimization_advised": {
+        "actionable": False,
+        "dispatch": "observe_only",
+        "waiver_reason": "idle_deploy_observed_no_auto_action",
+        "cooldown_seconds": 3600.0,
+    },
 }
 
 
@@ -425,6 +431,12 @@ def apply_coordination_to_decision(host, decision: Dict[str, Any],
         }
         for name, rule in ((n, advisory_rule(n)) for n in advisories)
     }
+    # r283: optimization_advised 纳入 advisory_plan 显式豁免（不重复进 advisories 列表）
+    if linkage.get("optimization_advised"):
+        advisory_plan["top_level_optimization_advised"] = {
+            "status": "waived",
+            **advisory_rule("top_level_optimization_advised"),
+        }
 
     decision["coordination"] = {
         "enabled_available": bool(view.get("enabled_available", False)),

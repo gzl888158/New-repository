@@ -765,6 +765,37 @@ def _offensive_candidates_and_alert(host, perception, regime, strength,
             host, perception, healthy, quality_scores,
             limit=max_offensive - len(healthy))
         healthy = healthy + cold_start
+    # r283: 低数据期代理反馈冷启动——health N/A 且无真实候选时，用代理分数
+    # 放行已启用策略的缩量试探（受 cold_start_scale、冷却、max_target 与下游风控约束）
+    proxy_cold_start: List[str] = []
+    proxy = _coerce_dict(perception.get("proxy_feedback"))
+    if (bool(getattr(host, "_offensive_proxy_cold_start_enabled", True))
+            and isinstance(proxy, dict) and proxy.get("available")
+            and len(healthy) < max_offensive):
+        proxy_score = safe_float(proxy.get("score"), 0.0)
+        min_proxy = safe_float(
+            getattr(host, "_offensive_proxy_cold_start_min_score", 0.5), 0.5)
+        if proxy_score >= min_proxy:
+            activity = _coerce_dict(perception.get("strategy_activity"))
+            act_strats = _coerce_dict(activity.get("strategies"))
+            range_set = set(
+                getattr(host, "_offensive_range_bound_strategies", set()) or set())
+            for sname, sinfo in act_strats.items():
+                if len(healthy) >= max_offensive:
+                    break
+                name = str(sname)
+                if name in healthy:
+                    continue
+                if not isinstance(sinfo, dict) or not bool(sinfo.get("enabled", False)):
+                    continue
+                if is_range and range_set and name not in range_set:
+                    continue
+                proxy_cold_start.append(name)
+                healthy.append(name)
+                quality_scores[name] = round(proxy_score, 4)
+                cold_start.append(name)
+            if proxy_cold_start:
+                host._offensive_proxy_cold_start_snapshot = list(proxy_cold_start)
     # 刷新 quality_score 快照（仅保留当前周期通过门控的策略，供跨周期审计）
     if host._offensive_quality_score_enabled:
         host._offensive_quality_score_snapshot = {
@@ -807,6 +838,8 @@ def _offensive_candidates_and_alert(host, perception, regime, strength,
         )
         if cold_start:
             msg += f"（冷启动试探：{cold_start}）"
+        if proxy_cold_start:
+            msg += f"（代理冷启动：{proxy_cold_start}）"
         alerts.append({
             "level": "info",
             "type": "offensive_opportunity",
@@ -815,6 +848,7 @@ def _offensive_candidates_and_alert(host, perception, regime, strength,
             "boost_step": scaled_boost,
             "quality_scores": dict(quality_scores) if healthy else {},
             "cold_start": cold_start,
+            "proxy_cold_start": proxy_cold_start,
             "message": msg,
         })
 
@@ -868,6 +902,7 @@ def diagnose_spot_hold_guard(host, perception, equity, equity_status, mode, aler
                 "type": "spot_overweight",
                 "spot_count": spot_count,
                 "actionable": spot_actionable,
+                "handoff": None if spot_actionable else "ops_spot_dust_cleanup",
                 "message": (
                     f"现货持币种类 {spot_count} 超过上限 {host._spot_max_currencies}，"
                     + ("收敛现货敞口（现货不占用过多资金）" if spot_actionable

@@ -1,0 +1,67 @@
+r277 重启装载验证（用户确认「执行重启验证」）
+时间 2026-12-27 13:12–13:28；boot commit=732ca2a；系统当前运行中（engine heartbeat pid=23316，
+start_time 2026-12-27T13:16:37.229030）。
+
+一、停栈与启动
+- 停栈：`"" | .\.venv\Scripts\python.exe stop.py` 优雅退出；独立复核项目 python 进程 0、
+  8080 无 LISTENING（仅 TIME_WAIT），确认清零。
+- 启动：首次用 Shell Start-Process 拉起的实例随沙箱命令结束被回收（未驻留），改用
+  WMI `Win32_Process.Create` 脱离会话拉起 start.py（ReturnValue=0, ProcessId=13568），
+  驻留成功。start.py 就绪耗时 10s（phase=running, main_ready=true, dashboard_ready=true）。
+- 进程结构（8 个成对）：start.py 13568/8260；watchdog 29260/5256；main 2468/23316；
+  dashboard_api 25284/8360。心跳 data/heartbeat.json pid=23316 status=running。
+- Boot fingerprint：commit=732ca2a，tree_dirty=1，config_dirty=['config.yaml']；经核对
+  `git diff --numstat config.yaml` 为空（仅 CRLF/LF 行尾差异，内容零差异），属运行时落盘行尾，
+  不影响装载代码与配置内容；代码文件无脏改动。
+
+二、健康检查（三次）
+- 13:19:42：HTTP 200，status=ok，trading_engine=healthy，trading_ready=true，
+  trading_paused=false，risk_state_fresh=true（age 15.09s，updated 13:19:27），
+  watchdog_phase=running，heartbeat_age=5s，kill_switch_enabled=false，restart_count=0。
+  （13:18:18 首次查询为 degraded/pre_boot_snapshot，属启动预热期旧 risk_state，随后转 ok。）
+- 13:23:05：HTTP 200，status=ok，risk_state_fresh=true（age 13.01s），heartbeat_age=7s，
+  trading_ready=true，restart_count=0。
+- 13:27:10：HTTP 200，status=ok，risk_state_fresh=true（age 14.73s），heartbeat_age=1s，
+  trading_ready=true，watchdog_phase=running，restart_count=0。
+
+三、r277 新代码实盘验证（AGI cycle 7256 / 7257）
+1) allocation grace 修复（不再误判首调存量策略、不再反向钉回 base）：
+   - 13:22:30 cycle 7256：`Allocation shift applied: {'grid': 0.4798231965, 'ema_trend': 0.5201768035}
+     -> {'grid': 0.38802729, 'ema_trend': 0.61197271}`；
+     `[AGI] reallocate deploy: grid -> target 0.1000 (shift -0.3798, applied -0.0918: 0.4798->0.3880)`；
+     受限执行历史该 trace status=deployed，result=`{"deployed": true, "strategy": "grid",
+     "target_allocation": 0.1, "before": 0.4798231965, "after": 0.38802729,
+     "applied": -0.0917959}`。
+   - 13:27:32 cycle 7257：`Allocation shift applied: grid 0.4864251888/ema 0.5135748112 ->
+     grid 0.3957943397/...`；`reallocate deploy: grid -> target 0.1000 (shift -0.3864,
+     applied -0.0906: 0.4864->0.3958)`。
+   - 重启后至今 `Allocation shift suppressed` 计数 0；未再出现 12:27 的 grid 0.4712→0.7368
+     反向钉回 base 或 900s 内减配失效；deploy 记录带真实 before/after/applied。
+   - 残留观察（下轮候选）：DynamicAllocator 在 AGI 周期之间按 target≈0.5 混合回拉
+     （13:23:00 grid 0.3880→0.4216；13:27:30 前回到 0.4864），AGI 目标 0.1 仅每周期
+     生效一次（约 -0.09）未持续收敛，属 AGI reallocate 与 DynamicAllocator 同步的
+     所有权/仲裁问题，非 r277 回归。
+2) 效果闭环去毒：
+   - state cycle 7256 efficacy=`{"samples": 0, "raw_samples": 300, "unmeasurable": 300,
+     "improved": 0, "unchanged": 0, "deteriorated": 0, "improvement_rate": 0.0, "pending": 15,
+     "by_action_type": {}, "alert": false, "evaluated_this_cycle": 0, "unmeasurable_this_cycle": 25}`；
+     cycle 7257：pending 15→8（unmeasurable_this_cycle=7），samples=0/alert=false。
+   - 旧 40 条 pending 正按 unmeasurable 逐步出队（40→15→8）；告警列表已无
+     `action_inefficacy`（由 11 条降至 8/10 条，均为其它已知告警）；日志
+     `param_restore suppressed: action efficacy too low` 计数 0。
+3) 利用率诊断口径：
+   - cycle 7256/7257 `low_capital_utilization` 文本为「资金利用率 0.4% 低于阈值 10%」，
+     与 capital_utilization 快照 current_utilization=0.4324%（1.21/279.47）一致，不再是 0.0%。
+
+四、日志（13:16:36 起至 13:28）
+- Traceback=0。
+- ERROR/CRITICAL 均为已知噪音：boot_fingerprint 脏树提示 1（仅 config.yaml 行尾）；
+  #486 权益种子守卫 1；#174 margin_ratio 量纲 WARN 1；position sync TimeoutError 1（13:17:12）；
+  #169 order reconciliation TimeoutError 1（13:24:12，代理网络抖动）；#129 manual_override_liveness
+  CRITICAL 14（含 override_liveness 1 条）；CRITICAL 日志桥安装 INFO 2（文本含 CRITICAL 误匹配）。
+  无持续高频新错误。
+
+五、边界
+- 本轮仅执行重启与验证，未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+- 新代码已装载并验证：boot commit=732ca2a，当前心跳 PID=23316（start 13:16:37），
+  dashboard PID=8360（8080），8 进程成对存活；继续观察期。

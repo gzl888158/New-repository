@@ -592,6 +592,9 @@ class AdaptiveSignalRelaxationMixin:
                     "new": dict(self._dynamic_allocations),
                     "reason": "capital_utilization_allocation_shift",
                 })
+                persist = getattr(self, "_persist_dynamic_allocations", None)
+                if callable(persist):
+                    persist()
         except Exception as e:
             logger.debug(f"Apply allocation shift error: {e}")
 
@@ -635,6 +638,9 @@ class AdaptiveSignalRelaxationMixin:
             }
             if strategy:
                 targets[str(strategy)] = record
+            persist = getattr(self, "_persist_dynamic_allocations", None)
+            if callable(persist):
+                persist()
             return {"strategy": str(strategy), **record}
         except Exception as e:
             logger.debug(f"Set AGI allocation target error: {e}")

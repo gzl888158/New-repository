@@ -321,5 +321,8 @@ class AdaptiveSizingMixin:
                     "reason": "enhanced_risk_parity",
                     "method": "performance+risk_parity+volatility+regime"
                 })
+                persist = getattr(self, "_persist_dynamic_allocations", None)
+                if callable(persist):
+                    persist()
         except Exception as e:
             logger.error(f"Enhanced rebalance error: {e}")

@@ -10,6 +10,7 @@
 - 风险预算动态绑定
 """
 import asyncio
+import json
 import math
 import os
 import threading
@@ -133,6 +134,20 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
             for sname in self._base_allocations:
                 self._base_allocations[sname] /= total_alloc
         self._dynamic_allocations = dict(self._base_allocations)
+        # r284: 动态权重与 AGI 目标跨重启持久化（默认关闭，由 config 显式启用）
+        alloc_state_cfg = cm_cfg.get("allocation_state", {}) or {}
+        if not isinstance(alloc_state_cfg, dict):
+            alloc_state_cfg = {}
+        self._dynamic_allocation_persist_enabled = bool(
+            alloc_state_cfg.get("enabled", False))
+        self._dynamic_allocation_state_path = str(
+            alloc_state_cfg.get(
+                "state_path", os.path.join("data", "adaptive_dynamic_allocations.json")))
+        self._dynamic_allocation_state_ttl_seconds = float(
+            alloc_state_cfg.get("ttl_seconds", 86400.0) or 0.0)
+        self._agi_allocation_targets: Dict[str, Dict[str, Any]] = {}
+        if self._dynamic_allocation_persist_enabled:
+            self._load_dynamic_allocations_state()
 
         self._pnl_verification_log: List[Dict[str, Any]] = []
 
@@ -405,10 +420,130 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
             name: weight / total for name, weight in eligible.items()
         }
         self._dynamic_allocations = dict(self._base_allocations)
+        # r284: 注入 StrategyManager 过滤后，恢复上次持久化的动态权重与 AGI 目标
+        if getattr(self, "_dynamic_allocation_persist_enabled", False):
+            self._load_dynamic_allocations_state()
         logger.info(
             f"StrategyManager injected into AdaptiveController "
             f"({len(strategy_manager.get_enabled_strategy_names()) if strategy_manager else 0} enabled)"
         )
+
+    def _load_dynamic_allocations_state(self) -> bool:
+        """r284: 从 JSON 恢复 _dynamic_allocations 与未过期 AGI 目标（fail-open 回退 base）。"""
+        if not getattr(self, "_dynamic_allocation_persist_enabled", False):
+            return False
+        path = getattr(self, "_dynamic_allocation_state_path", "")
+        if not path or not os.path.exists(path):
+            return False
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            if not isinstance(payload, dict):
+                return False
+            weights = payload.get("weights")
+            if not isinstance(weights, dict):
+                return False
+            updated_at = str(payload.get("updated_at") or "")
+            ttl = float(getattr(self, "_dynamic_allocation_state_ttl_seconds", 0.0) or 0.0)
+            if ttl > 0 and updated_at:
+                try:
+                    age = datetime.now().timestamp() - datetime.fromisoformat(updated_at).timestamp()
+                except (TypeError, ValueError):
+                    age = 0.0
+                if age > ttl:
+                    logger.info(
+                        f"[AllocationPersist] ignore expired state (age={age:.0f}s > ttl={ttl:.0f}s)")
+                    return False
+            enabled_names = [
+                s for s in self._dynamic_allocations if self._is_strategy_enabled(s)
+            ] or list(self._base_allocations)
+            if not enabled_names:
+                return False
+            if any(name not in weights for name in enabled_names):
+                logger.info("[AllocationPersist] ignore state: enabled strategy set changed")
+                return False
+            loaded: Dict[str, float] = {}
+            for name in enabled_names:
+                val = float(weights.get(name, 0.0))
+                if not math.isfinite(val):
+                    return False
+                loaded[name] = max(0.0, val)
+            total = sum(loaded.values())
+            if total <= 0:
+                return False
+            new_alloc = {name: 0.0 for name in self._dynamic_allocations}
+            for name in enabled_names:
+                new_alloc[name] = loaded[name] / total
+            self._dynamic_allocations = new_alloc
+            targets = payload.get("agi_targets")
+            if isinstance(targets, dict):
+                now_ts = datetime.now().timestamp()
+                restored: Dict[str, Dict[str, Any]] = {}
+                for sname, rec in targets.items():
+                    if not isinstance(rec, dict):
+                        continue
+                    expires = float(rec.get("expires_ts", 0.0) or 0.0)
+                    if expires <= now_ts:
+                        continue
+                    target = float(rec.get("target", 0.0) or 0.0)
+                    if not math.isfinite(target):
+                        continue
+                    restored[str(sname)] = {
+                        "target": max(0.0, min(1.0, target)),
+                        "set_ts": float(rec.get("set_ts", now_ts) or now_ts),
+                        "expires_ts": expires,
+                        "source": str(rec.get("source") or "agi_reallocate"),
+                    }
+                if restored:
+                    self._agi_allocation_targets = restored
+            logger.info(
+                "[AllocationPersist] restored dynamic allocations from %s: %s",
+                path,
+                {k: round(v, 4) for k, v in self._dynamic_allocations.items() if v > 0},
+            )
+            return True
+        except Exception as e:
+            logger.warning(f"[AllocationPersist] load failed (fail-open to base): {e}")
+            return False
+
+    def _persist_dynamic_allocations(self) -> None:
+        """r284: 原子持久化 _dynamic_allocations 与未过期 AGI 目标权重。"""
+        if not getattr(self, "_dynamic_allocation_persist_enabled", False):
+            return
+        path = getattr(self, "_dynamic_allocation_state_path", "")
+        if not path:
+            return
+        try:
+            enabled_names = [
+                s for s in self._dynamic_allocations if self._is_strategy_enabled(s)
+            ]
+            weights: Dict[str, float] = {}
+            for name in enabled_names:
+                val = float(self._dynamic_allocations.get(name, 0.0))
+                if math.isfinite(val) and val >= 0:
+                    weights[name] = round(val, 8)
+            if not weights:
+                return
+            targets = {}
+            getter = getattr(self, "get_agi_allocation_targets", None)
+            if callable(getter):
+                targets = getter()
+            payload = {
+                "version": 1,
+                "updated_at": datetime.now().isoformat(),
+                "weights": weights,
+                "enabled": sorted(enabled_names),
+                "agi_targets": targets,
+            }
+            directory = os.path.dirname(path)
+            if directory:
+                os.makedirs(directory, exist_ok=True)
+            tmp_path = path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, path)
+        except Exception as e:
+            logger.debug(f"[AllocationPersist] save failed: {e}")
 
     def _get_enabled_strategy_names(self):
         """返回当前启用的策略名称列表（单一事实来源）。
@@ -1014,6 +1149,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
 
         if old != self._dynamic_allocations:
             logger.info(f"Contribution feedback applied: {old} -> {self._dynamic_allocations}")
+            self._persist_dynamic_allocations()
         return dict(self._dynamic_allocations)
 
     def _is_strategy_enabled(self, strategy_name: str, symbol: str = None) -> bool:
@@ -1727,6 +1863,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                     "reason": "dynamic_allocator_pools",
                     "method": "dynamic_allocator_3pool",
                 })
+                self._persist_dynamic_allocations()
         except Exception as e:
             logger.debug(f"Sync dynamic allocator error: {e}")
 

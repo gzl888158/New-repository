@@ -1713,6 +1713,10 @@ trading:
 capital_management:
   rebalance_interval: 600
   smoothing_new_weight: 0.7
+  allocation_state:
+    enabled: true
+    state_path: data/adaptive_dynamic_allocations.json
+    ttl_seconds: 86400
   deployability:
     enabled: true
     exited_factor: 0.0

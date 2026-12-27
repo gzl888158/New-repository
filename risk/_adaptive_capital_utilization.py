@@ -758,6 +758,9 @@ class AdaptiveCapitalUtilizationMixin:
                     "reason": "idle_cash_optimization",
                     "allocations": dict(self._dynamic_allocations)
                 })
+                persist = getattr(self, "_persist_dynamic_allocations", None)
+                if callable(persist):
+                    persist()
 
             # === 2. 应用信号质量阈值放松（引擎优先）===
             # === 3. 仓位乘数已在 _check_capital_utilization 由引擎更新 ===

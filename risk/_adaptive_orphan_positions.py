@@ -619,3 +619,6 @@ class AdaptiveOrphanPositionMixin:
         # 保留权重和 < 1.0 的缺口，剩余资金自动回到现金，从而真实降低总敞口。
         total = sum(self._dynamic_allocations.values())
         logger.info(f"Emergency allocation adjustment (total={total:.3f}): {self._dynamic_allocations}")
+        persist = getattr(self, "_persist_dynamic_allocations", None)
+        if callable(persist):
+            persist()

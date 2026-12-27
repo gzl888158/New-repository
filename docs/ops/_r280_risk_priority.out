@@ -1,0 +1,72 @@
+r280 risk_response 优先：抑制集中度驱动的对手策略减仓（用户选择方案 2，提交 c46004e，第四次重启验证）
+时间：2026-12-27 16:40–17:16；当前运行 boot commit=c46004e、engine pid=1956。
+
+一、依据（用户确认「按方案 2 执行，risk_response 优先，抑制集中度对手策略」）
+- 8ad982f/9391223 观察期：cycle 7293（16:39:01）alloc_w grid 0.114723/ema_trend 0.885277、
+  concentration 0.7969，risk_response 生成 grid decrease 0.1、portfolio_concentration_trend
+  生成 ema_trend decrease 0.2，经 r279 归一为 grid 0.3333/ema 0.6667，grid 被从 0.1147
+  拉回 0.333 附近，确认两策略池中集中度减仓与风险收敛目标形成 2 周期振荡。
+- 用户明确口径：risk_response（连续亏损风险收敛）优先，集中度驱动的对手策略减仓让位。
+
+二、修复（提交 c46004e）
+- `orchestration/quant_agi_orchestrator/_action_dispatch.py` 新增
+  `_suppress_concentration_under_risk_response(best_realloc, dropped)`，在 `_reconcile_actions`
+  第 4b 步、合并 reallocate 与第 5 步全启用归一之前调用：
+  ①识别 risk_response 减仓策略集合：action=decrease 且 reason 前缀 `risk_response:`；
+  ②若存在，则对其它策略中 action=decrease 且 reason 前缀为 `diversification:` 或
+    `portfolio_concentration_trend:` 的集中度驱动动作予以抑制，写入
+    `dropped_reason=risk_response_priority_concentration`，并记录日志
+    `[AGI-Act] risk_response priority: suppressed concentration decrease for [...]`；
+  ③`_last_reconciliation` 新增 `risk_response_priority_strategies` 审计字段；
+  ④无 risk_response 时行为不变（集中度动作仍走既有去重/归一化）。
+- 测试：`test_r279_agi_p2_hardening.py` 增 2 例（risk_response+集中度对手动作时仅保留
+  grid 0.1、ema 两条集中度动作被抑制并记 dropped_reason/priority 字段；无 risk_response
+  时两条集中度动作仍按比例归一 0.5/0.5）共 19 例；定向 r279+quant_agi_orchestrator+r230
+  640 passed。
+- 门禁：complexity 刷新基线 621 文件/284442 LOC（较 9391223 284398 +44，超长函数 107 不变）、
+  architecture PASS（21/1）、blocking_rest_guard PASS（9，敏感方法 41）、transitive 存量 9
+  未新增、dependency 0、init_residue 0；全量回归 9906 passed / 1 skipped / 0 failed / 481.53s
+  （`docs/ops/_r280_risk_priority_full_regression.txt`）。
+
+三、第四次重启（16:49，装载 c46004e）
+- 停栈：stop.py 在途单 0 笔（干净），通知 6 进程全部退出，清理 app.lock/heartbeat.json/
+  startup_status.json，8080 释放；独立复核项目 python 进程 zero、8080 无 LISTENING。
+- 启动：WMI Win32_Process.Create ReturnValue=0 ProcessId=31328；READY elapsed=10s；
+  boot_fingerprint commit=c46004e pid=1956 start 16:49:24 tree_clean=false dirty_count=1
+  （唯一未跟踪文件为当时尚未提交的 `_r280_risk_priority_full_regression.txt`，dirty_py=[]、
+  config_dirty=[]）；16:51:16 health HTTP 200 status=ok/trading_engine=healthy/
+  trading_ready=true/trading_paused=false/risk_state_fresh=true(age=9.63s)/
+  watchdog_phase=running/heartbeat_age=1s/kill_switch=false/restart_count=0；
+  17:15:56 health ok/fresh（risk_state age=19.19s、heartbeat_age=0s、pid=1956 uptime=1591.9s）。
+- 实盘验证（cycle 7295–7299）：
+  ①7295 16:55:10：grid 0.4798/ema 0.5202，risk_response grid decrease 0.1，部署后
+    grid 0.3880/ema 0.6120；
+  ②7296 17:00:11：grid 0.3880→0.2800；
+  ③7297 17:05:12：grid 0.2800/ema 0.7200、concentration 0.5968，portfolio_concentration_rising
+    触发 ema_trend decrease 0.2，但被 reconciliation 以
+    dropped_reason=risk_response_priority_concentration 丢弃；日志
+    `[AGI-Act] risk_response priority: suppressed concentration decrease for ['ema_trend']
+    (risk_response=['grid'])`；仅执行 grid decrease 0.1：0.2800→0.1530；
+  ④7298 17:10:13：grid 0.1530/ema 0.8470、concentration 0.7408，ema 减仓再次被抑制；
+    grid 0.1530→0.1056；17:10:32 DynamicAllocator synced old=new={grid:0.105594,
+    ema_trend:0.894406} 无回拉；
+  ⑤7299 17:15:14：alloc_w grid 0.105594/ema_trend 0.894406、concentration 0.8111，
+    reconciliation kept=5/dropped=1（ema_trend portfolio_concentration_trend 仍被抑制），
+    grid 减仓因已达成本守卫最小步长不再部署（deployed=0），无新 shift、无振荡；
+    plan grid 0.105594/ema_trend 0.894406、max_gap=0.0、planned=[ema_trend, grid]、
+    unallocated=[]、coverage=1.0、advisories=[top_level_funding_rebalance]（waived 观测）；
+    reflection health_grade=N/A/health_measurable=false/score_source=proxy、
+    decision_quality=0.66032、risk_appetite=0.52672；efficacy samples=41/improved=18/
+    pending=2/alert=false。
+  ⑥high_concentration 与 portfolio_concentration_rising 告警仍如实存在（HHI 0.81，ema 89.4%），
+    属方案 2 明确接受的取舍：风险收敛目标达成（grid 0.4798→0.1056，约 4 周期），不再被
+    集中度对手减仓拉回，也不再每周期重复部署。
+- 日志（16:49–17:16）：ERROR/CRITICAL 19 条均为已知/瞬时噪音（#368 脏树 1、#486 1、
+  SYSTEM_API_LATENCY_CRITICAL 1、position sync 超时 1、#129 liveness 约 13 等），
+  Traceback=0。
+
+四、边界与后续
+- 本轮第四次重启装载 c46004e；未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push；
+  当前运行 pid=1956、boot commit=c46004e。
+- 后续可选（未实施）：若希望降低 ema 89% 集中度而不牺牲 grid 风险收敛，可引入「降低总部署
+  /闲置现金承接」而非策略间再分配（属仓位模型/资金分配新能力，另行评估）。

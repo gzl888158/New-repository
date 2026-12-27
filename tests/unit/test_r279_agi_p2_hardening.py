@@ -370,6 +370,30 @@ def test_reconcile_risk_response_suppresses_concentration_counterpart(tmp_path):
     assert orch._last_reconciliation["renormalized_decrease"] == []
 
 
+def test_reconcile_risk_response_suppresses_net_exposure_guard_counterpart(tmp_path):
+    orch = QuantAGIOrchestrator(config={"agi_orchestrator": {
+        "state_path": str(tmp_path / "state.json"),
+        "action_reconciliation": {"enabled": True},
+    }})
+    orch._deployable_strategy_names_provider = lambda: ["grid", "ema_trend"]
+    actions = [
+        {"type": "reallocate", "strategy": "grid", "action": "decrease",
+         "target_allocation": 0.1,
+         "reason": "risk_response:possible_consecutive_losses: 策略 grid 累计亏损"},
+        {"type": "reallocate", "strategy": "ema_trend", "action": "decrease",
+         "target_allocation": 0.15,
+         "reason": "net_exposure_guard: 组合方向性失衡，收敛最高权重策略敞口"},
+    ]
+    kept = orch._reconcile_actions(actions)
+    realloc = [a for a in kept if a.get("type") == "reallocate"]
+    assert len(realloc) == 1
+    assert realloc[0]["strategy"] == "grid"
+    assert realloc[0]["target_allocation"] == pytest.approx(0.1)
+    dropped = orch._last_reconciliation["dropped"]
+    assert dropped[0]["dropped_reason"] == "risk_response_priority_decrease"
+    assert orch._last_reconciliation["renormalized_decrease"] == []
+
+
 def test_reconcile_concentration_actions_renormalize_without_risk_response(tmp_path):
     orch = QuantAGIOrchestrator(config={"agi_orchestrator": {
         "state_path": str(tmp_path / "state.json"),

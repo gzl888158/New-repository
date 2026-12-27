@@ -662,11 +662,11 @@ class ActionDispatchMixin:
     def _suppress_concentration_under_risk_response(
             self, best_realloc: Dict[str, Dict[str, Any]],
             dropped: List[Dict[str, Any]]) -> List[str]:
-        """r280: risk_response 减仓优先，抑制集中度驱动的对手策略减仓。
+        """r280/r283: risk_response 减仓优先，抑制对手策略的任何减仓。
 
-        两策略池中集中度减仓会把 risk_response 释放的权重倒回对手策略，
-        导致风险收敛目标（如 grid→0.1）永远达不到；按用户口径以 risk_response
-        为最高优先级，被抑制的集中度动作记 dropped_reason 供审计。
+        两策略池中对手减仓（集中度、净敞口守卫等）会把 risk_response 释放的权重
+        倒回对手策略或触发 r279 归一稀释目标，导致风险收敛目标（如 grid→0.1）
+        永远达不到；以 risk_response 为最高优先级，被抑制动作记 dropped_reason 供审计。
         """
         risk_strategies = sorted({
             str(a.get("strategy"))
@@ -683,17 +683,21 @@ class ActionDispatchMixin:
             action = best_realloc[key]
             reason = str(action.get("reason") or "")
             if (action.get("action") == "decrease"
-                    and reason.startswith(("diversification:", "portfolio_concentration_trend:"))
                     and str(action.get("strategy")) not in risk_set):
+                is_concentration = reason.startswith(
+                    ("diversification:", "portfolio_concentration_trend:"))
                 dropped.append({
                     **action,
-                    "dropped_reason": "risk_response_priority_concentration",
+                    "dropped_reason": (
+                        "risk_response_priority_concentration" if is_concentration
+                        else "risk_response_priority_decrease"
+                    ),
                 })
                 best_realloc.pop(key, None)
                 suppressed.append(str(action.get("strategy")))
         if suppressed:
             logger.info(
-                "[AGI-Act] risk_response priority: suppressed concentration decrease "
+                "[AGI-Act] risk_response priority: suppressed counterpart decrease "
                 f"for {suppressed} (risk_response={risk_strategies})"
             )
         return risk_strategies

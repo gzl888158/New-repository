@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-27T19:37:43",
+  "generated_at": "2026-12-27T19:39:32",
   "func_soft_limit": 150,
   "file_count": 621,
-  "total_loc": 284810,
+  "total_loc": 284814,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -415,7 +415,7 @@
     "orchestration/__init__.py": 1,
     "orchestration/copy_position_wiring.py": 10,
     "orchestration/quant_agi_orchestrator/__init__.py": 26,
-    "orchestration/quant_agi_orchestrator/_action_dispatch.py": 1328,
+    "orchestration/quant_agi_orchestrator/_action_dispatch.py": 1332,
     "orchestration/quant_agi_orchestrator/_action_efficacy.py": 297,
     "orchestration/quant_agi_orchestrator/_config_init.py": 489,
     "orchestration/quant_agi_orchestrator/_config_schema.py": 1966,

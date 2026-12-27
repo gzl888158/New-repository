@@ -1,0 +1,117 @@
+r279 重启装载与修复验证（r278+r279 首次装载 → 实盘发现 3 处缺陷 → 修复提交 8ad982f → 二次重启验证）
+时间：2026-12-27 14:35–15:10；用户确认「执行重启验证」；当前运行 boot commit=8ad982f、
+engine pid=22888、dashboard pid=26740(8080)。
+
+一、第一次重启（装载 0aa67fb：r278+r279）
+- 停栈：14:35:08 stop.py，停栈前在途单 0 笔（干净），通知 6 进程全部退出，独立复核 zero，
+  8080 仅 TIME_WAIT 无 LISTENING，清理 app.lock/heartbeat.json/startup_status.json。
+- 启动：WMI Win32_Process.Create ReturnValue=0 ProcessId=27076；startup_status phase=running/
+  main_ready=true/dashboard_ready=true，READY elapsed=10s；boot_fingerprint commit=0aa67fb
+  tree_clean=true pid=26136 start 14:35:28；14:35:38 health degraded/pre_boot_snapshot（预热期），
+  14:37:47 health HTTP 200 status=ok/trading_engine=healthy/trading_ready=true/trading_paused=false/
+  risk_state_fresh=true(age=15.86s)/watchdog_phase=running/heartbeat_age=9s/kill_switch=false/
+  restart_count=0。
+- 实盘正向验证（cycle 7271 14:41:04 / 7272 14:46:08 / 7273 14:51:09）：
+  ①r278 实时 HHI：perception.allocation_weights available=true weights={grid:0.471176,
+    ema_trend:0.528824} timestamp=14:41:08；contribution.concentration=0.5017
+    source=live_allocations（不再 100% 陈旧快照），无 high_concentration 告警。
+  ②r278 pending TTL：14:41:08 route 前 `expired 2 stale pending action(s) by ttl=86400s`，
+    data/agi_pending_actions.json 两条 2026-10-16 记录 status=expired/expired_reason=
+    ttl_exceeded:86400s；cycle 7272 起 pending_actions.count=0、stale=false，
+    pending_actions_stale 告警消失。
+  ③r278 spot_overweight 降级 info+actionable=False（无现货可执行策略），不再生成 alert_action。
+  ④r279 代理反馈：cycle 7271 proxy available=true score=0.25 components={execution_success:0.25}
+    （上一周期旧执行结果）；7272 score=0.7375 components={execution_success:1.0,
+    utilization_gap:1.0, weight_tracking:0.45, projection_accuracy:0.0}；7273 score=0.6277
+    components 含 alert_resolution=0.2857（5 分量齐全）；reflection health_grade=N/A、
+    health_measurable=false、score_source=proxy，decision_quality 0.5→0.35→0.5766，
+    risk_appetite 0.4999→0.475→0.5128；efficacy 登记 proxy_feedback 基线（pending 0→1→2），
+    7273 仍 samples=0。
+  ⑤r279 advisory 闭环：cycle 7271 advisories=[pending_actions_stale, plan_actual_weight_gap]，
+    advisory_plan={pending_actions_stale: {status:open, actionable:true, action_type:
+    pending_cleanup, handler:restricted_channel.expire_stale_pending, cooldown:300},
+    plan_actual_weight_gap: {status:waived, actionable:false, dispatch:observe_only,
+    waiver_reason:reconciled_in_plan, cooldown:3600}}；enabled_strategy_unallocated 在 7271
+    发出 info+actionable=false+waiver=cold_start_observation_in_plan，7272/7273 冷却期内不再发出。
+  ⑥r278 目标棘轮部分生效：14:41:08 grid 0.4712→0.3779；14:45:44 DynamicAllocator synced
+    0.4500→0.4500 未回拉 0.47。
+- 实盘暴露 3 处缺陷（0aa67fb）：
+  ①plan/实际双口径未真正统一：cycle 7271/7272 plan 仍仅 grid(target 1.0)，ema_trend 未纳入
+    （reconciled 字段缺失、cold_start_strategies 空、max_gap=0.528824、unallocated=[ema_trend]、
+    coverage=0.5）。根因：`_decision_core` 传入 reconcile 的是 deployable 名称（仅 grid），
+    未用 orchestration_view.enabled_strategies（[grid, ema_trend]）。
+  ②AGI 减配仍被另一路径回拉：14:45:43 `risk._adaptive_sizing:_enhanced_rebalance_allocations`
+    把 grid 0.377854/ema 0.622146 再平衡为 grid 0.450006/ema 0.549994，绕过 DynamicAllocator
+    同步的 AGI 目标棘轮，导致 14:46:09 从 0.45 而非 0.3779 起算。
+  ③代理反馈投影分量退化：reflection.projection_accuracy median_bias_ratio=-0.0
+    （低成交期实际盈亏未变动，bias=actual/projected=0），原公式 1-|bias-1| 恒得 0.0，
+    把「未结算出变动」误当「预测完全失准」。
+
+二、修复（提交 8ad982f）
+- `_decision_core.py`：reconcile 的启用集合优先取 perception.orchestration_view
+  .enabled_strategies（enabled_available=true 时），否则回退 deployable strategies。
+- `risk/_adaptive_sizing.py` `_enhanced_rebalance_allocations`：平滑归一化后、EquityMonitor
+  修正前调用 `_apply_agi_allocation_ratchet(rebalanced, enabled_names)`，再赋值
+  `_dynamic_allocations`；紧急归零/衰退降权仍在其后生效，不阻碍风险收敛。
+- `_proxy_feedback.py` `_projection_component`：`abs(median_bias_ratio) < 1e-6`（实际盈亏零变动）
+  返回 None 不计分，其余仍 `1-|bias-1|`。
+- 测试：`test_r279_agi_p2_hardening.py` 增 2 例（_decide 用 enabled 策略 reconcile 使 ema_trend
+  以 0.51 观测纳入且 coverage=1.0/max_gap=0；enhanced rebalance 调用棘轮不回拉；退化投影
+  bias 不计分）共 15 例；定向 r279+r278+r273+adaptive_strategy_updates+quant_agi_orchestrator+
+  r263 702 passed。
+- 门禁：complexity 显式 `--update` 刷新基线 621 文件/284344 LOC（较 r279 首版 284329 +15，
+  超长函数 107 不变）、architecture PASS（21/1）、blocking_rest_guard PASS（9，敏感方法 41）、
+  transitive 存量 9 未新增、dependency 0、init_residue 0。
+- 全量回归（修复后）：9902 passed / 1 skipped / 0 failed / 463.66s
+  （`docs/ops/_r279_fix_full_regression.txt`）。
+
+三、第二次重启（装载 8ad982f）
+- 停栈：14:57:5x stop.py，停栈前在途单 0 笔（干净），通知 6 进程全部退出，独立复核 zero，
+  8080 无 LISTENING，清理残留文件。
+- 启动：WMI Win32_Process.Create ReturnValue=0 ProcessId=16484；READY elapsed=10s；
+  boot_fingerprint commit=8ad982f pid=22888 start 14:58:15 tree_clean=false dirty_count=1
+  （唯一未跟踪文件为当时尚未提交的 `docs/ops/_r279_fix_full_regression.txt`，dirty_py=[]、
+  config_dirty=[]，文档提交后工作树干净）；14:59:43 health degraded/pre_boot_snapshot（预热期），
+  15:00:24 health HTTP 200 status=ok/trading_engine=healthy/trading_ready=true/
+  trading_paused=false/risk_state_fresh=true(age=23.33s)/watchdog_phase=running/
+  heartbeat_age=9s/kill_switch=false/restart_count=0。
+- 15:09:53 复核：health HTTP 200 status=ok/trading_engine=healthy/trading_ready=true/
+  risk_state_fresh=true(age=21.34s)/heartbeat_age=7s/kill_switch=false/restart_count=0；
+  heartbeat pid=22888 uptime=690.8s；8080 LISTENING pid=26740。
+- 修复后实盘验证（cycle 7275 15:04:08 / 7276 15:09:10）：
+  ①双口径统一生效：plan.strategy_allocations 含 grid target 0.471176 与 ema_trend target 0.528824
+    （cold_start=true, source=live_observation），plan_actual_reconciled=true、
+    cold_start_strategies=[ema_trend]、plan_actual_max_gap=0.0、
+    plan_actual_weights={plan:{grid:0.471176,ema_trend:0.528824}, actual:{grid:0.471176,
+    ema_trend:0.528824}}；coordination planned=[ema_trend, grid]、unallocated=[]、
+    allocation_coverage=1.0、advisories=[]；rationale 含「统筹：冷启动策略 ['ema_trend']
+    按观测权重纳入分配计划（不自动增配）」。7276 plan 随实时权重更新为 grid 0.377854/
+    ema_trend 0.622146、max_gap=0.0、coverage=1.0。
+  ②目标棘轮完整生效（含增强再平衡路径）：15:04:10 AGI reallocate grid 0.4712→0.3779
+    （applied -0.0933）；15:09:12 实时权重仍 grid 0.377854/ema_trend 0.622146，期间 15:05–15:08
+    窗口未出现 `Enhanced rebalance completed` 或 `DynamicAllocator synced` 回拉日志；
+    15:09:13 第二次 reallocate grid 0.3779→0.2681（applied -0.1098），逐周期向 0.1 收敛。
+  ③代理反馈：7275 score=1.0 components={execution_success:1.0, utilization_gap:1.0}；
+    7276 score=0.9733 components={execution_success:1.0, utilization_gap:1.0,
+    weight_tracking:0.9067}（退化 projection_accuracy 不再计入；weight_tracking 因 plan 与
+    实际一致从 0.35 升至 0.91）。
+  ④反思/效果闭环：health_grade=N/A、health_measurable=false、score_source=proxy；
+    decision_quality 0.8→0.78398、risk_appetite 0.55→0.54734；
+    efficacy samples 2→3、improved 2→3、pending 2、alert=false、
+    by_action_type.reallocate={total:2, improved:2, unchanged:0, deteriorated:0}。
+  ⑤告警/统筹：无 high_concentration、无 utilization_rising、无 pending_actions_stale；
+    spot_overweight 为 info+actionable=false；enabled_strategy_unallocated 仅 7275 首周期
+    出现（info+actionable=false+waiver=cold_start_observation_in_plan），7276 冷却期内静默；
+    两条 2026-10-16 pending 为 expired/ttl_exceeded:86400s。
+- 日志（14:58:14–15:09）：ERROR/CRITICAL 19 条均为已知噪音：#368 脏树提示 1（未跟踪回归文档）、
+  #486 权益种子守卫 1、#129 manual_override_liveness 14、position sync/reconciliation 超时 3；
+  Traceback=0。
+
+四、边界与后续观察
+- 本轮共执行两次重启（第二次为装载修复提交 8ad982f）；未改密钥/DB/杠杆/仓位上限/风控阈值/
+  白名单，未 push；当前心跳 pid=22888、boot commit=8ad982f。
+- 继续观察：①grid 权重逐周期收敛至 0.1 后 already_at_target 刷新覆盖 TTL（1800s）并保持；
+  ②enhanced rebalance / DynamicAllocator 同步窗口持续不回拉；③proxy_feedback 的
+  alert_resolution 在告警类型跨周期比较时逐步稳定；④projection 在低成交期保持不计分，
+  待有效结算样本后再参与；⑤portfolio_concentration_rising 在 ema 权重升到 0.62 后曾于
+  旧构建 7273 出现 warning，修复后 7275/7276 未再出现，继续观察权重再平衡后是否复现。

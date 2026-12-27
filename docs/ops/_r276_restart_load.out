@@ -1,0 +1,54 @@
+r276 重启装载与 AGI 利用率分配验证（2026-12-27 12:21–12:29，用户确认「执行重启验证」）
+boot commit: e89d361（tree_clean=true, dirty_count=0, dirty_py=[], config_dirty=[]）
+运行引擎: pid=26136, start_time=2026-12-27T12:21:40, start epoch=1798345299.58
+
+一、停栈与启动
+- stop.py 12:21:19：在途单 0 笔（干净）、通知 6 进程全部退出、清理 app.lock/heartbeat/startup_status、
+  8080 端口已释放；独立复核项目 python.exe=0。
+- WMI Win32_Process.Create 启动 start.py：ReturnValue=0 ProcessId=27900；startup_status phase=running、
+  main_ready/dashboard_ready=true、startup_elapsed=10s。
+- 进程结构正常：8 个 python 进程成对（27900/19656/22272/15104/26588/26136/17072/28340）；
+  8080 LISTENING pid=28340。
+
+二、健康与状态
+- 12:23:53 health：HTTP 200，status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、
+  risk_state_fresh=true(age=6.28s, updated 12:23:47)、watchdog_phase=running、heartbeat_age=2s、
+  kill_switch_enabled=false、restart_count=0。
+- 12:28:28 复测：HTTP 200，status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、
+  risk_state_fresh=true(age=11.09s, updated 12:28:17)、watchdog_phase=running、heartbeat_age=7s、
+  kill_switch_enabled=false、restart_count=0。
+- heartbeat：pid=26136、start 12:21:40、uptime 130s+、thread_count=21、status=running。
+- intelligent_agent_state.json：blacklist_overrides=[]、saved_at=12:22:25（新引擎保存仍为空）。
+
+三、r276 装载与 AGI 闭环验证
+- AGI 感知/决策已携带资金利用率快照（data/agi_orchestrator_state.json，cycle=7246，12:27:25 持久化）：
+  perception.capital_utilization 47 键、available=true、status=low、current_utilization=0.4324%、
+  dynamic_target=1.0735%、utilization_gap=0.64%、capacity_target=1.0735%、
+  strategy_targets={grid:0.4796, scalping:0.4497, arbitrage:0.4197, trend:0.3597, spot_grid:0.3897,
+  spot_martingale:0.3298}、margin_reconciliation_ok=true、utilization_tier=critical_low、
+  recommended_action=boost_aggressive；decision.capital_utilization 同步携带 47 键（available=true, gap=0.0064）。
+- 利用率分配动作阈值验证：当前 gap=0.64% < min_gap=5%，按设计不产出 agi_utilization_low 加配动作
+  （避免在目标仅 1.07% 时过度调仓）；若 gap≥5% 才生成 reallocate increase（步长≤0.10、最多 2 条）。
+- AGI reallocate 部署链路验证：12:27:25 动作 reconciliation kept=8/dropped=1、cost_guard kept=8/dropped=0、
+  8 条 action directives；其中 risk_response 产出 `reallocate grid decrease target 0.1000`，经 AGI
+  _reallocate_deployer 执行：`Allocation shift applied: grid 0.4712/ema 0.5288 -> grid 0.7368/ema 0.2632`，
+  随后 `[AGI] reallocate deploy: grid -> target 0.1000 (shift -0.3712)`，说明 AGI reallocate 执行与审计路径正常。
+- 利用率循环让渡所有权验证：12:22:10–12:27:28 利用率循环每 ~35s 输出 `Capital utilization: 0.4%
+  (target: 1%, cap_target: 1%, tier: critical_low, action: boost_aggressive...)`，但期间未出现由利用率循环触发的
+  `Allocation shift applied`（唯一一次 shift 来自 12:27:25 AGI reallocate deploy），符合 r276 接管设计。
+- 其他装载项：ProfitLockEngine exit@=0.25%；r275 反馈日志 keys=29 lookback=30d，P32 对 BTC/ETH/XRP/SUI
+  range_bound 应用 grid 0.9802/trend 1.0148、ARB trend_bearish 应用 grid 0.9852/trend 1.0238。
+- 持仓保护：position_state XRP-USDT-SWAP grid long 0.03（entry 0.8057, mark 0.8031, lev 2, margin 1.21）；
+  conditional_orders active_orders=3 条 live。
+
+四、日志（12:21 起）
+- 共 18 条 ERROR/CRITICAL，均可解释/已知噪音：日志桥安装 2、#486 权益种子守卫 1、#129 manual_override_liveness
+  14、阈值语义待决策台账 #174 1；Traceback=0。
+
+五、边界与观察项
+- 仅执行用户确认的重启与验证，未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+- 观察期关注：AGI 每周期 state 中 perception/decision.capital_utilization 持续 available 且 gap 与引擎一致；
+  当 gap≥5% 且非 emergency/对账失败时出现 agi_utilization_low reallocate increase（步长≤0.10、≤2 条），
+  高利用率/force_rebalance 时出现 decrease；利用率循环不再直接改权重（只有 AGI reallocate deploy 产生 shift）；
+  对账失败/kill switch 时 AGI 不产出利用率动作；AGI 关闭或 utilization_allocation 关闭时回退旧直改路径；
+  XRP 持仓 SL/TP 保护完整；无新增 Traceback。

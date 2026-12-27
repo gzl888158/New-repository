@@ -22,7 +22,7 @@ from risk.dynamic_allocator import MarketRegime
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
 from ._range_strategy import apply_range_bound_selection
-from ._coordination import apply_coordination_to_decision
+from ._coordination import apply_coordination_to_decision, reconcile_plan_with_live_weights
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -291,6 +291,10 @@ class DecisionCoreMixin:
                         plan = result
 
                     decision["allocation_plan"] = self._plan_to_dict(plan)
+                    # r279: 统一 plan 与实际部署权重口径（冷启动策略按实时权重观测纳入）
+                    if isinstance(decision["allocation_plan"], dict):
+                        reconcile_plan_with_live_weights(
+                            decision["allocation_plan"], list(strategies), perception, rationale)
                     decision["strategy_metrics"] = metrics
                     # strength 入分配：低强度 regime 信号时标注分配建议低置信度（不改权重，仅告警）
                     strength = safe_float(market_regime.get("strength"), 0.0)

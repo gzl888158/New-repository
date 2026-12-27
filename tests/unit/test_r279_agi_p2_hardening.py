@@ -1,0 +1,346 @@
+"""r279 AGI 剩余 P2 深化：plan/实际权重双口径、低成交期代理反馈、advisory 闭环。"""
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from orchestration.quant_agi_orchestrator import QuantAGIOrchestrator
+from orchestration.quant_agi_orchestrator._coordination import (
+    ADVISORY_RULES,
+    advisory_rule,
+    apply_coordination_to_decision,
+    diagnose_coordination_gaps,
+    reconcile_plan_with_live_weights,
+)
+from orchestration.quant_agi_orchestrator._proxy_feedback import build_proxy_feedback
+
+
+# ── 1. plan vs 实际部署权重双口径 ────────────────────────────────
+
+def test_reconcile_plan_includes_cold_start_with_live_weights():
+    plan = {"strategy_allocations": {"grid": {"target_weight": 1.0}}}
+    perception = {
+        "allocation_weights": {
+            "available": True,
+            "weights": {"grid": 0.49, "ema_trend": 0.51},
+        }
+    }
+    rationale = []
+    result = reconcile_plan_with_live_weights(
+        plan, ["grid", "ema_trend"], perception, rationale)
+    assert result["cold_start"] == ["ema_trend"]
+    assert result["actual_available"] is True
+    allocs = plan["strategy_allocations"]
+    assert allocs["ema_trend"]["cold_start"] is True
+    assert allocs["ema_trend"]["source"] == "live_observation"
+    assert allocs["ema_trend"]["target_weight"] == pytest.approx(0.51)
+    assert allocs["grid"]["target_weight"] == pytest.approx(0.49)
+    assert plan["plan_actual_reconciled"] is True
+    assert plan["cold_start_strategies"] == ["ema_trend"]
+    assert plan["plan_actual_max_gap"] == pytest.approx(0.0, abs=1e-6)
+    assert any("冷启动策略" in line for line in rationale)
+
+
+def test_reconcile_plan_without_live_weights_adds_zero_observation():
+    plan = {"strategy_allocations": {"grid": {"target_weight": 1.0}}}
+    result = reconcile_plan_with_live_weights(plan, ["grid", "ema_trend"], {}, None)
+    allocs = plan["strategy_allocations"]
+    assert result["cold_start"] == ["ema_trend"]
+    assert allocs["ema_trend"]["target_weight"] == 0.0
+    assert allocs["ema_trend"]["source"] == "cold_start_observation"
+    assert allocs["grid"]["target_weight"] == pytest.approx(1.0)
+
+
+def _view(**overrides):
+    base = {
+        "enabled_available": True,
+        "enabled_strategies": ["grid", "ema_trend"],
+        "contribution_strategies": ["grid"],
+        "enabled_without_contribution": [],
+        "open_position_strategies": [],
+        "range_bound_selected": None,
+        "top_level_linkage": {
+            "available": True,
+            "funding_rebalance_needed": False,
+            "optimization_pause_advised": False,
+            "optimization_advised": False,
+            "health_grade": "N/A",
+            "last_update": None,
+        },
+        "pending_actions": {
+            "available": True, "count": 0, "by_type": {},
+            "oldest_age_seconds": 0.0, "stale": False,
+        },
+        "pending_stale_seconds": 3600.0,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_apply_coordination_exposes_plan_actual_and_advisory_plan():
+    host = SimpleNamespace(_coordination_pending_stale_seconds=3600.0)
+    plan = {"strategy_allocations": {"grid": {"target_weight": 1.0}}}
+    perception = {
+        "allocation_weights": {
+            "available": True, "weights": {"grid": 0.49, "ema_trend": 0.51},
+        }
+    }
+    reconcile_plan_with_live_weights(plan, ["grid", "ema_trend"], perception, [])
+    decision = {"allocation_plan": plan}
+    apply_coordination_to_decision(
+        host, decision, {"orchestration_view": _view()}, [])
+    coord = decision["coordination"]
+    assert coord["unallocated_strategies"] == []
+    assert coord["allocation_coverage"] == pytest.approx(1.0)
+    assert coord["plan_actual_weights"]["reconciled"] is True
+    assert coord["plan_actual_weights"]["cold_start_strategies"] == ["ema_trend"]
+    assert coord["plan_actual_weights"]["max_gap"] == pytest.approx(0.0, abs=1e-6)
+    assert coord["plan_actual_weights"]["plan_weights"]["ema_trend"] == pytest.approx(0.51)
+    assert coord["advisories"] == []
+
+
+def test_plan_actual_gap_advisory_is_explicit_waiver():
+    host = SimpleNamespace(_coordination_pending_stale_seconds=3600.0)
+    decision = {"allocation_plan": {
+        "strategy_allocations": {"grid": {"target_weight": 1.0}},
+        "plan_actual_max_gap": 0.5,
+        "plan_actual_weights": {"plan": {"grid": 1.0}, "actual": {"grid": 0.5}},
+    }}
+    apply_coordination_to_decision(
+        host, decision, {"orchestration_view": _view()}, [])
+    coord = decision["coordination"]
+    assert "plan_actual_weight_gap" in coord["advisories"]
+    meta = coord["advisory_plan"]["plan_actual_weight_gap"]
+    assert meta["status"] == "waived"
+    assert meta["actionable"] is False
+    assert meta["waiver_reason"] == "reconciled_in_plan"
+
+
+# ── 2. 低成交期代理反馈 ──────────────────────────────────────────
+
+def test_build_proxy_feedback_components_and_score():
+    perception = {
+        "capital_utilization": {
+            "available": True, "current_utilization": 0.0043,
+            "dynamic_target": 0.0107, "utilization_gap": 0.0064,
+        },
+        "allocation_weights": {
+            "available": True, "weights": {"grid": 0.5, "ema_trend": 0.5},
+        },
+    }
+    report = {"decision": {"allocation_plan": {"strategy_allocations": {
+        "grid": {"target_weight": 0.5}, "ema_trend": {"target_weight": 0.5},
+    }}}}
+    last_exec = {"action_results": [
+        {"type": "reallocate", "status": "deployed"},
+        {"type": "reallocate", "status": "notified"},
+        {"type": "alert_action", "status": "notified"},
+    ]}
+    proxy = build_proxy_feedback(
+        perception, report,
+        last_execution_result=last_exec,
+        prev_alert_types={"a", "b"}, cur_alert_types={"b"},
+        prev_projection_accuracy={
+            "sample_count": 10, "low_confidence": False, "median_bias_ratio": 1.1,
+        },
+        min_utilization_gap=0.05,
+    )
+    assert proxy["available"] is True
+    comp = proxy["components"]
+    assert comp["execution_success"] == pytest.approx(0.5)
+    assert comp["alert_resolution"] == pytest.approx(0.5)
+    assert comp["utilization_gap"] == pytest.approx(1.0)
+    assert comp["weight_tracking"] == pytest.approx(1.0)
+    assert comp["projection_accuracy"] == pytest.approx(0.9)
+    assert proxy["score"] == pytest.approx(0.74)
+
+
+def test_build_proxy_feedback_unavailable_when_no_signals():
+    proxy = build_proxy_feedback({}, {})
+    assert proxy["available"] is False
+    assert proxy["score"] is None
+    assert proxy["components"] == {}
+
+
+def test_reflect_uses_proxy_when_health_unmeasurable(tmp_path):
+    orch = QuantAGIOrchestrator(config={"agi_orchestrator": {
+        "state_path": str(tmp_path / "state.json"),
+        "min_health_sample": 10,
+    }})
+    perception = {
+        "equity": 100.0,
+        "contribution": {
+            "total_trades": 2, "overall_health_score": 0.0, "total_pnl": -0.1,
+            "strategies": {"grid": {"health_score": 0.0, "total_trades": 2, "health_grade": "N/A"}},
+        },
+        "capital_utilization": {"available": True, "utilization_gap": 0.004},
+        "allocation_weights": {"available": True, "weights": {"grid": 0.5}},
+        "proxy_feedback": {
+            "available": True, "score": 0.8,
+            "components": {"weight_tracking": 1.0}, "sample_count": 1,
+        },
+    }
+    report = {
+        "cycle": 5, "decision_id": "d1",
+        "actions": [{"type": "reallocate", "strategy": "grid", "action": "decrease"}],
+        "reflection": {},
+        "decision": {"allocation_plan": {"strategy_allocations": {
+            "grid": {"target_weight": 0.5},
+        }}},
+    }
+    orch._reflect(report, perception, [])
+    refl = report["reflection"]
+    assert refl["health_grade"] == "N/A"
+    assert refl["health_measurable"] is False
+    assert refl["score_source"] == "proxy"
+    assert refl["proxy_feedback"]["score"] == pytest.approx(0.8)
+    # 0.5 + (0.8-0.5)*0.6 = 0.68；风险偏好 = 0.5*0.5 + 0.5*(0.5+0.3*0.2) = 0.53
+    assert refl["decision_quality"] == pytest.approx(0.68)
+    assert refl["risk_appetite"] == pytest.approx(0.53)
+    pending, _ = orch._efficacy_state()
+    assert len(pending) == 1
+    assert pending[0]["metric"] == "proxy_feedback"
+    assert pending[0]["baseline"] == pytest.approx(0.8)
+
+
+def test_reflect_keeps_health_source_when_measurable(tmp_path):
+    orch = QuantAGIOrchestrator(config={"agi_orchestrator": {
+        "state_path": str(tmp_path / "state.json"),
+        "min_health_sample": 10,
+    }})
+    perception = {
+        "equity": 100.0,
+        "contribution": {
+            "total_trades": 20, "overall_health_score": 80.0, "total_pnl": 1.0,
+            "strategies": {},
+        },
+        "proxy_feedback": {"available": False, "score": None, "components": {}},
+    }
+    report = {
+        "cycle": 5, "decision_id": "d1", "actions": [], "reflection": {},
+        "decision": {"allocation_plan": None},
+    }
+    orch._reflect(report, perception, [])
+    refl = report["reflection"]
+    assert refl["health_measurable"] is True
+    assert refl["score_source"] == "health"
+    assert refl["decision_quality"] == pytest.approx(0.5)
+
+
+def test_perceive_attaches_proxy_feedback_and_allocation_weights():
+    orch = QuantAGIOrchestrator(config={"agi_orchestrator": {}})
+    orch.set_allocation_weights_provider(lambda: {
+        "weights": {"grid": 0.5, "ema_trend": 0.5}, "timestamp": "2026-12-27T14:30:00",
+    })
+    perception = asyncio.run(orch._perceive())
+    assert "proxy_feedback" in perception
+    assert "allocation_weights" in perception
+    json.dumps(perception, allow_nan=False)
+
+
+# ── 3. 顶层联动与统筹 advisory 闭环 ──────────────────────────────
+
+def test_advisory_rules_explicit_mapping_and_waiver():
+    assert ADVISORY_RULES["top_level_funding_rebalance"]["actionable"] is False
+    assert ADVISORY_RULES["top_level_funding_rebalance"]["waiver_reason"] == \
+        "no_top_level_rebalance_executor"
+    assert ADVISORY_RULES["top_level_funding_rebalance"]["dispatch"] == "observe_only"
+    stale = ADVISORY_RULES["pending_actions_stale"]
+    assert stale["actionable"] is True
+    assert stale["action_type"] == "pending_cleanup"
+    assert stale["handler"] == "restricted_channel.expire_stale_pending"
+    assert advisory_rule("unknown_x")["waiver_reason"] == "unknown_advisory"
+
+
+def test_diagnose_advisory_throttled_within_cooldown():
+    host = SimpleNamespace(
+        _coordination_linkage_alert_enabled=True,
+        _coordination_coverage_alert_enabled=True,
+        _coordination_pending_stale_seconds=3600.0,
+    )
+    view = _view(
+        top_level_linkage={
+            "available": True, "funding_rebalance_needed": True,
+            "optimization_pause_advised": True,
+        },
+    )
+    alerts1 = []
+    diagnose_coordination_gaps(host, {"orchestration_view": view}, alerts1)
+    by_type = {a["type"]: a for a in alerts1}
+    assert by_type["top_level_funding_rebalance"]["actionable"] is False
+    assert by_type["top_level_funding_rebalance"]["waiver_reason"] == \
+        "no_top_level_rebalance_executor"
+    assert by_type["top_level_optimization_pause"]["waiver_reason"] == "ops_review_required"
+    alerts2 = []
+    diagnose_coordination_gaps(host, {"orchestration_view": view}, alerts2)
+    assert alerts2 == []
+
+
+def test_diagnose_pending_stale_maps_to_cleanup_handler():
+    host = SimpleNamespace(
+        _coordination_linkage_alert_enabled=False,
+        _coordination_coverage_alert_enabled=False,
+        _coordination_pending_stale_seconds=60.0,
+    )
+    view = _view(
+        pending_stale_seconds=60.0,
+        pending_actions={
+            "available": True, "count": 2, "by_type": {"reallocate": 2},
+            "oldest_age_seconds": 120.0, "stale": True,
+        },
+    )
+    alerts = []
+    diagnose_coordination_gaps(host, {"orchestration_view": view}, alerts)
+    stale = [a for a in alerts if a["type"] == "pending_actions_stale"][0]
+    assert stale["actionable"] is True
+    assert stale["action_type"] == "pending_cleanup"
+    assert stale["handler"] == "restricted_channel.expire_stale_pending"
+
+
+def test_diagnose_enabled_unallocated_marks_observed_weights():
+    host = SimpleNamespace(
+        _coordination_linkage_alert_enabled=False,
+        _coordination_coverage_alert_enabled=True,
+        _coordination_pending_stale_seconds=3600.0,
+    )
+    view = _view(enabled_without_contribution=["ema_trend"])
+    perception = {
+        "orchestration_view": view,
+        "allocation_weights": {"available": True, "weights": {"ema_trend": 0.51}},
+    }
+    alerts = []
+    diagnose_coordination_gaps(host, perception, alerts)
+    alert = [a for a in alerts if a["type"] == "enabled_strategy_unallocated"][0]
+    assert alert["observed_weights"] == {"ema_trend": 0.51}
+    assert "已按实时权重" in alert["message"]
+    assert alert["actionable"] is False
+
+
+def test_apply_coordination_advisory_plan_statuses():
+    host = SimpleNamespace(_coordination_pending_stale_seconds=3600.0)
+    view = _view(
+        top_level_linkage={
+            "available": True, "funding_rebalance_needed": True,
+            "optimization_pause_advised": True,
+        },
+        pending_actions={
+            "available": True, "count": 2, "by_type": {"reallocate": 2},
+            "oldest_age_seconds": 7200.0, "stale": True,
+        },
+    )
+    decision = {"allocation_plan": {"strategy_allocations": {
+        "grid": {"target_weight": 0.5}, "ema_trend": {"target_weight": 0.5},
+    }}}
+    rationale = []
+    apply_coordination_to_decision(host, decision, {"orchestration_view": view}, rationale)
+    coord = decision["coordination"]
+    plan = coord["advisory_plan"]
+    assert plan["top_level_funding_rebalance"]["status"] == "waived"
+    assert plan["top_level_funding_rebalance"]["actionable"] is False
+    assert plan["top_level_optimization_pause"]["status"] == "waived"
+    assert plan["pending_actions_stale"]["status"] == "open"
+    assert plan["pending_actions_stale"]["action_type"] == "pending_cleanup"
+    joined = "\n".join(rationale)
+    assert "已显式豁免动作" in joined
+    assert "expire_stale_pending" in joined

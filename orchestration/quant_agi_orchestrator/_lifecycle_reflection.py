@@ -19,6 +19,7 @@ from risk.dynamic_allocator import MarketRegime
 from utils.atomic_writer import atomic_write_json
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
+from ._proxy_feedback import build_proxy_feedback
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -147,6 +148,19 @@ class LifecycleReflectionMixin:
 
     def _reflect(self, report: Dict[str, Any], perception: Dict[str, Any],
                  alerts: List[Dict[str, Any]]) -> None:
+        # r279: 低成交期代理反馈（感知阶段已挂载则复用，否则按上周期状态补算）
+        proxy = perception.get("proxy_feedback")
+        if not isinstance(proxy, dict):
+            proxy = build_proxy_feedback(
+                perception,
+                self._last_report if isinstance(getattr(self, "_last_report", None), dict) else {},
+                last_execution_result=getattr(self, "_last_execution_result", None),
+                prev_alert_types=getattr(self, "_prev_alert_types", None),
+                cur_alert_types=getattr(self, "_last_alert_types", None),
+                prev_util_gap=getattr(self, "_last_utilization_gap", None),
+                prev_projection_accuracy=getattr(self, "_last_projection_accuracy", None),
+            )
+        report["reflection"]["proxy_feedback"] = copy.deepcopy(proxy)
         # 动作效果闭环：记录评估摘要，并为本周期新动作登记效果基线
         report["efficacy"] = copy.deepcopy(perception.get("efficacy") or {})
         if report.get("actions"):
@@ -213,9 +227,29 @@ class LifecycleReflectionMixin:
 
         # 自适应风险偏好：记录本周期权益轨迹（供下一周期风险偏好计算）
         self._equity_window.append(safe_float(perception.get("equity"), 0.0))
-        report["reflection"]["risk_appetite"] = self._risk_appetite()
-        report["reflection"]["decision_quality"] = self._decision_quality_score(
-            (perception.get("market_regime") or {}).get("regime"))
+        health_measurable = total_trades >= self.min_health_sample
+        base_appetite = self._risk_appetite()
+        regime_for_quality = (perception.get("market_regime") or {}).get("regime")
+        base_quality = self._decision_quality_score(regime_for_quality)
+        proxy_score = proxy.get("score") if proxy.get("available") else None
+        score_source = "health" if health_measurable else "neutral"
+        if (not health_measurable) and proxy_score is not None:
+            # r279: 健康度不可测时由代理反馈温和驱动决策质量/风险偏好（有界，不激进）
+            proxy_quality = max(0.2, min(0.8, 0.5 + (safe_float(proxy_score, 0.5) - 0.5) * 0.6))
+            if abs(base_quality - 0.5) < 1e-9:
+                decision_quality = proxy_quality
+            else:
+                decision_quality = round(0.5 * base_quality + 0.5 * proxy_quality, 4)
+            proxy_appetite = max(0.4, min(0.6, 0.5 + (safe_float(proxy_score, 0.5) - 0.5) * 0.2))
+            risk_appetite = max(0.0, min(1.0, 0.5 * base_appetite + 0.5 * proxy_appetite))
+            score_source = "proxy"
+        else:
+            decision_quality = base_quality
+            risk_appetite = base_appetite
+        report["reflection"]["risk_appetite"] = risk_appetite
+        report["reflection"]["decision_quality"] = decision_quality
+        report["reflection"]["score_source"] = score_source
+        report["reflection"]["health_measurable"] = health_measurable
 
         # 开单时机校准：更新市场状态持续周期（供下一周期进攻的趋势确认判断）
         regime = (perception.get("market_regime") or {}).get("regime")
@@ -236,12 +270,26 @@ class LifecycleReflectionMixin:
             try:
                 accuracy = self._track_projection_accuracy(perception)
                 report["reflection"]["projection_accuracy"] = accuracy
+                self._last_projection_accuracy = accuracy
             except Exception as e:
                 logger.warning(f"[AGI-Reflect] projection accuracy failed: {e}")
         # 本周期推算结果保存为下一周期准确度追踪基线
         self._last_projection = report.get("projection") or None
         if self._pnl_projection_enabled:
             self._queue_projection_settlement(self._last_projection, cur_total_pnl)
+        # r279: 记录本周期告警类型与利用率 gap，供下一周期代理反馈计算消除/收敛率
+        self._prev_alert_types = set(getattr(self, "_last_alert_types", None) or set())
+        self._last_alert_types = {
+            str(a.get("type")) for a in (alerts or [])
+            if isinstance(a, dict) and a.get("type")
+        }
+        util = _coerce_dict(perception.get("capital_utilization"))
+        if util and util.get("available") is not False:
+            gap_raw = util.get("utilization_gap")
+            if gap_raw is None:
+                gap_raw = safe_float(util.get("current_utilization"), 0.0) - safe_float(
+                    util.get("dynamic_target"), 0.0)
+            self._last_utilization_gap = abs(safe_float(gap_raw, 0.0))
 
     # ─────────────────────────────────────────────────────────────
     # 持久化与 JSON 安全清洗

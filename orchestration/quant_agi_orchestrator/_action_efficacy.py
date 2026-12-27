@@ -89,6 +89,9 @@ class ActionEfficacyMixin:
             raw = contrib.get("overall_health_score")
         elif metric == "equity":
             raw = perception.get("equity")
+        elif metric == "proxy_feedback":
+            proxy = perception.get("proxy_feedback")
+            raw = proxy.get("score") if isinstance(proxy, dict) and proxy.get("available") else None
         else:
             raw = None
         try:
@@ -137,6 +140,15 @@ class ActionEfficacyMixin:
                 continue
             metric, strategy = self._efficacy_target_metric(action)
             baseline = self._efficacy_metric_value(perception, metric, strategy)
+            if baseline is None:
+                # r279: 健康度不可测时回退到低成交期代理反馈分数（proxy_feedback）
+                proxy = perception.get("proxy_feedback")
+                if isinstance(proxy, dict) and proxy.get("available") and proxy.get("score") is not None:
+                    try:
+                        baseline = float(proxy["score"])
+                        metric, strategy = "proxy_feedback", None
+                    except (TypeError, ValueError):
+                        baseline = None
             if baseline is None:
                 continue
             pending.append({

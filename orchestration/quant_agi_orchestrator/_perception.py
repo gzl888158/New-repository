@@ -20,6 +20,7 @@ from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
 from ._range_strategy import build_strategy_activity
 from ._coordination import build_orchestration_view
+from ._proxy_feedback import build_proxy_feedback
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -146,8 +147,9 @@ _PORTFOLIO_RISK_DIMENSIONS = {
 class PerceptionMixin:
     """Auto-decomposed mixin."""
 
-    def _apply_live_concentration(self, contrib: Dict[str, Any]) -> None:
-        """r278: 用实时部署权重覆盖贡献快照里的陈旧 HHI，并标注口径与时间。"""
+    def _apply_live_concentration(self, contrib: Dict[str, Any],
+                                  perception: Optional[Dict[str, Any]] = None) -> None:
+        """r278/r279: 用实时部署权重覆盖陈旧 HHI，并把实时权重写入 perception 供口径统一。"""
         if not isinstance(contrib, dict):
             return
         provider = getattr(self, "_allocation_weights_provider", None)
@@ -167,15 +169,50 @@ class PerceptionMixin:
             total = sum(vals)
             hhi = sum((v / total) ** 2 for v in vals)
             hhi = max(1.0 / len(vals), min(1.0, hhi))
-            contrib["concentration"] = round(hhi, 4)
-            contrib["concentration_source"] = "live_allocations"
-            contrib["concentration_timestamp"] = (
+            ts = (
                 (snap.get("timestamp") if isinstance(snap, dict) else None)
                 or datetime.now().isoformat()
             )
+            contrib["concentration"] = round(hhi, 4)
+            contrib["concentration_source"] = "live_allocations"
+            contrib["concentration_timestamp"] = ts
+            if isinstance(perception, dict):
+                perception["allocation_weights"] = {
+                    "available": True,
+                    "weights": {
+                        str(k): round(safe_float(v, 0.0), 6)
+                        for k, v in weights.items() if safe_float(v, 0.0) > 0
+                    },
+                    "timestamp": ts,
+                }
         except Exception as exc:
             logger.debug(f"[AGI-Perceive] live concentration failed: {exc}")
             contrib.setdefault("concentration_source", "contribution_snapshot")
+
+    def _attach_proxy_feedback(self, perception: Dict[str, Any]) -> None:
+        """r279: 感知阶段挂载低成交期代理反馈（基于上周期执行/告警/推算与本周实时权重）。"""
+        try:
+            last_report = self._last_report if isinstance(
+                getattr(self, "_last_report", None), dict) else {}
+            cfg = self.config.get("agi_orchestrator") if isinstance(
+                getattr(self, "config", None), dict) else {}
+            min_gap = safe_float(
+                ((cfg or {}).get("utilization_allocation") or {}).get("min_gap"), 0.05)
+            proxy = build_proxy_feedback(
+                perception, last_report,
+                last_execution_result=getattr(self, "_last_execution_result", None),
+                prev_alert_types=getattr(self, "_prev_alert_types", None),
+                cur_alert_types=getattr(self, "_last_alert_types", None),
+                prev_util_gap=getattr(self, "_last_utilization_gap", None),
+                prev_projection_accuracy=getattr(self, "_last_projection_accuracy", None),
+                min_utilization_gap=min_gap,
+            )
+            perception["proxy_feedback"] = proxy
+        except Exception as exc:
+            logger.debug(f"[AGI-Perceive] proxy feedback failed: {exc}")
+            perception["proxy_feedback"] = {
+                "available": False, "score": None, "components": {}, "sample_count": 0,
+            }
 
     async def _perceive(self) -> Dict[str, Any]:
         perception: Dict[str, Any] = {
@@ -191,6 +228,7 @@ class PerceptionMixin:
             "opening_readiness": {},
             "capital_reconciliation": {},
             "capital_utilization": {},
+            "allocation_weights": {"available": False, "weights": {}, "timestamp": None},
         }
 
         # 市场状态：优先 RegimeArbiter（融合主引擎+检测器），None 时回退 regime_engine
@@ -225,7 +263,7 @@ class PerceptionMixin:
                     perception["contribution"] = snapshot_to_dict(snapshot)
                     contrib = perception["contribution"]
                     # r278: 集中度改用实时部署权重计算，避免小时级快照陈旧（启动瞬间 HHI=100%）
-                    self._apply_live_concentration(contrib)
+                    self._apply_live_concentration(contrib, perception)
                     logger.info(
                         f"[AGI-Perceive] contribution total_pnl={contrib.get('total_pnl')}, "
                         f"strategies={len(contrib.get('strategies') or {})}"
@@ -347,6 +385,9 @@ class PerceptionMixin:
         except Exception as exc:
             logger.warning("[AGI-Perceive] orchestration view failed: {}", exc)
             perception["orchestration_view"] = {}
+
+        # 低成交期代理反馈（r279：健康度不可测时驱动反思/效果闭环）
+        self._attach_proxy_feedback(perception)
 
         return perception
 

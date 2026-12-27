@@ -4,6 +4,7 @@ AdaptiveSignalRelaxationMixin（从 risk/adaptive_controller.py 提取）
 """
 import math
 import os
+import time
 from datetime import datetime
 from typing import Any, Dict, List
 from loguru import logger
@@ -614,6 +615,94 @@ class AdaptiveSignalRelaxationMixin:
         if others_total > 0:
             for s in others:
                 weights[s] = weights[s] / others_total * max(0.0, 1.0 - pinned)
+
+    # ── r278: AGI 目标权重持久化（防 DynamicAllocator 同步回拉）──
+    def set_agi_allocation_target(self, strategy: str, target: float,
+                                  ttl_seconds: float = 1800.0) -> Dict[str, Any]:
+        """登记 AGI 调仓目标（带 TTL）；同步期间权重只能朝目标方向移动，不得回拉。"""
+        try:
+            tgt = max(0.0, min(1.0, float(target)))
+            ttl = max(0.0, float(ttl_seconds))
+            now_ts = time.time()
+            targets = getattr(self, "_agi_allocation_targets", None)
+            if not isinstance(targets, dict):
+                targets = self._agi_allocation_targets = {}
+            record = {
+                "target": tgt,
+                "set_ts": now_ts,
+                "expires_ts": now_ts + ttl if ttl > 0 else now_ts,
+                "source": "agi_reallocate",
+            }
+            if strategy:
+                targets[str(strategy)] = record
+            return {"strategy": str(strategy), **record}
+        except Exception as e:
+            logger.debug(f"Set AGI allocation target error: {e}")
+            return {"strategy": str(strategy), "target": None, "error": str(e)}
+
+    def get_agi_allocation_targets(self) -> Dict[str, Dict[str, Any]]:
+        """返回未过期的 AGI 目标权重覆盖（只读副本，顺带清理过期项）。"""
+        targets = getattr(self, "_agi_allocation_targets", None)
+        if not isinstance(targets, dict):
+            return {}
+        now_ts = time.time()
+        active: Dict[str, Dict[str, Any]] = {}
+        for s, rec in list(targets.items()):
+            if not isinstance(rec, dict) or now_ts >= float(rec.get("expires_ts", 0.0) or 0.0):
+                targets.pop(s, None)
+                continue
+            active[s] = dict(rec)
+        return active
+
+    def _apply_agi_allocation_ratchet(self, weights: Dict[str, float],
+                                      enabled_names: List[str]) -> bool:
+        """r278: 在 DynamicAllocator 同步结果上应用 AGI 目标棘轮。
+
+        对每个未过期 AGI 目标：若目标低于同步前权重，则同步不得把权重拉高；
+        若目标高于同步前权重，则同步不得把权重压低。被约束策略权重固定，
+        差额按比例重分配给其余启用策略，避免归一化再次冲掉约束。
+        """
+        overrides = self.get_agi_allocation_targets()
+        if not overrides:
+            return False
+        old = getattr(self, "_dynamic_allocations", {}) or {}
+        pinned: Dict[str, float] = {}
+        for s in enabled_names:
+            rec = overrides.get(s)
+            if not rec:
+                continue
+            target = float(rec.get("target", 0.0))
+            cur = float(old.get(s, weights.get(s, 0.0)))
+            w = float(weights.get(s, 0.0))
+            if target < cur - 1e-9:
+                bound = min(w, cur)
+            elif target > cur + 1e-9:
+                bound = max(w, cur)
+            else:
+                bound = w
+            if abs(bound - w) > 1e-9:
+                pinned[s] = max(0.0, min(1.0, bound))
+        if not pinned:
+            return False
+        free = [s for s in enabled_names if s not in pinned]
+        pinned_total = sum(pinned.values())
+        if pinned_total >= 1.0:
+            for s in pinned:
+                pinned[s] = pinned[s] / pinned_total
+            for s in free:
+                weights[s] = 0.0
+        elif free:
+            remain = max(0.0, 1.0 - pinned_total)
+            free_total = sum(float(weights.get(s, 0.0)) for s in free)
+            if free_total > 0:
+                for s in free:
+                    weights[s] = float(weights.get(s, 0.0)) / free_total * remain
+            else:
+                for s in free:
+                    weights[s] = remain / len(free)
+        for s, v in pinned.items():
+            weights[s] = v
+        return True
 
     def _reset_idle_cash_optimizations(self):
         """利用率达标后恢复默认参数"""

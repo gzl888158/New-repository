@@ -210,6 +210,7 @@ class QuantAGIOrchestrator(
         self._top_level_linkage_provider = None
         self._pending_actions_provider = None
         self._capital_utilization_provider = None
+        self._allocation_weights_provider = None
 
         self._init_runtime_state()
 
@@ -278,6 +279,10 @@ class QuantAGIOrchestrator(
     def set_capital_utilization_provider(self, provider) -> None:
         """Inject a read-only capital utilization snapshot provider (r276)."""
         self._capital_utilization_provider = provider
+
+    def set_allocation_weights_provider(self, provider) -> None:
+        """Inject a read-only live allocation weights provider (r278, live HHI)."""
+        self._allocation_weights_provider = provider
 
 
 

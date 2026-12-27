@@ -27,7 +27,7 @@ from loguru import logger
 
 from utils.action_ledger import commit, load_records
 from utils.atomic_writer import atomic_write_json
-from utils.helpers import safe_int
+from utils.helpers import safe_float, safe_int
 
 # 高风险动作：涉及资金/策略/仓位，绝不自动执行
 _HIGH_RISK_TYPES = {"reallocate", "allocation_auto_action", "allocation_recommendation"}
@@ -72,6 +72,7 @@ class RestrictedExecutionChannel:
         action_history_path: Optional[str] = None,
         max_actions_per_report: int = 100,
         always_require_confirmation: Optional[List[str]] = None,
+        pending_ttl_seconds: float = 86400.0,
     ):
         self._event_store = event_store
         self._alert_manager = alert_manager
@@ -87,6 +88,8 @@ class RestrictedExecutionChannel:
         self._strategy_resume_deployer = strategy_resume_deployer
         self._action_history_path = action_history_path or f"{pending_path}.history.json"
         self._max_actions_per_report = max(1, safe_int(max_actions_per_report, 100))
+        # r278: 待确认队列 TTL（秒），0=禁用；超期动作标记 expired 并落盘审计
+        self._pending_ttl_seconds = max(0.0, safe_float(pending_ttl_seconds, 86400.0))
         self._action_history: Dict[str, Dict[str, Any]] = {}
         self._action_history_ready = True
         self._load_action_history()
@@ -95,6 +98,7 @@ class RestrictedExecutionChannel:
         self._stats: Dict[str, int] = {
             "routed": 0, "queued": 0, "notified": 0, "rejected": 0,
             "confirmed": 0, "rejected_manual": 0, "deployed": 0, "skipped": 0,
+            "expired": 0,
         }
 
     async def route(self, report: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -106,6 +110,12 @@ class RestrictedExecutionChannel:
         """
         if not report or not isinstance(report, dict):
             return {"status": "no_report", "queued": 0, "notified": 0, "rejected": 0}
+
+        # r278: 每轮路由前清理超期 pending，避免僵尸待确认长期污染统筹/告警
+        try:
+            self.expire_stale_pending()
+        except Exception as e:
+            logger.debug(f"[RESTRICTED-EXEC] expire stale pending failed: {e}")
 
         if report.get("status") == "cooldown":
             return {
@@ -631,6 +641,60 @@ class RestrictedExecutionChannel:
         logger.error(f"[RESTRICTED-EXEC] save pending failed (fail-closed): {self._pending_path}")
         return False
 
+    def expire_stale_pending(self, now: Optional[datetime] = None) -> Dict[str, Any]:
+        """r278: 将超过 TTL 的 pending 动作标记 expired 并落盘，返回清理摘要。"""
+        ttl = float(getattr(self, "_pending_ttl_seconds", 0.0) or 0.0)
+        items = self._load_pending()
+        if ttl <= 0 or not items:
+            return {"expired": 0, "remaining_pending": len(self.list_pending("pending"))}
+        now_dt = now or datetime.now()
+        expired_ids: List[str] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("status") or "pending") != "pending":
+                continue
+            raw_ts = item.get("timestamp")
+            if not raw_ts:
+                continue
+            try:
+                dt = datetime.fromisoformat(str(raw_ts))
+                ref = datetime.now(dt.tzinfo) if dt.tzinfo is not None else now_dt
+                age = (ref - dt).total_seconds()
+            except (TypeError, ValueError):
+                continue
+            if age > ttl:
+                item["status"] = "expired"
+                item["expired_at"] = now_dt.isoformat()
+                item["expired_reason"] = f"ttl_exceeded:{int(ttl)}s"
+                expired_ids.append(str(item.get("trace_id") or ""))
+        if not expired_ids:
+            return {"expired": 0, "remaining_pending": len(self.list_pending("pending"))}
+        if not self._save_pending(items):
+            return {
+                "expired": 0,
+                "remaining_pending": len(self.list_pending("pending")),
+                "error": "save_failed",
+            }
+        self._stats["expired"] = self._stats.get("expired", 0) + len(expired_ids)
+        expired_set = set(expired_ids)
+        for item in items:
+            tid = str(item.get("trace_id") or "")
+            if item.get("status") == "expired" and tid in expired_set:
+                try:
+                    self._publish_event("AGI_ACTION_EXPIRED", item, tid, suffix="-expired")
+                except Exception:
+                    pass
+        logger.info(
+            f"[RESTRICTED-EXEC] expired {len(expired_ids)} stale pending action(s) "
+            f"by ttl={int(ttl)}s"
+        )
+        return {
+            "expired": len(expired_ids),
+            "expired_trace_ids": expired_ids,
+            "remaining_pending": len(self.list_pending("pending")),
+        }
+
     def _persist_pending(self, new_items: List[Dict[str, Any]], ts: datetime) -> bool:
         """追加待确认队列到 JSON 文件（有界 FIFO，最多保留 max_pending 条）。"""
         existing = self._load_pending()
@@ -781,6 +845,9 @@ class RestrictedExecutionChannel:
         count = 0
         for item in items:
             if not isinstance(item, dict):
+                continue
+            # r278: 仅统计仍处于 pending 的条目（confirmed/rejected/expired 不计入）
+            if str(item.get("status") or "pending") != "pending":
                 continue
             count += 1
             action_type = str(item.get("type") or "unknown")

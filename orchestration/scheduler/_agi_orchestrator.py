@@ -249,6 +249,31 @@ class AGIOrchestratorMixin:
                 logger.warning("[AGI-Capital] utilization allocation snapshot failed: {}", exc)
                 return snapshot
 
+        def _agi_allocation_weights_snapshot(self) -> Dict[str, Any]:
+            """r278: live deployable allocation weights for AGI live HHI."""
+            snapshot: Dict[str, Any] = {"weights": {}, "timestamp": None}
+            controller = getattr(self, "adaptive_controller", None)
+            getter = getattr(controller, "get_allocations", None)
+            if not callable(getter):
+                return snapshot
+            try:
+                weights = getter()
+                if not isinstance(weights, dict):
+                    return snapshot
+                cleaned = {}
+                for name, raw in weights.items():
+                    try:
+                        val = float(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if val == val and abs(val) != float("inf") and val > 0:
+                        cleaned[str(name)] = val
+                snapshot["weights"] = cleaned
+                snapshot["timestamp"] = datetime.now().isoformat()
+            except Exception as exc:
+                logger.debug("[AGI-Capital] allocation weights snapshot failed: {}", exc)
+            return snapshot
+
         def _capital_reconciliation_failed(self) -> bool:
             snapshot = self._agi_capital_reconciliation_snapshot()
             return snapshot.get("margin_reconciliation_ok") is False
@@ -380,12 +405,21 @@ class AGIOrchestratorMixin:
                     return {"deployed": False, "reason": f"not_in_pool:{strategy}"}
                 current = float(ac._dynamic_allocations.get(strategy, 0.0))
                 shift = target_f - current
+                agi_cfg = self.config.get("agi_orchestrator") if isinstance(getattr(self, "config", None), dict) else {}
+                try:
+                    override_ttl = float((agi_cfg or {}).get("allocation_target_ttl_seconds", 1800.0) or 1800.0)
+                except (TypeError, ValueError):
+                    override_ttl = 1800.0
                 if abs(shift) < 1e-6:
+                    setter = getattr(ac, "set_agi_allocation_target", None)
+                    if callable(setter):
+                        setter(strategy, target_f, override_ttl)
                     return {
                         "deployed": False,
                         "reason": "already_at_target",
                         "strategy": strategy,
                         "current": current,
+                        "override_refreshed": callable(setter),
                     }
                 if shift > 0 and self._capital_reconciliation_failed():
                     return {"deployed": False, "reason": "capital_reconciliation_failed"}
@@ -408,6 +442,15 @@ class AGIOrchestratorMixin:
                         "after": after,
                         "shift": shift,
                     }
+                # r278: 登记目标权重覆盖，DynamicAllocator 同步期间不得把权重回拉
+                setter = getattr(ac, "set_agi_allocation_target", None)
+                override_registered = False
+                if callable(setter):
+                    try:
+                        setter(strategy, target_f, override_ttl)
+                        override_registered = True
+                    except Exception as oe:
+                        logger.debug(f"[AGI] set allocation override failed: {oe}")
                 logger.info(
                     f"[AGI] reallocate deploy: {strategy} -> target {target_f:.4f} "
                     f"(shift {shift:+.4f}, applied {applied:+.4f}: {current:.4f}->{after:.4f})"
@@ -419,6 +462,8 @@ class AGIOrchestratorMixin:
                     "before": current,
                     "after": after,
                     "applied": applied,
+                    "override_registered": override_registered,
+                    "override_ttl_seconds": override_ttl,
                 }
             except Exception as e:
                 logger.warning(f"[AGI] reallocate deploy failed (fail-closed): {e}")

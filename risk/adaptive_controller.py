@@ -1713,8 +1713,10 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                     s: w / base_total for s, w in base_weights.items()
                 }
 
+            self._pin_graced_weights(new_weights, enabled_names)
+            # r278: AGI 目标权重棘轮——同步不得把 AGI 正在收敛的权重反向拉回
+            self._apply_agi_allocation_ratchet(new_weights, enabled_names)
             self._dynamic_allocations = new_weights
-            self._pin_graced_weights(self._dynamic_allocations, enabled_names)
 
             if old != self._dynamic_allocations:
                 logger.info(f"DynamicAllocator synced: {old} -> {self._dynamic_allocations}")

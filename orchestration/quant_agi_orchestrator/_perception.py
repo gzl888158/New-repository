@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 from loguru import logger
@@ -145,6 +146,37 @@ _PORTFOLIO_RISK_DIMENSIONS = {
 class PerceptionMixin:
     """Auto-decomposed mixin."""
 
+    def _apply_live_concentration(self, contrib: Dict[str, Any]) -> None:
+        """r278: 用实时部署权重覆盖贡献快照里的陈旧 HHI，并标注口径与时间。"""
+        if not isinstance(contrib, dict):
+            return
+        provider = getattr(self, "_allocation_weights_provider", None)
+        if not callable(provider):
+            contrib.setdefault("concentration_source", "contribution_snapshot")
+            return
+        try:
+            snap = provider()
+            weights = snap.get("weights") if isinstance(snap, dict) else snap
+            if not isinstance(weights, dict):
+                contrib.setdefault("concentration_source", "contribution_snapshot")
+                return
+            vals = [safe_float(w, 0.0) for w in weights.values() if safe_float(w, 0.0) > 0]
+            if not vals:
+                contrib.setdefault("concentration_source", "contribution_snapshot")
+                return
+            total = sum(vals)
+            hhi = sum((v / total) ** 2 for v in vals)
+            hhi = max(1.0 / len(vals), min(1.0, hhi))
+            contrib["concentration"] = round(hhi, 4)
+            contrib["concentration_source"] = "live_allocations"
+            contrib["concentration_timestamp"] = (
+                (snap.get("timestamp") if isinstance(snap, dict) else None)
+                or datetime.now().isoformat()
+            )
+        except Exception as exc:
+            logger.debug(f"[AGI-Perceive] live concentration failed: {exc}")
+            contrib.setdefault("concentration_source", "contribution_snapshot")
+
     async def _perceive(self) -> Dict[str, Any]:
         perception: Dict[str, Any] = {
             "market_regime": None,
@@ -192,6 +224,8 @@ class PerceptionMixin:
                     self._last_snapshot = snapshot  # 保留原始快照供决策复用（口径一致）
                     perception["contribution"] = snapshot_to_dict(snapshot)
                     contrib = perception["contribution"]
+                    # r278: 集中度改用实时部署权重计算，避免小时级快照陈旧（启动瞬间 HHI=100%）
+                    self._apply_live_concentration(contrib)
                     logger.info(
                         f"[AGI-Perceive] contribution total_pnl={contrib.get('total_pnl')}, "
                         f"strategies={len(contrib.get('strategies') or {})}"

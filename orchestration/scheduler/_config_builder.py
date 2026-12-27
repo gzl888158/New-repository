@@ -1528,6 +1528,9 @@ class ConfigBuilderMixin:
                 self.agi_orchestrator.set_capital_utilization_provider(
                     self._agi_capital_utilization_snapshot
                 )
+                self.agi_orchestrator.set_allocation_weights_provider(
+                    self._agi_allocation_weights_snapshot
+                )
                 self.restricted_execution_channel = RestrictedExecutionChannel(
                     event_store=getattr(self, "event_store", None),
                     alert_manager=getattr(self, "alert_manager", None),
@@ -1541,6 +1544,7 @@ class ConfigBuilderMixin:
                     strategy_pause_deployer=self._strategy_pause_deployer,
                     strategy_resume_deployer=self._strategy_resume_deployer,
                     always_require_confirmation=agi_cfg.get("always_require_confirmation", ["reallocate"]),
+                    pending_ttl_seconds=agi_cfg.get("pending_action_ttl_seconds", 86400),
                 )
                 self.agi_orchestrator.set_pending_actions_provider(
                     self._agi_pending_actions_snapshot

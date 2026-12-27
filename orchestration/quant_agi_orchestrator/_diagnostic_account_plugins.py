@@ -156,10 +156,17 @@ def diagnose_capital_utilization(host, perception, equity, equity_status, mode, 
         # 加深，亏损侧）区分：本守卫看利用率上升（杠杆侧），二者正交。
         if host._utilization_trend_enabled:
             host._utilization_history.append(utilization)
+            # r278: 去噪——必须达到绝对水平下限且每步增量≥min_step，避免 0.4% 噪声误报
+            trend_min_level = safe_float(
+                getattr(host, "_utilization_trend_min_utilization", 0.05), 0.05)
+            trend_min_step = safe_float(
+                getattr(host, "_utilization_trend_min_step", 0.005), 0.005)
             if (
                 len(host._utilization_history) == host._utilization_trend_window
+                and utilization >= trend_min_level
                 and all(
-                    host._utilization_history[i] > host._utilization_history[i - 1]
+                    host._utilization_history[i] - host._utilization_history[i - 1]
+                    >= trend_min_step - 1e-12
                     for i in range(1, len(host._utilization_history))
                 )
             ):
@@ -310,6 +317,8 @@ def diagnose_contribution_metrics(host, perception, contrib, alerts):
                 "level": "warning",
                 "type": "high_concentration",
                 "concentration": concentration,
+                "concentration_source": contrib.get("concentration_source") or "contribution_snapshot",
+                "concentration_timestamp": contrib.get("concentration_timestamp"),
                 "message": (
                     f"资金集中度过高 {concentration:.0%}（HHI > "
                     f"{host.concentration_high_threshold:.0%}），单一策略风险敞口过大"
@@ -850,13 +859,19 @@ def diagnose_spot_hold_guard(host, perception, equity, equity_status, mode, aler
         spot = perception.get("spot_holdings") or {}
         spot_count = safe_int(spot.get("count"), 0)
         if spot_count > host._spot_max_currencies:
+            # r278: 现货策略不在本轮可执行计划时降级为 info 观测告警，避免每周期无效通知
+            view = _coerce_dict(perception.get("orchestration_view"))
+            enabled = set(view.get("enabled_strategies") or [])
+            spot_actionable = bool(enabled & set(host._spot_strategies))
             alerts.append({
-                "level": "warning",
+                "level": "warning" if spot_actionable else "info",
                 "type": "spot_overweight",
                 "spot_count": spot_count,
+                "actionable": spot_actionable,
                 "message": (
                     f"现货持币种类 {spot_count} 超过上限 {host._spot_max_currencies}，"
-                    f"收敛现货敞口（现货不占用过多资金）"
+                    + ("收敛现货敞口（现货不占用过多资金）" if spot_actionable
+                       else "现货策略未纳入本轮可执行计划，仅观测（不生成动作）")
                 ),
             })
         # 现货策略累计盈亏达阈值 → 止盈落袋（稳步增长）

@@ -1479,12 +1479,17 @@ class UtilizationTrendGuardCfg(_GroupBase):
     utilization_trend_enabled: LenientBool = Field(False, alias="enabled")
     utilization_trend_window: LenientInt = Field(3, alias="window")
     utilization_trend_reduce_target: LenientFloat = Field(0.15, alias="reduce_target")
+    # r278: 去噪门槛——绝对水平下限与单步最小增量，避免 0.4% 微波动触发"杠杆放大"误报
+    utilization_trend_min_utilization: LenientFloat = Field(0.05, alias="min_utilization")
+    utilization_trend_min_step: LenientFloat = Field(0.005, alias="min_step")
 
     @model_validator(mode="after")
     def _apply_clamps(self) -> "UtilizationTrendGuardCfg":
         """钳制与兄弟默认值回退（按原始代码行号排序）。"""
         self.utilization_trend_window = max(2, min(20, self.utilization_trend_window))
         self.utilization_trend_reduce_target = max(0.0, min(1.0, self.utilization_trend_reduce_target))
+        self.utilization_trend_min_utilization = max(0.0, min(1.0, self.utilization_trend_min_utilization))
+        self.utilization_trend_min_step = max(0.0, min(1.0, self.utilization_trend_min_step))
         return self
 
 

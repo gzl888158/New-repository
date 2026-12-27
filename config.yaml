@@ -2712,6 +2712,8 @@ agi_orchestrator:
     max_target: 0.80
   state_path: data/agi_orchestrator_state.json
   always_require_confirmation: []
+  allocation_target_ttl_seconds: 1800
+  pending_action_ttl_seconds: 86400
   profit_take:
     enabled: true
     activation_pct: 0.03
@@ -3261,6 +3263,8 @@ agi_orchestrator:
     enabled: true
     window: 3
     reduce_target: 0.15
+    min_utilization: 0.05
+    min_step: 0.005
   portfolio_efficiency_guard:
     enabled: true
     reduce_target: 0.15

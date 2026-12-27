@@ -214,6 +214,41 @@ class AGIOrchestratorMixin:
                 logger.warning("[AGI-Capital] utilization snapshot failed: {}", exc)
             return snapshot
 
+        def _agi_capital_utilization_snapshot(self) -> Dict[str, Any]:
+            """r276: read-only capital utilization snapshot handed to AGI allocation."""
+            snapshot: Dict[str, Any] = {"available": False}
+            controller = getattr(self, "adaptive_controller", None)
+            getter = getattr(controller, "get_capital_utilization", None)
+            if not callable(getter):
+                return snapshot
+            try:
+                data = getter()
+                if not isinstance(data, dict) or not data:
+                    return snapshot
+                snap = dict(data)
+
+                def _num(v, default=0.0):
+                    try:
+                        f = float(v)
+                        return f if f == f and abs(f) != float("inf") else default
+                    except (TypeError, ValueError):
+                        return default
+
+                cur = _num(snap.get("utilization_rate", snap.get("current_utilization")), 0.0)
+                tgt = _num(snap.get("target_utilization", snap.get("dynamic_target")), 0.0)
+                status = str(snap.get("status") or "unknown")
+                snap["available"] = (
+                    status not in ("unavailable", "unknown", "warming_up", "")
+                    and tgt > 0
+                )
+                snap["current_utilization"] = cur
+                snap["dynamic_target"] = tgt
+                snap["utilization_gap"] = round(tgt - cur, 4)
+                return snap
+            except Exception as exc:
+                logger.warning("[AGI-Capital] utilization allocation snapshot failed: {}", exc)
+                return snapshot
+
         def _capital_reconciliation_failed(self) -> bool:
             snapshot = self._agi_capital_reconciliation_snapshot()
             return snapshot.get("margin_reconciliation_ok") is False

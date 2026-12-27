@@ -2700,6 +2700,16 @@ agi_orchestrator:
   cooldown_seconds: 300
   loop_interval_seconds: 300
   utilization_low_threshold: 0.1
+  # r276：资金利用率交给 AGI——利用率引擎只感知，AGI 按缺口/容量/策略目标产出有界 reallocate
+  utilization_allocation:
+    enabled: true
+    min_gap: 0.05
+    high_gap: 0.05
+    alpha: 0.5
+    max_step: 0.10
+    max_actions: 2
+    min_target: 0.05
+    max_target: 0.80
   state_path: data/agi_orchestrator_state.json
   always_require_confirmation: []
   profit_take:

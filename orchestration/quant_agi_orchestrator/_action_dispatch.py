@@ -193,6 +193,9 @@ class ActionDispatchMixin:
         # 资金利用率趋势外推：杠杆/敞口持续放大 → 提前收敛（与阈值型 utilization_guard 对称）
         actions.extend(self._utilization_trend_actions(decision, alerts))
 
+        # r276: AGI 接管利用率分配——按利用率缺口/容量/策略目标产出有界 reallocate
+        actions.extend(self._utilization_allocation_actions(decision, alerts))
+
         # 利润回吐保护：浮盈从峰值回吐超阈值 → 减仓锁利（收益侧闭环）
         actions.extend(self._give_back_actions(alerts))
 

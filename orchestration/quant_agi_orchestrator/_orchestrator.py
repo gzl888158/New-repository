@@ -143,6 +143,7 @@ from ._action_dispatch import ActionDispatchMixin
 from ._guard_actions import GuardActionsMixin
 from ._pnl_attribution import PnLAttributionMixin
 from ._offensive_allocation import OffensiveAllocationMixin
+from ._utilization_allocation import UtilizationAllocationMixin
 from ._lifecycle_reflection import LifecycleReflectionMixin
 from ._action_efficacy import ActionEfficacyMixin
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
@@ -158,6 +159,7 @@ class QuantAGIOrchestrator(
     GuardActionsMixin,
     PnLAttributionMixin,
     OffensiveAllocationMixin,
+    UtilizationAllocationMixin,
     LifecycleReflectionMixin,
     ActionEfficacyMixin,
 ):
@@ -207,6 +209,7 @@ class QuantAGIOrchestrator(
         self._strategy_health_provider = None
         self._top_level_linkage_provider = None
         self._pending_actions_provider = None
+        self._capital_utilization_provider = None
 
         self._init_runtime_state()
 
@@ -271,6 +274,10 @@ class QuantAGIOrchestrator(
     def set_pending_actions_provider(self, provider) -> None:
         """Inject a read-only pending-action queue summary provider (r263)."""
         self._pending_actions_provider = provider
+
+    def set_capital_utilization_provider(self, provider) -> None:
+        """Inject a read-only capital utilization snapshot provider (r276)."""
+        self._capital_utilization_provider = provider
 
 
 

@@ -360,6 +360,18 @@ class AdaptiveCapitalUtilizationMixin:
             split.framework_external_margin,
         )
 
+    def _agi_owns_capital_utilization(self) -> bool:
+        """r276: when AGI utilization allocation is enabled, AGI owns allocation_shift."""
+        try:
+            cfg = getattr(self, "config", {}) or {}
+            agi_cfg = cfg.get("agi_orchestrator", {}) or {}
+            if not isinstance(agi_cfg, dict) or not agi_cfg.get("enabled", False):
+                return False
+            util_cfg = agi_cfg.get("utilization_allocation", {}) or {}
+            return isinstance(util_cfg, dict) and bool(util_cfg.get("enabled", False))
+        except Exception:
+            return False
+
     def _run_utilization_engine_analysis(
         self, total_equity, used_margin, available, strategy_usage,
         strategy_used_margin, margin_reconciliation_delta,
@@ -422,7 +434,9 @@ class AdaptiveCapitalUtilizationMixin:
         self._capital_utilization["position_boost"] = self._idle_cash_position_boost
 
         # 接通 allocation_shift → 动态分配（r273：利用率循环受 min_interval_sec 节流）
-        self._apply_allocation_shift(report.allocation_shift, force=False)
+        # r276：AGI 接管利用率分配时，由 AGI 感知→决策→reallocate 动作闭环执行，本循环不再直改权重
+        if not self._agi_owns_capital_utilization():
+            self._apply_allocation_shift(report.allocation_shift, force=False)
 
         cap_text = (
             f"{report.capacity_target:.0%}" if report.capacity_target is not None else "n/a"

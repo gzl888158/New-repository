@@ -208,6 +208,7 @@ class DecisionCoreMixin:
             "strategy_names": list(strategies),
             "strategy_metrics": {},
             "rationale": [],
+            "capital_utilization": copy.deepcopy(perception.get("capital_utilization") or {}),
         }
         rationale: List[str] = decision["rationale"]
 

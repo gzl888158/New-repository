@@ -1525,6 +1525,9 @@ class ConfigBuilderMixin:
                 self.agi_orchestrator.set_capital_reconciliation_provider(
                     self._agi_capital_reconciliation_snapshot
                 )
+                self.agi_orchestrator.set_capital_utilization_provider(
+                    self._agi_capital_utilization_snapshot
+                )
                 self.restricted_execution_channel = RestrictedExecutionChannel(
                     event_store=getattr(self, "event_store", None),
                     alert_manager=getattr(self, "alert_manager", None),

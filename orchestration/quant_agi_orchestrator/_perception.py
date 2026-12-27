@@ -158,6 +158,7 @@ class PerceptionMixin:
             "correlation": {},
             "opening_readiness": {},
             "capital_reconciliation": {},
+            "capital_utilization": {},
         }
 
         # 市场状态：优先 RegimeArbiter（融合主引擎+检测器），None 时回退 regime_engine
@@ -242,6 +243,18 @@ class PerceptionMixin:
                     logger.warning("[AGI-Perceive] capital reconciliation provider returned invalid data")
             except Exception as exc:
                 logger.warning("[AGI-Perceive] capital reconciliation perception failed: {}", exc)
+
+        # r276: 资金利用率快照（AGI 接管利用率分配：目标/缺口/容量/策略目标）
+        util_provider = getattr(self, "_capital_utilization_provider", None)
+        if callable(util_provider):
+            try:
+                util_snap = util_provider()
+                perception["capital_utilization"] = (
+                    copy.deepcopy(util_snap) if isinstance(util_snap, dict) else {"available": False}
+                )
+            except Exception as exc:
+                logger.warning("[AGI-Perceive] capital utilization perception failed: {}", exc)
+                perception["capital_utilization"] = {"available": False}
 
         # 冻结策略观察期/缩量试探状态（AGI 能力：感知自动解冻状态机）
         perception["freeze_state"] = self._perceive_freeze_state()

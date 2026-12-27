@@ -454,13 +454,14 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                     logger.info(
                         f"[AllocationPersist] ignore expired state (age={age:.0f}s > ttl={ttl:.0f}s)")
                     return False
-            enabled_names = [
-                s for s in self._dynamic_allocations if self._is_strategy_enabled(s)
-            ] or list(self._base_allocations)
+            # r284 修正：以 _base_allocations（已由 StrategyManager 过滤）为准，
+            # 不再用 _is_strategy_enabled 过滤——auto 模式策略（如 grid）启动早期
+            # intelligent_agent 尚未注入会被误判为未启用而丢弃权重
+            enabled_names = list(self._base_allocations.keys())
             if not enabled_names:
                 return False
             if any(name not in weights for name in enabled_names):
-                logger.info("[AllocationPersist] ignore state: enabled strategy set changed")
+                logger.debug("[AllocationPersist] ignore state: strategy set mismatch")
                 return False
             loaded: Dict[str, float] = {}
             for name in enabled_names:
@@ -515,7 +516,7 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
             return
         try:
             enabled_names = [
-                s for s in self._dynamic_allocations if self._is_strategy_enabled(s)
+                s for s in self._base_allocations if s in self._dynamic_allocations
             ]
             weights: Dict[str, float] = {}
             for name in enabled_names:

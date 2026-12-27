@@ -77,6 +77,18 @@ def test_strategy_set_mismatch_ignored(tmp_path):
     assert fresh._dynamic_allocations == {"grid": 0.5, "ema_trend": 0.5}
 
 
+def test_auto_mode_strategy_restored_even_if_runtime_disabled(tmp_path):
+    ctrl = _ctrl(tmp_path)
+    ctrl._dynamic_allocations = {"grid": 0.1056, "ema_trend": 0.8944}
+    ctrl._persist_dynamic_allocations()
+    fresh = _ctrl(tmp_path)
+    # 模拟 grid enabled="auto" 且 intelligent_agent 尚未注入 → _is_strategy_enabled 为 False
+    fresh._is_strategy_enabled = lambda s: s == "ema_trend"
+    assert fresh._load_dynamic_allocations_state() is True
+    assert fresh._dynamic_allocations["grid"] == pytest.approx(0.1056)
+    assert fresh._dynamic_allocations["ema_trend"] == pytest.approx(0.8944)
+
+
 def test_expired_agi_target_not_restored(tmp_path):
     ctrl = _ctrl(tmp_path)
     ctrl._dynamic_allocations = {"grid": 0.1056, "ema_trend": 0.8944}

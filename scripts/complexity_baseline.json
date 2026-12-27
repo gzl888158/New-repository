@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "generated_at": "2026-12-27T20:29:26",
+  "generated_at": "2026-12-27T20:31:52",
   "func_soft_limit": 150,
   "file_count": 621,
-  "total_loc": 284966,
+  "total_loc": 284967,
   "files": {
     "analysis/__init__.py": 58,
     "analysis/_optimizer_ledger_bridge.py": 117,
@@ -461,7 +461,7 @@
     "risk/_adaptive_signal_relaxation.py": 728,
     "risk/_adaptive_sizing.py": 328,
     "risk/_adaptive_tuning_closed_loop.py": 509,
-    "risk/adaptive_controller.py": 1898,
+    "risk/adaptive_controller.py": 1899,
     "risk/allocation_agent.py": 590,
     "risk/black_swan_protection.py": 493,
     "risk/blacklist_policy.py": 55,

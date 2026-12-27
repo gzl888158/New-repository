@@ -276,9 +276,34 @@ class AGIOrchestratorMixin:
                 except (TypeError, ValueError):
                     shift = 0.05
                 shift = max(0.01, min(0.15, shift))
+                before = float(ac._dynamic_allocations.get(strategy, 0.0))
                 ac._apply_allocation_shift({strategy: shift})
-                logger.info(f"[AGI] idle cash deploy: boost {strategy} +{shift:.2f}")
-                return {"deployed": True, "strategy": strategy, "shift": shift}
+                after = float(ac._dynamic_allocations.get(strategy, before))
+                # r277: 以真实权重变化作为 deployed 判据，被宽限/钉回/死区吞掉时不虚报成功
+                if after <= before + 1e-6:
+                    logger.warning(
+                        f"[AGI] idle cash deploy no effect: {strategy} "
+                        f"before={before:.4f} after={after:.4f} shift={shift:+.4f}"
+                    )
+                    return {
+                        "deployed": False,
+                        "reason": "allocation_shift_no_effect",
+                        "strategy": strategy,
+                        "before": before,
+                        "after": after,
+                        "shift": shift,
+                    }
+                logger.info(
+                    f"[AGI] idle cash deploy: boost {strategy} +{shift:.2f} "
+                    f"({before:.4f}->{after:.4f})"
+                )
+                return {
+                    "deployed": True,
+                    "strategy": strategy,
+                    "shift": shift,
+                    "before": before,
+                    "after": after,
+                }
             except Exception as e:
                 logger.warning(f"[AGI] idle cash deploy failed (fail-closed): {e}")
                 return {"deployed": False, "reason": str(e)[:200]}
@@ -355,12 +380,46 @@ class AGIOrchestratorMixin:
                     return {"deployed": False, "reason": f"not_in_pool:{strategy}"}
                 current = float(ac._dynamic_allocations.get(strategy, 0.0))
                 shift = target_f - current
+                if abs(shift) < 1e-6:
+                    return {
+                        "deployed": False,
+                        "reason": "already_at_target",
+                        "strategy": strategy,
+                        "current": current,
+                    }
                 if shift > 0 and self._capital_reconciliation_failed():
                     return {"deployed": False, "reason": "capital_reconciliation_failed"}
                 ac._apply_allocation_shift({strategy: shift})
-                logger.info( f"[AGI] reallocate deploy: {strategy} -> target {target_f:.4f} " f"(shift {shift:+.4f})"
+                after = float(ac._dynamic_allocations.get(strategy, current))
+                applied = after - current
+                # r277: 只有真实权重按期望方向变化才算 deployed；被宽限吞掉或被钉回
+                # 反向移动时降级为 notified 并记录原因，供审计/效果闭环消费
+                if abs(applied) < 1e-6 or applied * shift < 0:
+                    logger.warning(
+                        f"[AGI] reallocate no effect: {strategy} -> target {target_f:.4f} "
+                        f"(shift {shift:+.4f}, before {current:.4f}, after {after:.4f})"
+                    )
+                    return {
+                        "deployed": False,
+                        "reason": "allocation_shift_no_effect",
+                        "strategy": strategy,
+                        "target_allocation": target_f,
+                        "before": current,
+                        "after": after,
+                        "shift": shift,
+                    }
+                logger.info(
+                    f"[AGI] reallocate deploy: {strategy} -> target {target_f:.4f} "
+                    f"(shift {shift:+.4f}, applied {applied:+.4f}: {current:.4f}->{after:.4f})"
                 )
-                return {"deployed": True, "strategy": strategy, "target_allocation": target_f}
+                return {
+                    "deployed": True,
+                    "strategy": strategy,
+                    "target_allocation": target_f,
+                    "before": current,
+                    "after": after,
+                    "applied": applied,
+                }
             except Exception as e:
                 logger.warning(f"[AGI] reallocate deploy failed (fail-closed): {e}")
                 return {"deployed": False, "reason": str(e)[:200]}

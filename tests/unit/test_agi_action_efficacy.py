@@ -73,20 +73,21 @@ def test_register_and_defer_evaluation(tmp_path):
         {"type": "reallocate", "strategy": "grid", "action": "increase"},
         {"type": "alert_action", "detail": "risk guard"},
     ]
+    # r277: 纯通知 alert_action 不入效果样本，仅登记可执行动作
     registered = orch._efficacy_register(actions, _perception(0.5, 0.4), cycle=1, decision_id="d1")
-    assert registered == 2
+    assert registered == 1
 
     # 窗口未到：不评估
     summary = orch._efficacy_evaluate(_perception(0.6, 0.5), cycle=2)
     assert summary["evaluated_this_cycle"] == 0
     assert summary["samples"] == 0
-    assert summary["pending"] == 2
+    assert summary["pending"] == 1
 
-    # 到期：两项均改善
+    # 到期：可测样本改善（grid 0.4→0.5）
     summary = orch._efficacy_evaluate(_perception(0.6, 0.5), cycle=3)
-    assert summary["evaluated_this_cycle"] == 2
-    assert summary["samples"] == 2
-    assert summary["improved"] == 2
+    assert summary["evaluated_this_cycle"] == 1
+    assert summary["samples"] == 1
+    assert summary["improved"] == 1
     assert summary["improvement_rate"] == 1.0
     assert summary["pending"] == 0
 
@@ -95,9 +96,9 @@ def test_low_efficacy_alert(tmp_path):
     orch = _make_orch(tmp_path)
     for cycle in (1, 3, 5):
         orch._efficacy_register(
-            [{"type": "alert_action"}], _perception(0.5), cycle=cycle
+            [{"type": "reallocate", "strategy": "grid"}], _perception(0.5, 0.5), cycle=cycle
         )
-        orch._efficacy_evaluate(_perception(0.4), cycle=cycle + 2)
+        orch._efficacy_evaluate(_perception(0.4, 0.4), cycle=cycle + 2)
     summary = orch._efficacy_summary()
     assert summary["samples"] == 3
     assert summary["deteriorated"] == 3
@@ -109,15 +110,15 @@ def test_efficacy_queue_survives_restart(tmp_path):
     """pending/history 必须随学习状态落盘并在重启后恢复，否则重启会清空评估窗口。"""
     state_path = tmp_path / "state.json"
     o1 = _make_orch(tmp_path)
-    o1._efficacy_register([{"type": "alert_action"}], _perception(0.5), 1, "d1")
+    o1._efficacy_register([{"type": "reallocate", "strategy": "grid"}], _perception(0.5, 0.4), 1, "d1")
     payload = o1._serialize_learning_state()
     assert len(payload["efficacy_pending"]) == 1
     state_path.write_text(json.dumps({"learning_state": payload}), encoding="utf-8")
 
     o2 = _make_orch(tmp_path)
     pending, _ = o2._efficacy_state()
-    assert len(pending) == 1 and pending[0]["metric"] == "portfolio_health"
-    summary = o2._efficacy_evaluate(_perception(0.6), cycle=3)
+    assert len(pending) == 1 and pending[0]["metric"] == "strategy_health"
+    summary = o2._efficacy_evaluate(_perception(0.6, 0.5), cycle=3)
     assert summary["samples"] == 1 and summary["improved"] == 1
 
     # 评估历史同样跨重启续用
@@ -130,13 +131,17 @@ def test_efficacy_queue_survives_restart(tmp_path):
 
 def test_disabled_short_circuits(tmp_path):
     orch = _make_orch(tmp_path, enabled=False)
-    assert orch._efficacy_register([{"type": "alert_action"}], _perception(0.5), cycle=1) == 0
+    assert orch._efficacy_register(
+        [{"type": "reallocate", "strategy": "grid"}], _perception(0.5, 0.4), cycle=1
+    ) == 0
     assert orch._efficacy_evaluate(_perception(0.5), cycle=9) == {}
 
 
 def test_missing_metric_skips_registration(tmp_path):
     orch = _make_orch(tmp_path)
-    assert orch._efficacy_register([{"type": "alert_action"}], {}, cycle=1) == 0
+    assert orch._efficacy_register(
+        [{"type": "reallocate", "strategy": "grid"}], {}, cycle=1
+    ) == 0
 
 
 def test_diagnosis_emits_action_inefficacy_alert(tmp_path, monkeypatch):

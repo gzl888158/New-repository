@@ -11,6 +11,12 @@
 指标优先级：策略级动作 → strategy_health；组合级动作 → portfolio_health。
 状态保存在内存并随 report 落盘（v1 不跨重启恢复 pending 队列）。
 
+r277 去毒：
+- 纯通知动作（alert_action / allocation_recommendation）不登记样本——它们不改变系统状态；
+- 健康度样本不足（health_grade=N/A 或成交数 < min_health_sample）视为「不可测」，
+  不再把 0→0 记成 unchanged 污染起效率；
+- 汇总仅统计可测样本；历史落盘里的通知类样本与健康度 0→0 零信号样本不计入分母。
+
 配置（agi_orchestrator.action_efficacy）：
   enabled: true
   eval_window_cycles: 3
@@ -30,6 +36,7 @@ _DEFAULT_TOLERANCE = 0.05
 _DEFAULT_MIN_SAMPLES = 4
 _DEFAULT_LOW_EFFICACY = 0.3
 _STRATEGY_ACTIONS = {"reallocate", "strategy_pause", "param_adjust"}
+_NOTIFICATION_ACTIONS = frozenset({"alert_action", "allocation_recommendation"})
 
 
 class ActionEfficacyMixin:
@@ -52,14 +59,33 @@ class ActionEfficacyMixin:
 
     # ── 指标抽取与判定 ──────────────────────────────────────
 
+    def _efficacy_min_health_trades(self) -> int:
+        try:
+            return max(0, int(getattr(self, "min_health_sample", 5) or 0))
+        except (TypeError, ValueError):
+            return 5
+
     def _efficacy_metric_value(
         self, perception: Dict[str, Any], metric: str, strategy: Optional[str] = None
     ) -> Optional[float]:
         contrib = perception.get("contribution") or {}
+        min_trades = self._efficacy_min_health_trades()
         if metric == "strategy_health":
             item = (contrib.get("strategies") or {}).get(strategy) or {}
+            if not isinstance(item, dict):
+                return None
+            if str(item.get("health_grade") or "").strip().upper() == "N/A":
+                return None
+            trades = item.get("total_trades")
+            if trades is not None and min_trades > 0 and safe_float(trades, 0.0) < min_trades:
+                return None
             raw = item.get("health_score")
         elif metric == "portfolio_health":
+            if str(contrib.get("overall_health_grade") or "").strip().upper() == "N/A":
+                return None
+            trades = contrib.get("total_trades")
+            if trades is not None and min_trades > 0 and safe_float(trades, 0.0) < min_trades:
+                return None
             raw = contrib.get("overall_health_score")
         elif metric == "equity":
             raw = perception.get("equity")
@@ -107,6 +133,8 @@ class ActionEfficacyMixin:
         for action in actions or []:
             if not isinstance(action, dict):
                 continue
+            if str(action.get("type") or "") in _NOTIFICATION_ACTIONS:
+                continue
             metric, strategy = self._efficacy_target_metric(action)
             baseline = self._efficacy_metric_value(perception, metric, strategy)
             if baseline is None:
@@ -133,6 +161,7 @@ class ActionEfficacyMixin:
         tolerance = tolerance if tolerance >= 0 else _DEFAULT_TOLERANCE
         remaining: deque = deque(maxlen=pending.maxlen or 300)
         evaluated = 0
+        unmeasurable = 0
         for item in pending:
             if int(cycle) < int(item["due_cycle"]):
                 remaining.append(item)
@@ -141,7 +170,17 @@ class ActionEfficacyMixin:
                 perception, item["metric"], item.get("strategy")
             )
             if current is None:
-                remaining.append(item)
+                # r277: 到期但健康度不可测（样本不足/N/A）→ 记 unmeasurable 出队，
+                # 不再把 0→0 记成 unchanged 或长期占住 pending
+                history.append({
+                    **item,
+                    "current": None,
+                    "observed_delta": None,
+                    "verdict": "unmeasurable",
+                    "measurable": False,
+                    "evaluated_cycle": int(cycle),
+                })
+                unmeasurable += 1
                 continue
             verdict = self._efficacy_classify(float(item["baseline"]), current, tolerance)
             history.append({
@@ -149,18 +188,43 @@ class ActionEfficacyMixin:
                 "current": current,
                 "observed_delta": round(current - float(item["baseline"]), 6),
                 "verdict": verdict,
+                "measurable": True,
                 "evaluated_cycle": int(cycle),
             })
             evaluated += 1
         self._efficacy_pending = remaining
         summary = self._efficacy_summary()
         summary["evaluated_this_cycle"] = evaluated
+        summary["unmeasurable_this_cycle"] = unmeasurable
         return summary
+
+    @staticmethod
+    def _efficacy_sample_measurable(item: Dict[str, Any]) -> bool:
+        """样本是否具备因果可测性（r277）：排除通知类、不可测与零信号健康度样本。"""
+        if not isinstance(item, dict):
+            return False
+        if item.get("verdict") == "unmeasurable" or item.get("measurable") is False:
+            return False
+        if str(item.get("action_type") or "") in _NOTIFICATION_ACTIONS:
+            return False
+        metric = str(item.get("metric") or "")
+        if metric in ("strategy_health", "portfolio_health"):
+            try:
+                base = float(item.get("baseline") or 0.0)
+                cur = float(item.get("current") or 0.0)
+            except (TypeError, ValueError):
+                return False
+            # 兼容历史落盘（无 measurable 标记）：health 0→0 是样本不足/无健康度
+            # 造成的零信号，不计入分母；r277 新评估的样本带 measurable=True 正常计数
+            if base == 0.0 and cur == 0.0 and item.get("measurable") is not True:
+                return False
+        return True
 
     def _efficacy_summary(self) -> Dict[str, Any]:
         pending, history = self._efficacy_state()
         cfg = self._efficacy_cfg()
-        items = list(history)
+        raw_items = list(history)
+        items = [item for item in raw_items if self._efficacy_sample_measurable(item)]
         by_type: Dict[str, Dict[str, Any]] = {}
         for item in items:
             bucket = by_type.setdefault(
@@ -178,6 +242,8 @@ class ActionEfficacyMixin:
         deteriorated = sum(1 for item in items if item["verdict"] == "deteriorated")
         summary: Dict[str, Any] = {
             "samples": total,
+            "raw_samples": len(raw_items),
+            "unmeasurable": len(raw_items) - total,
             "improved": improved,
             "unchanged": total - improved - deteriorated,
             "deteriorated": deteriorated,
@@ -200,7 +266,7 @@ class ActionEfficacyMixin:
         return summary
 
     def _efficacy_growth_suppressed(self) -> bool:
-        """起效率过低（告警激活且样本≥50）时暂停进攻型动作（如杠杆恢复）。"""
+        """起效率过低（告警激活且可测样本≥50）时暂停进攻型动作（如杠杆恢复）。"""
         try:
             summary = self._efficacy_summary()
         except Exception:

@@ -533,6 +533,17 @@ class AdaptiveSignalRelaxationMixin:
                 )
                 return
 
+            # r277: 宽限期只授予「真正新启用」的策略，不再把进程启动后的首次偏移当成新策略。
+            # 旧逻辑在 _allocation_grace_until 为空时给首个被调仓的存量策略授宽限：首次减配
+            # 被吞掉，随后 _pin_graced_weights 又把权重钉回 base（实测 12-27 重启后 AGI
+            # reallocate grid decrease 0.4712→0.7368，方向相反且 900s 内无法再减）。
+            known_enabled = getattr(self, "_allocation_known_enabled", None)
+            if known_enabled is None:
+                known_enabled = self._allocation_known_enabled = set(enabled_names)
+            for known_name in list(known_enabled):
+                if known_name not in enabled_names:
+                    known_enabled.discard(known_name)
+
             for sname, shift in shifts.items():
                 # 过滤空字符串和无效策略名
                 if not sname or not sname.strip():
@@ -547,11 +558,13 @@ class AdaptiveSignalRelaxationMixin:
                 if abs(raw_shift) < min_delta:
                     continue
                 clamped = max(-max_shift, min(max_shift, raw_shift))
-                # 新建仓宽限期：分配刚恢复（首次参与分配）的策略不接受负向偏移，
+                # 新建仓宽限期：分配刚恢复（新启用）的策略不接受负向偏移，
                 # 否则会形成「未成交→利用率0→扣权重→更难成交」的自强化循环
-                if sname not in grace_until:
-                    grace_until[sname] = now_ts + grace_sec
-                if clamped < 0 and now_ts < grace_until[sname]:
+                if sname not in known_enabled:
+                    known_enabled.add(sname)
+                    if grace_sec > 0:
+                        grace_until[sname] = now_ts + grace_sec
+                if clamped < 0 and now_ts < grace_until.get(sname, 0.0):
                     logger.info(
                         f"Allocation shift suppressed for {sname} (grace {grace_sec:.0f}s): "
                         f"{clamped:+.4f}"

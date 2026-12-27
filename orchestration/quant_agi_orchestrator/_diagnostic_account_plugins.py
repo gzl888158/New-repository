@@ -114,9 +114,21 @@ def diagnose_market_panicking(host, perception, equity, equity_status, mode, ale
 
 def diagnose_capital_utilization(host, perception, equity, equity_status, mode, alerts):
     """资金利用率过低/过高/趋势外推三守卫。"""
-    used_margin = perception.get("used_margin")
-    if equity is not None and safe_float(equity, 0.0) > 0 and used_margin is not None:
-        utilization = safe_div(used_margin, equity, 1.0)
+    # r277: 优先消费 r276 的 capital_utilization 快照（账户口径），避免
+    # dynamic_allocator 台账 used_margin=0 与真实占用 0.4% 口径打架（告警 0.0%）。
+    utilization = None
+    util_snap = _coerce_dict(perception.get("capital_utilization"))
+    if util_snap and util_snap.get("available") is not False:
+        snap_util = safe_float(
+            util_snap.get("current_utilization", util_snap.get("utilization_rate")), -1.0
+        )
+        if snap_util >= 0:
+            utilization = snap_util
+    if utilization is None:
+        used_margin = perception.get("used_margin")
+        if equity is not None and safe_float(equity, 0.0) > 0 and used_margin is not None:
+            utilization = safe_div(used_margin, equity, 1.0)
+    if utilization is not None:
         if utilization < host.utilization_low_threshold:
             alerts.append({
                 "level": "warning",

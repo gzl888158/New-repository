@@ -1122,7 +1122,9 @@ class ActionDispatchMixin:
             elif (proxy_low
                   and atype in ("possible_consecutive_losses", "strategy_losing_streak")):
                 atype = "proxy_feedback_low"
-                value = self._param_declining_leverage
+                # r283 修正：代理兜底只做防御性降杠杆，目标固定为最低杠杆 1.0，
+                # 避免 _param_declining_leverage（2.0）把 1x 策略反向抬到 2x
+                value = 1.0
             else:
                 continue
             # 限速冷却：距上次调整不足 min_interval_cycles 周期则跳过

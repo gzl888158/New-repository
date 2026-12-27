@@ -179,7 +179,7 @@ def test_param_adjust_proxy_fallback_only_defensive(tmp_path):
     assert actions[0]["type"] == "param_adjust"
     assert actions[0]["strategy"] == "grid"
     assert actions[0]["param"] == "leverage"
-    assert actions[0]["value"] == pytest.approx(orch._param_declining_leverage)
+    assert actions[0]["value"] == pytest.approx(1.0)
     assert "proxy_feedback_low" in actions[0]["reason"]
     assert "proxy_score=0.20" in actions[0]["reason"]
 

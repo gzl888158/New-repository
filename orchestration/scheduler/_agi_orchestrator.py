@@ -590,6 +590,23 @@ class AGIOrchestratorMixin:
             except (TypeError, ValueError):
                 return {"deployed": False, "reason": "invalid_value"}
 
+            # r283 安全闸：低数据代理兜底的杠杆调整只允许下调，禁止反向抬杠杆
+            if param == "leverage" and "proxy_feedback_low" in str(action.get("reason") or ""):
+                try:
+                    current_leverage = float(
+                        (((self.config.get("strategies") or {}).get(strategy) or {})
+                         .get("leverage"))
+                    )
+                except (TypeError, ValueError):
+                    current_leverage = None
+                if current_leverage is not None and value_f >= current_leverage:
+                    return {
+                        "deployed": False,
+                        "reason": (
+                            f"proxy_fallback_not_defensive:{value_f}>={current_leverage}"
+                        ),
+                    }
+
             # 逐币种维度：落到 currencies.symbol_overrides（grid 读取 live，无需策略重载）
             if symbol:
                 return self._deploy_symbol_param_adjust(symbol, param, value_f)

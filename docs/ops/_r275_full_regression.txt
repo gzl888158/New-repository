@@ -787,7 +787,7 @@ tests/unit/test_core_modules.py::TestE2EIntegration::test_51_all_three_modules_i
     ret = ret.dtype.type(ret / rcount)
 
 tests/unit/test_dashboard.py::test_01_engine_initialization
-  E:\新建文件夹\okx_quant_trading\tests\conftest.py:128: RuntimeWarning: [#211] 测试库 test_dashboard_v3.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_28072\test_dashboard_v3.db（实盘 data/ 只有实盘进程可写）
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:128: RuntimeWarning: [#211] 测试库 test_dashboard_v3.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_24732\test_dashboard_v3.db（实盘 data/ 只有实盘进程可写）
     warnings.warn(
 
 tests/unit/test_dashboard.py::test_11_full_dashboard
@@ -797,7 +797,7 @@ tests/unit/test_pnl_projection.py::TestDashboardPnlProjectionPanel::test_panel_i
     timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
 tests/unit/test_dashboard.py::test_12_edge_cases
-  E:\新建文件夹\okx_quant_trading\tests\conftest.py:128: RuntimeWarning: [#211] 测试库 nonexistent_test.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_28072\nonexistent_test.db（实盘 data/ 只有实盘进程可写）
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:128: RuntimeWarning: [#211] 测试库 nonexistent_test.db 已改指会话 tmp：C:\Users\A\AppData\Local\Temp\okq_test_dbs_24732\nonexistent_test.db（实盘 data/ 只有实盘进程可写）
     warnings.warn(
 
 tests/unit/test_safe_float_unification.py::test_all_modules_reexport_single_source
@@ -839,7 +839,7 @@ tests/unit/test_state_guard.py::test_restart_mid_session_is_flagged_not_replayed
     warnings.warn(
 
 tests/unit/test_state_guard.py::test_delete_batch_beyond_the_cap_is_suppressed
-  E:\新建文件夹\okx_quant_trading\tests\conftest.py:661: RuntimeWarning: [state-guard] 快照缺失或与 C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-5017\test_delete_batch_beyond_the_c0\data 对不上，11 个 data/*.json 的"测试新建"判定不可信，已取消清理（宁可留脏也不误删实盘状态，请人工确认）: junk_0.json, junk_1.json, junk_10.json, junk_2.json, junk_3.json, junk_4.json, junk_5.json, junk_6.json, junk_7.json, junk_8.json, junk_9.json
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:661: RuntimeWarning: [state-guard] 快照缺失或与 C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-5021\test_delete_batch_beyond_the_c0\data 对不上，11 个 data/*.json 的"测试新建"判定不可信，已取消清理（宁可留脏也不误删实盘状态，请人工确认）: junk_0.json, junk_1.json, junk_10.json, junk_2.json, junk_3.json, junk_4.json, junk_5.json, junk_6.json, junk_7.json, junk_8.json, junk_9.json
     warnings.warn(
 
 tests/unit/test_ws_initial_connect_retry.py::test_start_ws_monitor_skips_when_not_running
@@ -847,4 +847,4 @@ tests/unit/test_ws_initial_connect_retry.py::test_start_ws_monitor_skips_when_no
     warnings.warn(
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-========== 9843 passed, 1 skipped, 79 warnings in 486.84s (0:08:06) ===========
+========== 9843 passed, 1 skipped, 79 warnings in 652.10s (0:10:52) ===========

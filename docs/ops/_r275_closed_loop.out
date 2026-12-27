@@ -39,8 +39,10 @@ P32 目标权重与 AUTO 聚焦排序未消费；反馈结果无持久化快照/
 - 门禁：complexity_freeze 显式 --update 刷新基线（619 文件/283190 LOC，净增 +132 LOC，[C]=0）；PASS。
   architecture PASS（包 21/环 1）；blocking_rest_guard PASS（存量 9）；blocking_rest_transitive 存量 9 条未新增；
   dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
-- 全量回归：9843 passed, 1 skipped, 0 failed in 486.84s（系统运行中执行，无失败），
-  证据见 docs/ops/_r275_full_regression.txt。
+- 全量回归：首次 9843 passed / 1 skipped / 0 failed / 486.84s；重启验证发现 P32 反馈配置未透传到
+  智能体（_config_builder 仅传 intelligent_agent 子配置）后补修 f0e98a2（透传顶层 adaptive_strategy），
+  复跑全量回归 9843 passed / 1 skipped / 0 failed / 652.10s（系统运行中执行，无失败），
+  最终证据见 docs/ops/_r275_full_regression.txt。
 
 四、边界与观察项
 - 系统当前运行中（engine pid=23052，boot commit b263755），本轮未重启；新代码/配置需用户确认后重启装载。

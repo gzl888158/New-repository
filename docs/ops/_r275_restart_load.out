@@ -1,0 +1,49 @@
+r275 重启装载与闭环验证（2026-12-27 08:46–09:06，用户确认「执行重启验证」）
+最终运行引擎：pid=22508，boot commit=f0e98a2（tree_clean=false, dirty_count=1，唯一脏文件为未提交的
+docs/ops/_r275_full_regression.txt；dirty_py=[]、config_dirty=[]，代码/配置与 HEAD 一致），start 09:02:45。
+
+一、第一次重启（08:46–08:50）——发现 P32 闭环配置未透传
+- stop.py 08:46:46：在途单 0 笔、6 进程全退、清理 app.lock/heartbeat/startup_status、8080 释放；
+  独立复核项目 python=0；WMI 启动 start.py ReturnValue=0 ProcessId=13448，就绪 10s。
+- 引擎 pid=16912，boot commit=2f720c8、tree_clean=true；08:49 health=ok/fresh，ProfitLock exit@=0.25%，
+  REGIME canonical range_bound，P32 GRID+SCALP，Allocation shift 08:48:02 后受 300s 节流。
+- 发现：data/regime_performance_feedback.json 未生成，日志无 `r275 regime performance feedback`。
+  根因：_config_builder 创建智能体时只传 config["intelligent_agent"] 子配置，未含顶层 adaptive_strategy，
+  导致 P32 _apply_regime_performance_to_target 读到 enabled=False（聚焦 provider/控制器走顶层配置不受影响）。
+  离线同参验证 provider 可正常返回 29 键并写快照，确认是配置透传断点。
+
+二、补修与复验（08:55–09:02）
+- 补修 f0e98a2：_config_builder 在构造 agent_cfg 时透传顶层 adaptive_strategy（若 intelligent_agent 未自带）；
+  定向 r275+r274 21 passed；complexity 基线刷新至 619 文件/283193 LOC（+3 LOC），[C]=0；
+  architecture/blocking_rest/dependency/init_residue PASS；复跑全量回归 9843 passed/1 skipped/0 failed/652.10s。
+- 停栈前删除离线测试生成的 data/regime_performance_feedback.json，确保验证快照由引擎自身写出。
+
+三、第二次重启（09:02–09:06，最终运行态）
+- stop.py 09:02:26：在途单 0 笔、6 进程退出、清理状态/锁/心跳、8080 释放；独立复核 zero。
+- WMI 启动 start.py：ReturnValue=0 ProcessId=16304，就绪 10s；engine pid=22508、boot commit=f0e98a2、
+  start 09:02:45；8 个 python 进程成对正常，8080 LISTENING pid=3544。
+- 健康：09:04:57 HTTP 200，status=ok、trading_engine=healthy、trading_ready=true、trading_paused=false、
+  risk_state_fresh=true(age=10.08s, updated 09:04:47)、watchdog_phase=running、heartbeat_age=2s、
+  kill_switch_enabled=false、restart_count=0；heartbeat pid=22508、uptime=130s+、thread_count=23。
+- intelligent_agent_state.json：blacklist_overrides=[]（沿用 08:47:43 保存态，仍为空）。
+
+四、r275 闭环装载验证
+- 审计快照由引擎写出：data/regime_performance_feedback.json generated_at=2026-12-27T09:03:31、
+  count=29、lookback_days=30；grid|range_bound n=82、wins=34、win_rate=0.4146、shrunk_win_rate=0.4222、
+  avg_pnl=-0.002671、multiplier=0.982993（±12% 界内）。
+- 日志：09:03:32 `r275 regime performance feedback: keys=29 lookback=30d`；随后 P32 对 BTC/ETH/XRP/ARB/SUI
+  均记录 `r275 P32 feedback applied ... range_bound: {'grid': 0.983, 'trend': 1.0148}`，目标权重按乘数缩放生效。
+- 其他：ProfitLockEngine exit@=0.25%；REGIME canonical range_bound；09:03:43 利用率 Allocation shift 应用一次
+  （grid 0.0/ema 1.0 -> 0.7368/0.2632），后续受 300s 节流；P32 GRID+SCALP 正常。
+- 持仓保护：position_state XRP-USDT-SWAP grid long 0.07（entry 0.8057, mark 0.8002, lev 2）在管；
+  conditional_orders active_orders=4 条 live（SL/TP 挂单）。
+- 日志（09:02 起）：21 条 ERROR/CRITICAL 均已知/可解释：日志桥 2、#368 脏工作树 1（唯一脏文件为未提交的
+  回归证据文档，dirty_py=[]/config_dirty=[]）、#486 权益种子 1、#129 liveness 14、其余 3 条为启动期
+  外部流/同步噪音；Traceback=0。
+
+五、边界与观察项
+- 本轮执行用户确认的两次重启（第二次为补修配置透传后的重新装载），未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+- 文档提交后工作树干净；当前引擎 boot 指纹记录 dirty=1（仅文档），代码/配置与 f0e98a2 一致，无需为此再重启。
+- 观察期关注：data/regime_performance_feedback.json 每 ≥300s 刷新；P32 DEBUG 中乘数随 regime 变化；
+  AUTO 聚焦排序消费 provider；grid×range_bound 略降、ema_trend×range_bound 略升；紧急/unknown 不受乘数影响；
+  利用率 shift ≥300s/次；SL/TP 保护完整；无新增 Traceback。

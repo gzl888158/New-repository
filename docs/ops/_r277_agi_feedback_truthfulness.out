@@ -1,0 +1,101 @@
+r277 AGI 执行反馈与效果闭环求真（分析 AGI 能力、深化短板）
+依据：用户指令「分析agi能力，深化短板」。时间 2026-12-27 12:40–13:0x，系统运行中
+（engine pid=26136，boot commit e89d361），本轮未重启。
+
+一、AGI 能力分析（代码走读 + 实盘运行证据，cycle 7246–7248）
+1) 已有能力（强项）：
+   - QuantAGIOrchestrator（12 mixin）闭环：感知→诊断→归因→投影→决策→动作→反思；
+     动作经冲突消解/置信度门控/成本守卫后交 RestrictedExecutionChannel（autonomous=true、
+     always_require_confirmation=[]）执行并落审计。
+   - r276 起 AGI 接管资金利用率分配：perception/decision.capital_utilization 47 键
+     （available=true、current=0.4324%、target=1.0735%、gap=0.64%、capacity_target、
+     strategy_targets 6 项），利用率循环不再直改权重。
+   - r263 统筹视图：enabled_strategies=[ema_trend, grid]、planned=[grid]、
+     unallocated=[ema_trend]、top_level_linkage、pending_actions 2 条（stale）。
+   - 动作审计：reconciliation kept=7/dropped=0、confidence_gate kept=7/dropped=0、
+     cost_guard kept=7/dropped=0。
+2) 实盘暴露的短板（本轮深化对象）：
+   短板 A（高风险，权重方向被反转）：allocation grace 把进程启动后首次被调仓的存量策略
+     误判为「新建仓策略」：12:27:25 `Allocation shift suppressed for grid (grace 900s): -0.1500`
+     → 随后 `Allocation shift applied: {'grid': 0.4712, 'ema_trend': 0.5288} ->
+     {'grid': 0.7368421052631579, 'ema_trend': 0.26315789473684215}`（AGI 要求把 grid 减到
+     0.1，结果 _pin_graced_weights 把 grid 钉回 base 0.7368，方向相反）；12:32:08
+     `DynamicAllocator synced: {'grid': 0.5674,...} -> {'grid': 0.7368,...}` 再次被钉回；
+     12:32:27/12:37:29 每周期 `reallocate deploy: grid -> target 0.1000 (shift -0.6368)`
+     均被 grace 吞掉，900s 内减配完全无效。
+   短板 B（执行反馈失真）：`_reallocate_deployer` 在 `_apply_allocation_shift` 实际被抑制/
+     无效时仍返回 `{"deployed": True}`（12:27:25 渠道记 deployed=1），AGI 无法区分「动作已生效」
+     与「动作被吞掉」，效果闭环与审计均被污染。
+   短板 C（效果闭环中毒）：state cycle=7248 efficacy `samples=300, improved=0, unchanged=300,
+     deteriorated=0, improvement_rate=0.0, alert=true(critical)`；按类型 alert_action 231、
+     reallocate 51、allocation_auto_action 14、allocation_recommendation 4。根因：
+     ①纯通知类 alert_action/allocation_recommendation 被登记为效果样本（231/300）；
+     ②grid 健康度 `health_grade="N/A"`、`total_trades=2 < min_health_sample=10` 时
+       health_score=0.0，基线 0→当前 0 被记成 unchanged；⇒ 每周期 `action_inefficacy`
+       critical 告警，且 `_efficacy_growth_suppressed()`（samples≥50 且 alert）持续为真，
+       日志每周期 `[AGI] param_restore suppressed: action efficacy too low`。
+   短板 D（诊断口径不一致）：`perception.used_margin=0.0`（来自 dynamic_allocator 台账）
+     而 r276 快照/账户真实占用为 1.21/279.47=0.43%；AGI 告警文本却写
+     `资金利用率 0.0% 低于阈值 10%`，与 perception.capital_utilization 的 0.4324% 打架。
+
+二、修复内容（r277）
+1) risk/_adaptive_signal_relaxation.py `_apply_allocation_shift`：
+   - 新增 `_allocation_known_enabled` 集合：首次调用以当前 enabled 策略播种；之后仅当策略
+     不在已知集合（真正新启用/恢复）时才授予 `new_strategy_grace_sec` 宽限；
+   - 策略被禁用时从已知集合移除，重新启用可再次获得宽限（保留原防「未成交→扣权重」自强化设计）；
+   - 宽限期判断改用 `grace_until.get(sname, 0.0)`；存量策略启动后首次减配不再被吞、不再被
+     `_pin_graced_weights` 反向钉回 base。
+2) orchestration/scheduler/_agi_orchestrator.py 部署器求真：
+   - `_reallocate_deployer`：应用前后读取 `ac._dynamic_allocations[strategy]`，计算
+     `applied=after-current`；`abs(shift)<1e-6` 返回 deployed=False/reason=already_at_target；
+     被抑制、死区或反向移动（`abs(applied)<1e-6 or applied*shift<0`）返回
+     deployed=False/reason=allocation_shift_no_effect 并记录 before/after/shift，由受限通道
+     降级为 notified+原因；仅在真实同向变化时返回 deployed=True 并带 before/after/applied。
+   - `_idle_cash_deployer`：同样以 `after > before + 1e-6` 作为 deployed 判据，否则
+     allocation_shift_no_effect，日志带前后权重。
+3) orchestration/quant_agi_orchestrator/_action_efficacy.py 效果闭环去毒：
+   - `_NOTIFICATION_ACTIONS={alert_action, allocation_recommendation}` 不登记效果样本；
+   - `_efficacy_metric_value`：strategy_health/portfolio_health 在 health_grade=N/A 或
+     total_trades < min_health_sample（`self.min_health_sample`）时返回 None（不可测）；
+   - `_efficacy_evaluate`：到期但不可测 → 记 verdict=unmeasurable/measurable=False 出队，
+     不再把 0→0 记 unchanged 或长期占用 pending；新增 unmeasurable_this_cycle；
+   - `_efficacy_summary`：仅统计可测样本，新增 raw_samples/unmeasurable；兼容历史落盘——
+     通知类与无 measurable 标记的 health 0→0 零信号样本不计入分母；告警与
+     `_efficacy_growth_suppressed` 均基于可测样本。
+4) orchestration/quant_agi_orchestrator/_diagnostic_account_plugins.py
+   `diagnose_capital_utilization`：优先消费 perception.capital_utilization 快照的
+   current_utilization/utilization_rate（available≠False 且非负），缺失/不可用时回退
+   used_margin/equity；低/高利用率与趋势守卫统一口径。
+
+三、测试与门禁
+- 新增 tests/unit/test_r277_agi_feedback_truthfulness.py 15 例：启动后首次减配不被宽限吞掉、
+  真正新启用策略仍获宽限并钉回 base、reallocate 部署器回报 applied/被抑制不虚报 deployed/
+  已在目标值、idle_cash 部署器无效不虚报与有效回报、通知类不入样、N/A/成交不足不登记、
+  历史 300 条中毒样本（231 通知+69 健康 0→0）汇总 samples=0/alert=false/growth_suppressed=false、
+  到期不可测出队、可测样本仍触发低效告警、诊断优先快照/不可用回退/无源不告警。
+- 更新 tests/unit/test_agi_action_efficacy.py 适配通知类不入样（改为 reallocate 可测样本）。
+- 定向回归：r277+test_agi_action_efficacy 24 passed；r277+agi_action_efficacy+r273+
+  adaptive_strategy_updates 62 passed；AGI/利用率/自适应/统筹 7 文件 698 passed（含
+  test_quant_agi_orchestrator.py 全部、r276 8、r263 12）。
+- 实盘落盘状态离线仿真：加载 data/agi_orchestrator_state.json 的 learning_state（history 300、
+  pending 40）→ 新逻辑 summary samples=0/raw_samples=300/unmeasurable=300/alert=false、
+  growth_suppressed=false（旧 0/300 假告警与 param_restore 误抑制将随重启消除）。
+- 门禁：complexity 显式 --update 刷新基线（620 文件/283588 LOC，净增 +150 LOC，[C]=0）；
+  architecture PASS（包 21/环 1）；blocking_rest_guard PASS（存量 9）；blocking_rest_transitive
+  存量 9 未新增；dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
+- 全量回归：9866 passed, 1 skipped, 0 failed in 488.66s（系统运行中执行），证据见
+  docs/ops/_r277_full_regression.txt。首次全量运行因基线刷新滞后 1 行（_action_efficacy.py
+  273→274 行）触发 test_complexity_freeze / test_r74_census 2 例基线断言失败；刷新基线后
+  两例 50 passed，复跑全量 0 failed。
+
+四、边界与观察项
+- 系统当前运行中（engine pid=26136，boot commit e89d361）；本轮未重启，新代码需用户确认后装载。
+- 未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+- 重启后观察：
+  ① AGI 下次 reallocate grid decrease 时日志应为 `reallocate deploy: grid -> target ... (shift -x,
+     applied -y: before->after)`，grid 权重逐周期下降（不再 0.4712→0.7368 反向抬权，也不再
+     900s 内被 grace 吞掉）；若已到目标/被抑制则 deployed=False+reason 入 action_results。
+  ② efficacy 不再出现 `0/300` 与 `action_inefficacy` critical 告警；pending 旧 40 条按
+     unmeasurable 出队；`param_restore suppressed: action efficacy too low` 不再误触发。
+  ③ `low_capital_utilization` 文本为 `资金利用率 0.4%`（与 capital_utilization 快照一致）
+     而非 0.0%。

@@ -1,0 +1,85 @@
+r281 AGI 运维短板深化：alert_action 冷却去重、execution_starvation 诊断、利用率 min_gap 相对化与代理达成率
+时间：2026-12-27 17:30–18:02；用户授权「按上述方案直接实施」；提交 8ca26b4；第五次重启验证；
+当前运行 boot commit=8ca26b4、engine pid=22816。
+
+一、修复内容（提交 8ca26b4）
+1. alert_action 通知冷却去重（P0/P1）
+- `_config_init.py`：`alert_action_cooldown_cycles`（默认 12 周期≈1h，可按配置覆盖），
+  初始化 `_alert_action_last_cycle`/`_last_alert_throttle`。
+- `_action_dispatch.py`：alert_action 复制 alert.strategy；新增 `_throttle_alert_actions`，
+  在 `_act` 末尾（reconcile→cost_guard→decision_quality 之后、补 rationale 之前）执行：
+  同一 (alert_type, strategy) 在冷却内只通知一次，critical 始终放行；被抑制项记入
+  `_last_alert_throttle` 与 `_last_reconciliation.alert_throttle` 供审计。
+2. execution_starvation 诊断（P0）
+- `_config_init.py`：`execution_starvation_min_rejections`（默认 100）。
+- `_diagnosis.py`：新增 `_diagnose_execution_starvation`，在 `_diagnose` 末尾调用；
+  消费 `opening_readiness.signal_rejections`（total、top_by_reason 前 5、top_by_strategy_reason
+  每策略前 3），total≥阈值且存在原因时追加 `execution_starvation` warning，消息含被拒总数、
+  top 原因与策略明细；命中时移除泛化 `low_capital_utilization` 告警（避免「资金闲置」误诊）。
+3. 利用率 min_gap 相对化 + 代理达成率（P1）
+- `_utilization_allocation.py`：`effective_min_gap = min(min_gap, max(1e-6, target*0.5))`
+  （target>0 且 min_gap>0），nano 账户 target=1.07% 时 min_gap 5%→0.5367%，解锁
+  `agi_utilization_low` 加仓动作生成；仍受 risk_response 优先仲裁约束（increase 被丢弃）。
+- `_proxy_feedback.py` `_utilization_gap_component`：target>0 时改用达成率
+  `clamp(current/target,0,1)`；util=0% 不再因 target<min_gap 被判 1.0 满分；target<=0 保留旧 gap 逻辑。
+4. 测试
+- 新增 `tests/unit/test_r281_agi_ops_deepening.py` 7 例（alert 冷却/键分离、starvation 诊断与
+  阈值边界、min_gap 相对化与达标无动作、代理达成率 0 与 0.4019）。
+- 更新 r279 代理测试：utilization_gap 由 1.0 改为达成率 0.4019、总分 0.6204。
+- 定向 r281+r279+r278+r277+r276+r263+quant_agi_orchestrator 697 passed。
+
+二、门禁与全量回归
+- complexity 刷新基线 621 文件/284571 LOC（较 c46004e 284442 +129，超长函数 107 不变）、
+  architecture PASS（21/1）、blocking_rest_guard PASS（9，敏感方法 41）、transitive 存量 9 未新增、
+  dependency 0、init_residue 0。
+- 全量回归 9912 passed / 1 skipped / 0 failed / 516.79s
+  （`docs/ops/_r281_full_regression.txt`）。
+
+三、第五次重启（17:50，装载 8ca26b4）
+- 停栈：stop.py 全部退出、清理 app.lock/heartbeat.json/startup_status.json、8080 已释放；
+  独立复核项目 python 进程 zero、8080 无 LISTENING。
+- 启动：WMI Win32_Process.Create ReturnValue=0 ProcessId=3544；READY elapsed=10s；
+  boot_fingerprint commit=8ca26b4 pid=22816 start 17:50:33 tree_clean=false dirty_count=1
+  （唯一未跟踪文件为当时未提交的 `_r281_full_regression.txt`，dirty_py=[]、config_dirty=[]）；
+  17:52:26 health HTTP 200 status=ok/trading_engine=healthy/trading_ready=true/
+  trading_paused=false/risk_state_fresh=true(age=18.85s)/watchdog_phase=running/
+  heartbeat_age=2s/kill_switch=false/restart_count=0；18:02:08 health ok/fresh
+  （risk_state age=0.84s、heartbeat_age=3s、pid=22816 uptime=690.9s）。
+
+四、实盘验证（cycle 7306 17:56:15 / 7307 18:01:17）
+- 7306（重启后首周期）：diagnosis alerts 含 execution_starvation warning（替代 low_capital_utilization，
+  不再出现「资金利用率低」泛化告警）；actions=[reallocate grid decrease 0.1, alert_action
+  possible_consecutive_losses, alert_action execution_starvation]；reconciliation
+  kept=3/dropped=0，alert_throttle.suppressed_count=0（首周期全部放行）；部署 grid
+  0.4798→0.3880（重启后动态权重回落至 0.48 基线，见残留观察）。
+- 7307：alloc_w grid 0.388027/ema 0.612973，plan max_gap=0.0、planned 两策略、advisories=[]；
+  alerts=[strategy_health_insufficient(info), strategy_health_observing(info),
+  possible_consecutive_losses(warning), portfolio_concentration_rising(warning),
+  spot_overweight(info actionable=false), execution_starvation(warning)]；
+  actions=[reallocate grid decrease 0.1, alert_action portfolio_concentration_rising]；
+  reconciliation kept=4/dropped=2：
+  ①dropped utilization 加仓：reallocate grid increase target 0.488
+    reason=`agi_utilization_low: util 0.0% < target 1.1% (gap +1.1%); align weight
+    38.8%->48.8% toward util target 60.0%` → dropped_reason=risk_reduce_priority
+    （min_gap 相对化已解锁动作生成，但仍被 risk_response 优先仲裁拦截，未产生逆风险加仓）；
+  ②dropped ema_trend concentration decrease 0.2 → dropped_reason=risk_response_priority_concentration
+    （r280 继续生效）；
+  ③alert_throttle.suppressed_count=2：possible_consecutive_losses（grid, cycles_since_last=1）、
+    execution_starvation（cycles_since_last=1）被冷却抑制，仅新出现的 portfolio_concentration_rising
+    通知一次；
+  ④proxy_feedback score=0.6881 components={execution_success:1.0, utilization_gap:0.0,
+    weight_tracking:0.9082}（util 0% 不再虚高满分；alert_resolution 因前周期无对比样本缺席）；
+    reflection score_source=proxy、decision_quality=0.61286、risk_appetite=0.51881；
+    efficacy samples=46/improved=18/pending=2/alert=false；
+  ⑤risk_response grid decrease 部署 0.3880→0.2800，继续向 0.1 收敛。
+- 日志（17:50–18:02）：ERROR/CRITICAL 16 条均为已知噪音（#368 脏树 1、#486 1、#129 liveness 约 14），
+  Traceback=0。
+
+五、残留观察与后续（r282 候选）
+- 重启后 `_dynamic_allocations` 回落至 0.4798/0.5202 基线（AGI 目标/权重未跨重启持久化），
+  导致每次重启都要重新执行 grid→0.1 的减配收敛；建议后续持久化/重启恢复 AGI 目标权重。
+- r282 待实施（本轮未做）：①projection accuracy 零活动样本去污 + low_confidence 按有效 settled
+  判定 + correction_factor 修复；②proxy 驱动 param_adaptation 与 range_bound 冷启动/进攻资格；
+  ③efficacy 历史（r277 前 257 条 unmeasurable/194 条 alert_action）迁移与按动作子指标归因；
+  ④top_level_linkage sticky flags（funding_rebalance_needed/optimization_advised）TTL/确认复位；
+  ⑤spot dust 清理任务交接、correlation/freeze 感知 unavailable 原因显式化。

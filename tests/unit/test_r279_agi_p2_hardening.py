@@ -320,6 +320,42 @@ def test_reflect_keeps_health_source_when_measurable(tmp_path):
     assert refl["decision_quality"] == pytest.approx(0.5)
 
 
+def test_reconcile_all_enabled_decrease_deadlock_renormalizes(tmp_path):
+    orch = QuantAGIOrchestrator(config={"agi_orchestrator": {
+        "state_path": str(tmp_path / "state.json"),
+        "action_reconciliation": {"enabled": True},
+    }})
+    orch._deployable_strategy_names_provider = lambda: ["grid", "ema_trend"]
+    actions = [
+        {"type": "reallocate", "strategy": "grid", "action": "decrease",
+         "target_allocation": 0.1},
+        {"type": "reallocate", "strategy": "ema_trend", "action": "decrease",
+         "target_allocation": 0.2},
+    ]
+    kept = orch._reconcile_actions(actions)
+    by = {a["strategy"]: a for a in kept if a.get("type") == "reallocate"}
+    assert by["grid"]["target_allocation"] == pytest.approx(0.3333)
+    assert by["ema_trend"]["target_allocation"] == pytest.approx(0.6667)
+    assert by["grid"]["target_allocation_raw"] == pytest.approx(0.1)
+    assert by["grid"]["reconciled_reason"] == "all_enabled_decrease_renormalized"
+    assert len(orch._last_reconciliation["renormalized_decrease"]) == 2
+
+
+def test_reconcile_single_decrease_not_renormalized(tmp_path):
+    orch = QuantAGIOrchestrator(config={"agi_orchestrator": {
+        "state_path": str(tmp_path / "state.json"),
+        "action_reconciliation": {"enabled": True},
+    }})
+    orch._deployable_strategy_names_provider = lambda: ["grid", "ema_trend"]
+    actions = [{
+        "type": "reallocate", "strategy": "grid", "action": "decrease",
+        "target_allocation": 0.1,
+    }]
+    kept = orch._reconcile_actions(actions)
+    assert kept[0]["target_allocation"] == pytest.approx(0.1)
+    assert "reconciled_reason" not in kept[0]
+
+
 def test_perceive_attaches_proxy_feedback_and_allocation_weights():
     orch = QuantAGIOrchestrator(config={"agi_orchestrator": {}})
     orch.set_allocation_weights_provider(lambda: {

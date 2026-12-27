@@ -20,6 +20,7 @@ from decision.rl_agent import StateEncoding
 from risk.dynamic_allocator import MarketRegime
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
+from ._range_strategy import _enabled_strategy_names
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -589,15 +590,68 @@ class ActionDispatchMixin:
         # 合并去重后的 param_adjust 动作
         kept.extend(best_param.values())
 
+        # 5. r279: 全启用策略同周期集体减仓死锁 → 目标按比例归一到和为 1
+        renormalized = self._renormalize_all_enabled_decreases(best_realloc)
+
         self._last_reconciliation = {
             "kept_count": len(kept),
             "dropped_count": len(dropped),
             "dropped": dropped,
+            "renormalized_decrease": renormalized,
         }
         logger.info(
             f"[AGI-Act] reconciliation: kept={len(kept)}, dropped={len(dropped)}"
         )
         return kept
+
+
+    def _renormalize_all_enabled_decreases(
+            self, best_realloc: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """r279: 全启用策略同周期集体减仓死锁 → 目标按比例归一到和为 1。
+
+        权重和恒为 1 时，grid→0.1 与 ema_trend→0.2 会互相把释放权重倒给对手，
+        导致目标永不收敛、每周期重复部署。按比例归一保留相对减仓意图并消除振荡。
+        """
+        renormalized: List[Dict[str, Any]] = []
+        try:
+            enabled = _enabled_strategy_names(self)
+            if not enabled:
+                return renormalized
+            decreases = [
+                a for a in best_realloc.values()
+                if a.get("action") == "decrease"
+                and str(a.get("strategy") or "") in enabled
+            ]
+            if len(decreases) < 2 or len(decreases) != len(enabled):
+                return renormalized
+            raw_targets = {
+                str(a.get("strategy")): max(
+                    0.0, safe_float(a.get("target_allocation"), 0.0))
+                for a in decreases
+            }
+            total = sum(raw_targets.values())
+            if not (0.0 < total < 1.0 - 1e-9):
+                return renormalized
+            for a in decreases:
+                sname = str(a.get("strategy"))
+                raw_t = raw_targets[sname]
+                new_t = round(raw_t / total, 4)
+                a["target_allocation_raw"] = raw_t
+                a["target_allocation"] = new_t
+                a["reconciled_reason"] = "all_enabled_decrease_renormalized"
+                renormalized.append({
+                    "strategy": sname,
+                    "raw_target": raw_t,
+                    "target": new_t,
+                })
+            logger.info(
+                "[AGI-Act] all-enabled decrease deadlock renormalized: "
+                f"{raw_targets} -> "
+                f"{ {r['strategy']: r['target'] for r in renormalized} }"
+            )
+        except Exception as exc:
+            logger.debug(f"[AGI-Act] decrease renormalization skipped: {exc}")
+        return renormalized
 
 
     def _apply_cost_guard(self, actions: List[Dict[str, Any]],

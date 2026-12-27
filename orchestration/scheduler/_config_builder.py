@@ -542,6 +542,9 @@ class ConfigBuilderMixin:
         # P0: 智能交易体 - 自适应判断 + 成长性学习 + 分层协调
         from core.intelligent_agent import IntelligentTradingAgent
         agent_cfg = dict(self.config.get("intelligent_agent", {}))
+        # r275: 透传顶层 adaptive_strategy（P32 闭环反馈读取 adaptive_strategy.regime_performance_*）
+        if "adaptive_strategy" not in agent_cfg and isinstance(self.config.get("adaptive_strategy"), dict):
+            agent_cfg["adaptive_strategy"] = self.config.get("adaptive_strategy")
         # P0: 注入真实账户权益，供智能体黑名单小账户判定使用。
         if "total_capital" not in agent_cfg:
             agent_cfg["total_capital"] = self.config.get("trading", {}).get("total_capital", 100.0)

@@ -117,6 +117,36 @@ def test_plan_actual_gap_advisory_is_explicit_waiver():
     assert meta["waiver_reason"] == "reconciled_in_plan"
 
 
+class _FakeAllocator:
+    def compute_allocation_plan(self, **kwargs):
+        return {"strategy_allocations": {"grid": {"target_weight": 1.0}}}
+
+
+def test_decide_reconciles_enabled_strategies_not_only_deployable(tmp_path):
+    orch = QuantAGIOrchestrator(config={"agi_orchestrator": {
+        "state_path": str(tmp_path / "state.json"),
+    }})
+    orch.dynamic_allocator = _FakeAllocator()
+    perception = {
+        "equity": 100.0, "total_capital": 100.0,
+        "market_regime": {"regime": "range_bound"},
+        "contribution": {"strategies": {"grid": {"health_score": 70.0, "total_trades": 20}}},
+        "allocation_weights": {
+            "available": True, "weights": {"grid": 0.49, "ema_trend": 0.51},
+        },
+        "orchestration_view": _view(enabled_without_contribution=["ema_trend"]),
+    }
+    decision = asyncio.run(orch._decide(perception, None))
+    allocs = decision["allocation_plan"]["strategy_allocations"]
+    assert allocs["ema_trend"]["cold_start"] is True
+    assert allocs["ema_trend"]["target_weight"] == pytest.approx(0.51)
+    assert allocs["grid"]["target_weight"] == pytest.approx(0.49)
+    coord = decision["coordination"]
+    assert coord["unallocated_strategies"] == []
+    assert coord["allocation_coverage"] == pytest.approx(1.0)
+    assert coord["plan_actual_weights"]["max_gap"] == pytest.approx(0.0, abs=1e-6)
+
+
 # ── 2. 低成交期代理反馈 ──────────────────────────────────────────
 
 def test_build_proxy_feedback_components_and_score():
@@ -161,6 +191,68 @@ def test_build_proxy_feedback_unavailable_when_no_signals():
     assert proxy["available"] is False
     assert proxy["score"] is None
     assert proxy["components"] == {}
+
+
+def test_build_proxy_feedback_ignores_zero_realized_projection_bias():
+    proxy = build_proxy_feedback(
+        {}, {},
+        prev_projection_accuracy={
+            "sample_count": 20, "low_confidence": False, "median_bias_ratio": -0.0,
+        },
+    )
+    assert "projection_accuracy" not in proxy["components"]
+    assert proxy["available"] is False
+
+
+def test_enhanced_rebalance_respects_agi_ratchet():
+    from risk._adaptive_sizing import AdaptiveSizingMixin
+
+    class _Host(AdaptiveSizingMixin):
+        def __init__(self):
+            self._dynamic_allocations = {"grid": 0.3779, "ema_trend": 0.6221}
+            self._base_allocations = {"grid": 0.5, "ema_trend": 0.5}
+            self._allocation_smoothing_new_weight = 0.3
+            self._equity_monitor = None
+            self._allocation_history = []
+            self.ratchet_calls = []
+
+        def _analyze_strategy_performance(self):
+            return {"grid": {}, "ema_trend": {}}
+
+        def _is_strategy_enabled(self, name):
+            return True
+
+        def _calculate_performance_scores(self, perf):
+            return {"grid": 0.5, "ema_trend": 0.5}
+
+        def _calculate_risk_parity_allocation(self, perf):
+            return {"grid": 0.5, "ema_trend": 0.5}
+
+        def _blend_allocation_methods(self, a, b):
+            return {"grid": 0.5, "ema_trend": 0.5}
+
+        def _calculate_volatility_adjusted_allocations(self, base):
+            return dict(base)
+
+        def _calculate_regime_scores(self):
+            return {"grid": 0.5, "ema_trend": 0.5}
+
+        def _strategy_deployability(self, name):
+            return 1.0
+
+        def _apply_agi_allocation_ratchet(self, weights, enabled_names):
+            self.ratchet_calls.append((dict(weights), list(enabled_names)))
+            old_grid = self._dynamic_allocations["grid"]
+            if weights["grid"] > old_grid:
+                weights["grid"] = old_grid
+                weights["ema_trend"] = 1.0 - old_grid
+            return True
+
+    host = _Host()
+    asyncio.run(host._enhanced_rebalance_allocations())
+    assert host.ratchet_calls
+    assert host._dynamic_allocations["grid"] == pytest.approx(0.3779)
+    assert host._dynamic_allocations["ema_trend"] == pytest.approx(0.6221)
 
 
 def test_reflect_uses_proxy_when_health_unmeasurable(tmp_path):

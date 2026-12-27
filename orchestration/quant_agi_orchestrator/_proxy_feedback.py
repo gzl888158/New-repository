@@ -116,8 +116,11 @@ def _projection_component(prev_accuracy: Optional[Dict[str, Any]]) -> Optional[f
     samples = safe_int(prev_accuracy.get("sample_count"), 0)
     if samples <= 0 or bool(prev_accuracy.get("low_confidence", False)):
         return None
-    bias = abs(safe_float(prev_accuracy.get("median_bias_ratio"), 1.0) - 1.0)
-    return max(0.0, min(1.0, 1.0 - min(1.0, bias)))
+    bias = safe_float(prev_accuracy.get("median_bias_ratio"), 1.0)
+    if abs(bias) < 1e-6:
+        # 低成交期实际盈亏未变动（bias=0）属退化样本，不当作预测完全失准
+        return None
+    return max(0.0, min(1.0, 1.0 - min(1.0, abs(bias - 1.0))))
 
 
 def build_proxy_feedback(

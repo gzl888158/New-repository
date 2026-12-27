@@ -293,8 +293,14 @@ class DecisionCoreMixin:
                     decision["allocation_plan"] = self._plan_to_dict(plan)
                     # r279: 统一 plan 与实际部署权重口径（冷启动策略按实时权重观测纳入）
                     if isinstance(decision["allocation_plan"], dict):
+                        reconcile_names = list(strategies)
+                        view = _coerce_dict(perception.get("orchestration_view"))
+                        enabled = view.get("enabled_strategies")
+                        if view.get("enabled_available") and isinstance(enabled, list):
+                            reconcile_names = [
+                                str(n) for n in enabled if str(n).strip()]
                         reconcile_plan_with_live_weights(
-                            decision["allocation_plan"], list(strategies), perception, rationale)
+                            decision["allocation_plan"], reconcile_names, perception, rationale)
                     decision["strategy_metrics"] = metrics
                     # strength 入分配：低强度 regime 信号时标注分配建议低置信度（不改权重，仅告警）
                     strength = safe_float(market_regime.get("strength"), 0.0)

@@ -272,10 +272,16 @@ class AdaptiveSizingMixin:
                     smoothed[s] /= smoothed_total
 
             # 禁用策略强制归零并保留 key（避免从 _dynamic_allocations 丢失结构）
-            self._dynamic_allocations = {
+            rebalanced = {
                 s: (smoothed.get(s, 0.0) if self._is_strategy_enabled(s) else 0.0)
                 for s in self._base_allocations
             }
+            # r279: 增强再平衡同样遵守 AGI 目标权重棘轮，避免绕过同步路径回拉 AGI 减配
+            enabled_names = [s for s in rebalanced if self._is_strategy_enabled(s)]
+            ratchet = getattr(self, "_apply_agi_allocation_ratchet", None)
+            if callable(ratchet):
+                ratchet(rebalanced, enabled_names)
+            self._dynamic_allocations = rebalanced
 
             # ── EquityMonitor 自适应修正：紧急/衰退模式下降低高风险策略权重 ──
             if self._equity_monitor is not None:

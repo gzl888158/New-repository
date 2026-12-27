@@ -247,8 +247,64 @@ class DiagnosisMixin:
         except Exception as exc:
             logger.warning(f"[AGI-Diagnose] coordination gap diagnosis failed (degraded): {exc}")
 
+        # r281: 入场执行饥饿诊断（消费 opening_readiness.signal_rejections）
+        try:
+            self._diagnose_execution_starvation(perception, alerts)
+        except Exception as exc:
+            logger.warning(f"[AGI-Diagnose] execution starvation diagnosis failed: {exc}")
+
         logger.info(f"[AGI-Diagnose] {len(alerts)} alerts")
         return alerts
+
+
+    def _diagnose_execution_starvation(
+            self, perception: Dict[str, Any], alerts: List[Dict[str, Any]]) -> bool:
+        """r281: 入场链路被拒诊断；命中时替代泛化 low_capital_utilization 告警。"""
+        opening = _coerce_dict(perception.get("opening_readiness"))
+        rejections = _coerce_dict(opening.get("signal_rejections"))
+        total = safe_int(rejections.get("total"), 0)
+        min_rejections = max(
+            1, safe_int(getattr(self, "_execution_starvation_min_rejections", 100), 100))
+        if total < min_rejections:
+            return False
+        raw_top = _coerce_dict(rejections.get("top_by_reason"))
+        top_reasons = {
+            str(k): safe_int(v, 0)
+            for k, v in sorted(raw_top.items(), key=lambda kv: -safe_int(kv[1], 0))[:5]
+            if safe_int(v, 0) > 0
+        }
+        raw_by_strategy = _coerce_dict(rejections.get("top_by_strategy_reason"))
+        by_strategy: Dict[str, Dict[str, int]] = {}
+        for sname, reasons in raw_by_strategy.items():
+            reasons_dict = _coerce_dict(reasons)
+            if not reasons_dict:
+                continue
+            by_strategy[str(sname)] = {
+                str(k): safe_int(v, 0)
+                for k, v in sorted(reasons_dict.items(), key=lambda kv: -safe_int(kv[1], 0))[:3]
+                if safe_int(v, 0) > 0
+            }
+        if not top_reasons and not by_strategy:
+            return False
+        top_text = " / ".join(f"{k} {v}" for k, v in list(top_reasons.items())[:3])
+        strat_text = "；".join(
+            f"{s}: " + ", ".join(f"{k} {v}" for k, v in d.items())
+            for s, d in list(by_strategy.items())[:2]
+        )
+        alerts.append({
+            "level": "warning",
+            "type": "execution_starvation",
+            "rejection_total": total,
+            "top_reasons": top_reasons,
+            "top_by_strategy_reason": by_strategy,
+            "message": (
+                f"开仓信号累计被拒 {total} 次（{top_text}）"
+                + (f"；{strat_text}" if strat_text else "")
+                + "；资金利用率低是结果而非原因，需先处理入场过滤/聚焦/风控闸门"
+            ),
+        })
+        alerts[:] = [a for a in alerts if a.get("type") != "low_capital_utilization"]
+        return True
 
 
     def _diagnose_account_health(

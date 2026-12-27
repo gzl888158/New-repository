@@ -158,6 +158,14 @@ class ConfigInitMixin:
         self.idle_deploy_threshold = safe_float(agi_cfg.get("idle_deploy_threshold"), 0.10)
         # 健康度最小样本量：低于此成交数不评估健康度，判为 N/A（与 contribution_analyzer 口径一致）
         self.min_health_sample = int(safe_float(agi_cfg.get("min_health_sample"), 5))
+        # r281: alert_action 通知冷却周期数（同一 alert_type+strategy 冷却内不重复通知；critical 始终放行）
+        self._alert_action_cooldown_cycles = max(
+            0, safe_int(agi_cfg.get("alert_action_cooldown_cycles"), 12))
+        self._alert_action_last_cycle: dict = {}
+        self._last_alert_throttle = None
+        # r281: 入场信号被拒达到该阈值时诊断 execution_starvation（替代泛化低利用率告警）
+        self._execution_starvation_min_rejections = max(
+            1, safe_int(agi_cfg.get("execution_starvation_min_rejections"), 100))
         self.state_path = agi_cfg.get("state_path") or os.path.join("data", "agi_orchestrator_state.json")
         simulation_cfg = agi_cfg.get("simulation_safety") or {}
         paper_cfg = self.config.get("paper_trading") or {}

@@ -72,7 +72,11 @@ def build_utilization_actions(
             pref = {}
 
     actions: List[Dict[str, Any]] = []
-    if gap >= min_gap:
+    # r281: min_gap 相对容量目标缩放，避免 nano 账户 target(1.07%) < min_gap(5%) 时永久休眠
+    effective_min_gap = min_gap
+    if target > 0 and min_gap > 0:
+        effective_min_gap = min(min_gap, max(1e-6, target * 0.5))
+    if gap >= effective_min_gap:
         cands = []
         for s, w in weights.items():
             p = pref.get(s, w)

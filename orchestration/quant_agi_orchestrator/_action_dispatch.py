@@ -443,6 +443,7 @@ class ActionDispatchMixin:
                     "type": "alert_action",
                     "level": alert.get("level"),
                     "alert_type": alert.get("type"),
+                    "strategy": alert.get("strategy"),
                     "detail": alert.get("message"),
                 })
 
@@ -454,6 +455,9 @@ class ActionDispatchMixin:
 
         # 决策质量仲裁：附 priority + confidence，门控低置信进攻动作，稳定排序
         actions = self._apply_decision_quality(actions, decision)
+
+        # r281: alert_action 通知冷却去重（持续态不每周期重复通知）
+        actions = self._throttle_alert_actions(actions)
 
         # 决策可解释审计：为每条动作指令补 rationale（若未显式标注），
         # 使动作依据可追溯到 reason/detail/message，形成完整审计链。
@@ -468,6 +472,52 @@ class ActionDispatchMixin:
             f"(scale={self._last_timescale}, no direct order execution)"
         )
         return actions
+
+
+    def _throttle_alert_actions(
+            self, actions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """r281: alert_action 通知冷却去重。
+
+        同一 (alert_type, strategy) 在 cooldown_cycles 内只通知一次；critical 始终放行。
+        被抑制的通知记入 _last_alert_throttle 与 _last_reconciliation.alert_throttle 供审计。
+        """
+        cooldown = max(0, safe_int(getattr(self, "_alert_action_cooldown_cycles", 12), 12))
+        if cooldown <= 0:
+            return actions
+        last_map = getattr(self, "_alert_action_last_cycle", None)
+        if not isinstance(last_map, dict):
+            last_map = {}
+            self._alert_action_last_cycle = last_map
+        cycle = safe_int(getattr(self, "_cycle_count", 0), 0)
+        kept: List[Dict[str, Any]] = []
+        suppressed: List[Dict[str, Any]] = []
+        for action in actions:
+            if not isinstance(action, dict) or action.get("type") != "alert_action":
+                kept.append(action)
+                continue
+            if str(action.get("level") or "") == "critical":
+                kept.append(action)
+                continue
+            key = f"{action.get('alert_type') or ''}:{action.get('strategy') or ''}"
+            last = last_map.get(key)
+            if last is not None and cycle - int(last) < cooldown:
+                suppressed.append({
+                    "alert_type": action.get("alert_type"),
+                    "strategy": action.get("strategy"),
+                    "cycles_since_last": cycle - int(last),
+                })
+                continue
+            last_map[key] = cycle
+            kept.append(action)
+        self._last_alert_throttle = {
+            "cooldown_cycles": cooldown,
+            "suppressed_count": len(suppressed),
+            "suppressed": suppressed[:10],
+        }
+        reconciliation = getattr(self, "_last_reconciliation", None)
+        if isinstance(reconciliation, dict):
+            reconciliation["alert_throttle"] = self._last_alert_throttle
+        return kept
 
 
     def _reconcile_actions(self, actions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

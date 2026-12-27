@@ -66,10 +66,21 @@ def _utilization_gap_component(perception: Dict[str, Any], prev_gap: Optional[fl
     util = _coerce_dict(perception.get("capital_utilization"))
     if not util or util.get("available") is False:
         return None
+    current = safe_float(
+        util.get("current_utilization", util.get("utilization_rate")), 0.0)
+    target = safe_float(
+        util.get("dynamic_target", util.get("target_utilization")), 0.0)
+    cap_raw = util.get("capacity_target")
+    if cap_raw is not None:
+        cap = safe_float(cap_raw, 0.0)
+        if cap > 0:
+            target = min(target, cap)
+    if target > 0:
+        # r281: 达成率口径；util=0% 时不因 target<min_gap 被误判满分
+        return max(0.0, min(1.0, current / target))
     gap_raw = util.get("utilization_gap")
     if gap_raw is None:
-        gap_raw = safe_float(util.get("current_utilization"), 0.0) - safe_float(
-            util.get("dynamic_target"), 0.0)
+        gap_raw = current - target
     gap = abs(safe_float(gap_raw, 0.0))
     if gap <= max(0.0, min_gap):
         return 1.0

@@ -180,10 +180,10 @@ def test_build_proxy_feedback_components_and_score():
     comp = proxy["components"]
     assert comp["execution_success"] == pytest.approx(0.5)
     assert comp["alert_resolution"] == pytest.approx(0.5)
-    assert comp["utilization_gap"] == pytest.approx(1.0)
+    assert comp["utilization_gap"] == pytest.approx(0.4019)
     assert comp["weight_tracking"] == pytest.approx(1.0)
     assert comp["projection_accuracy"] == pytest.approx(0.9)
-    assert proxy["score"] == pytest.approx(0.74)
+    assert proxy["score"] == pytest.approx(0.6204, abs=1e-4)
 
 
 def test_build_proxy_feedback_unavailable_when_no_signals():

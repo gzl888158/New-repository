@@ -1,0 +1,86 @@
+r278 AGI 短板深化：目标权重仲裁 + 趋势去噪 + 实时 HHI + pending TTL/告警降噪
+依据：用户确认「按 r278 直接实施 1–4（含单测、门禁、全量回归、文档台账）」。时间 2026-12-27
+14:0x–15:0x；系统运行中（boot commit 732ca2a，engine heartbeat pid=23316），本轮未重启。
+
+一、问题依据（r278 分析，实盘 cycle 7262）
+1) AGI 减配被 DynamicAllocator 回拉：13:22/13:27/13:42/13:47/13:52 每周期 AGI 将 grid
+   0.49→0.40（target 0.1，applied -0.09），35s 级 `DynamicAllocator synced` 按 target≈0.5
+   回拉（0.3880→0.4216→…→13:56:51 回到 0.4922），目标 0.1 永不收敛且每周期重复同动作。
+2) `utilization_rising` 假阳性：利用率 0.4% 时同时报 `low_capital_utilization 0.4% 低于阈值 10%`
+   与 `utilization_rising 资金利用率连续 3 周期上升（当前 0.4%），杠杆持续放大`（仅窗口 3 严格递增，
+   无绝对水平/最小增量门槛），并生成 reallocate decrease target 0.15 候选。
+3) `high_concentration 100%` 陈旧且口径混杂：贡献快照目录 13:17:29（启动时 grid=0/ema=1 → HHI=1.0），
+   analysis 循环 3600s 才刷新；实际实时权重 grid≈0.49/ema≈0.51（HHI≈0.50）。
+4) 僵尸 pending 与现货告警噪声：`pending_actions_stale` 2 条来自 cycle 3506（2026-10-16，
+   等待 1734h，spot_grid/spot_martingale reallocate），无 TTL/清理；`spot_overweight` 74 种现货
+   每周期 warning，但现货策略不在可执行计划被 `_spot_hold_actions` 跳过 → 只告警无动作。
+
+二、修复内容（r278）
+1) 目标权重持久化/仲裁（P0）：
+   - `risk/_adaptive_signal_relaxation.py` 新增 `set_agi_allocation_target(strategy, target,
+     ttl_seconds=1800)`、`get_agi_allocation_targets()`（自动清理过期）与
+     `_apply_agi_allocation_ratchet(weights, enabled_names)`：未过期 AGI 目标下，DynamicAllocator
+     同步结果只能朝目标方向移动（目标低于当前则不得拉高、目标高于当前则不得压低），被约束策略
+     权重固定、差额按比例重分配给其余启用策略，避免归一化再次冲掉约束。
+   - `risk/adaptive_controller.py` `_sync_dynamic_allocator`：`_pin_graced_weights` 后、赋值
+     `_dynamic_allocations` 前调用 `_apply_agi_allocation_ratchet(new_weights, enabled_names)`。
+   - `orchestration/scheduler/_agi_orchestrator.py` `_reallocate_deployer`：真实 deploy 成功时登记
+     AGI 目标覆盖（TTL 读 `agi_orchestrator.allocation_target_ttl_seconds`，默认 1800s），
+     `already_at_target` 时刷新覆盖 TTL 防漂移；返回 `override_registered`/`override_ttl_seconds`。
+   - `config.yaml`：`agi_orchestrator.allocation_target_ttl_seconds: 1800`。
+2) utilization_rising 去噪（P1）：
+   - `_config_schema.py` `UtilizationTrendGuardCfg` 新增 `min_utilization`（默认 0.05）、
+     `min_step`（默认 0.005）并钳制 [0,1]。
+   - `_diagnostic_account_plugins.py` 趋势守卫：要求当前利用率 ≥ min_utilization 且相邻每步增量
+     ≥ min_step；0.4% 微波动不再误报；`config.yaml` `utilization_trend_guard` 增加
+     `min_utilization: 0.05`、`min_step: 0.005`。
+3) 实时 HHI 集中度（P1）：
+   - `_orchestrator.py` 新增 `set_allocation_weights_provider(provider)` 与
+     `self._allocation_weights_provider`。
+   - `_perception.py` 新增 `_apply_live_concentration(contrib)`：用实时部署权重（provider）计算
+     HHI 覆盖陈旧快照 concentration，写入 `concentration_source=live_allocations` 与
+     `concentration_timestamp`；provider 不可用时保留快照值并标注
+     `concentration_source=contribution_snapshot`。
+   - `orchestration/scheduler/_agi_orchestrator.py` 新增 `_agi_allocation_weights_snapshot()`
+     （读 `adaptive_controller.get_allocations()`，过滤正权重并附 timestamp）；
+     `_config_builder.py` 注入 `set_allocation_weights_provider(self._agi_allocation_weights_snapshot)`。
+   - `_diagnostic_account_plugins.py` `high_concentration` 告警新增
+     `concentration_source`、`concentration_timestamp` 字段。
+4) pending TTL + 告警降噪（P1/P2）：
+   - `core/restricted_execution_channel.py`：`__init__` 新增 `pending_ttl_seconds=86400`；
+     `route()` 每轮路由前调用 `expire_stale_pending()`；新增 `expire_stale_pending(now=None)`
+     将超 TTL 的 pending 标 `status=expired`/`expired_at`/`expired_reason=ttl_exceeded:Ns` 落盘，
+     发布 `AGI_ACTION_EXPIRED` 审计事件并累计 `stats.expired`；`get_pending_summary()` 仅统计
+     `status=pending`（不再把 confirmed/rejected/expired 计入）；`stats` 初始化新增 `expired: 0`。
+   - `_config_builder.py` 通道构造传 `pending_ttl_seconds=agi_cfg.get("pending_action_ttl_seconds", 86400)`；
+     `config.yaml` `agi_orchestrator.pending_action_ttl_seconds: 86400`。
+   - `_diagnostic_account_plugins.py` `spot_overweight`：若 `perception.orchestration_view.enabled_strategies`
+     不含任何现货策略，则降级为 `level=info` + `actionable=False`（dispatch 仅对 critical/warning
+     生成 alert_action，不再每周期通知）；现货策略可执行时保持 warning + `actionable=True`。
+
+三、测试与门禁
+- 新增 `tests/unit/test_r278_agi_capability_hardening.py` 19 例：
+  棘轮阻断回拉/允许朝目标移动/增配下限/过期忽略、部署器登记覆盖与已在目标刷新覆盖、
+  scheduler 权重快照过滤正权重、utilization_rising 微噪声与最小步长不触发/有效上升触发、
+  趋势守卫配置默认与覆盖、实时 HHI 覆盖陈旧快照/无 provider 回退/告警携带 source 且实时 HHI
+  抑制告警、pending 过期标记/审计计数/0 TTL 禁用/summary 仅计 pending/route 自动清理、
+  spot_overweight 不可执行降级 info 与可执行保持 warning。
+- 定向回归：r278 19 passed；r278+r277+r276+r263+quant_agi_orchestrator+action_efficacy+
+  restricted_execution_channel+spot_hold_guard+r273+adaptive_strategy_updates 10 文件 781 passed。
+- 门禁：complexity 显式 `--update` 刷新基线（620 文件/283854 LOC，较 r277 283588 净增 +266 LOC，
+  超长函数 107 不变）；architecture PASS（包 21/环 1）；blocking_rest_guard PASS（存量 9，
+  敏感方法 41）；blocking_rest_transitive 存量 9 未新增；dependency_guard PASS（反向边 0）；
+  init_residue_guard PASS（违规 0）。
+- 全量回归：9885 passed, 1 skipped, 0 failed in 481.63s（系统运行中执行），证据见
+  docs/ops/_r278_full_regression.txt。
+
+四、边界与观察
+- 本轮仅代码/测试/配置/文档改动，未重启（新代码需用户确认后装载）；未改密钥/DB/杠杆/仓位上限/
+  风控阈值/白名单，未 push。
+- 重启后观察：
+  ① AGI reallocate grid decrease 登记覆盖后，`DynamicAllocator synced` 不再把 grid 拉回 0.5，
+     grid 权重逐周期向 0.1 收敛（约 3–4 个周期），到目标后 already_at_target 刷新覆盖 TTL；
+  ② `utilization_rising` 在 0.4% 水平不再出现；
+  ③ `high_concentration` 告警消失（实时 HHI≈0.50 < 0.6），告警字段带 `concentration_source=live_allocations`；
+  ④ 启动后首轮 route 将 2 条 2026-10-16 僵尸 pending 标 expired 并发布 AGI_ACTION_EXPIRED，
+     `pending_actions_stale` 消失；`spot_overweight` 降为 info 且不再生成 alert_action。

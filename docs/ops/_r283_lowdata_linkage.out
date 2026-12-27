@@ -1,0 +1,85 @@
+r283 低数据代理兜底、efficacy 迁移与子指标归因、top-level TTL、感知缺口显式化
+时间：2026-12-27 19:00–20:00；提交 4029f91（主改动）、1e69ef0（杠杆防御闸）、33581ca（risk_response 全面优先）；
+最终运行 boot commit=33581ca、engine pid=31180（第九次重启，19:41:19）。
+
+一、修复内容
+1. 低数据期代理兜底（P1）
+- `_config_init.py`：新增 `_offensive_proxy_cold_start_enabled`(默认 True)、
+  `_offensive_proxy_cold_start_min_score`(默认 0.5)、`_param_adapt_proxy_enabled`(默认 True)、
+  `_param_adapt_proxy_low_score`(默认 0.35)，初始化 `_last_proxy_feedback`。
+- `_perception.py`：`_attach_proxy_feedback` 同步写 `self._last_proxy_feedback`。
+- `_action_dispatch.py` `_param_adjust_actions`：health N/A 且 proxy 可用 score<0.35 时，
+  对 possible_consecutive_losses/strategy_losing_streak 策略生成防御性 param_adjust（leverage）；
+  目标固定最低杠杆 1.0（1e69ef0 修正，避免 `_param_declining_leverage=2.0` 反向抬杠杆），
+  reason 含 `proxy_feedback_low` 与 proxy_score。
+- `orchestration/scheduler/_agi_orchestrator.py` `_param_adjust_deployer`：安全闸——reason 含
+  `proxy_feedback_low` 且 param=leverage 时，若 value>=当前 config leverage 则返回
+  `proxy_fallback_not_defensive` 不部署。
+- `_diagnostic_account_plugins.py` `_offensive_candidates_and_alert`：无健康候选时，proxy
+  available 且 score>=0.5 可为 enabled 策略生成代理冷启动候选（记 proxy_cold_start 并加入
+  cold_start，受 cold_start_scale、冷却、max_target 与下游风控约束；range 模式仅限
+  range_bound 策略集合）。
+2. efficacy 历史迁移与子指标归因（P2）
+- `_learning_state.py` 加载 learning_state 时归档：action_type 为 alert_action /
+  allocation_recommendation 的遗留样本，以及 metric 为 strategy_health/portfolio_health 且
+  verdict=unchanged、baseline=current=0 的零信号样本；记 `_efficacy_legacy_archived_count`。
+- `_action_efficacy.py`：`_efficacy_metric_value` 支持 `proxy_<component>`；登记回退时
+  reallocate/allocation_auto_action/idle_cash_deploy 优先 `proxy_weight_tracking`，再兜底
+  `proxy_feedback`（r279 测试同步更新为 proxy_weight_tracking baseline 1.0）。
+3. top-level sticky TTL 与 optimization_advised 闭环（P2）
+- `core/top_level_agi.py`：新增 `linkage_flag_ttl_seconds`(默认 1800s)、`_linkage_set_at`、
+  `_mark_linkage_flag`（仅 False→True 记录时间戳，不每周期刷新）、`_expire_linkage_flags`；
+  funding_rebalance_needed/optimization_pause_advised/optimization_advised 到期复位；
+  optimization_advised 每个闲置高企轮次只提示一次，TTL 到期后需 idle_pct 回落再上穿才重新提示；
+  提取 `_idle_action_suggestions` 保持 `_diagnose_linkage` 不超长（超长函数 107 不变）。
+- `_coordination.py`：ADVISORY_RULES 新增 top_level_optimization_advised（observe_only，
+  waiver=idle_deploy_observed_no_auto_action，cooldown 3600）；apply_coordination_to_decision
+  在 linkage.optimization_advised=true 时写入 advisory_plan（不重复进 advisories 列表）。
+4. 感知缺口与 dust 交接（P2）
+- `_perception.py`：perception["perception_gaps"] 显式输出 correlation/freeze_state 不可用原因。
+- `_diagnostic_account_plugins.py`：spot_overweight 不可执行时附 handoff=ops_spot_dust_cleanup。
+5. r283 实盘暴露并修复的联动缺陷
+- ①首次 r283 重启（19:13:42 boot 4029f91）cycle 7322 中 proxy score=0.0（重启首周期执行反馈
+  样本为 0）触发 proxy_feedback_low，把 grid leverage 从 config 1.0 抬到 2.0（
+  `_param_declining_leverage=2.0`）；立即修正目标为 1.0 + deployer 防御闸（提交 1e69ef0），
+  19:21:08 重启恢复 grid 1.0（config.yaml 始终 1.0），cycle 7323 验证无 param_adjust、proxy=1.0。
+- ②cycle 7325 出现 risk_response grid decrease 0.1 + net_exposure_guard ema_trend decrease 0.15，
+  r279 归一化为 grid 0.4/ema 0.6，稀释并反向抬高 grid；修正
+  `_suppress_concentration_under_risk_response` 为 risk_response 存在时抑制对手策略任何
+  decrease（集中度前缀记 risk_response_priority_concentration，其它记
+  risk_response_priority_decrease），提交 33581ca；19:41:19 第九次重启装载。
+6. 测试：test_r281 增至 14 例、test_r279 增 net_exposure_guard 抑制例；r279+r281 35 passed；
+   定向 quant_agi_orchestrator/top_level_agi/r263 等 662 passed；complexity 基线 621 文件/
+   284814 LOC（较 r282 284622 +192，超长函数 107 不变）、architecture/blocking_rest/
+   transitive/dependency/init_residue PASS；全量回归 9920 passed / 1 skipped / 0 failed /
+   948.77s（`docs/ops/_r283_full_regression.txt`，并发 CPU 较慢）。
+
+二、最终重启（第九次，19:41:19，装载 33581ca）
+- stop.py 全部退出/残留清理/8080 释放，独立复核 zero；WMI ReturnValue=0 pid=13848，ready 10s；
+  boot_fingerprint commit=33581ca pid=31180 start 19:41:19 tree_clean=false dirty_count=1
+  （唯一未跟踪文件为当时未提交的 `_r283_full_regression.txt`，dirty_py=[]、config_dirty=[]）；
+  19:43:11 与 19:58:46 两次 health HTTP 200 status=ok/trading_engine=healthy/
+  trading_ready=true/trading_paused=false/risk_state_fresh=true（age 11.77s/15.52s）/
+  watchdog_phase=running/heartbeat_age 1s/5s/kill_switch=false/restart_count=0；
+  heartbeat pid=31180 uptime 1041.3s。
+
+三、实盘验证
+- cycle 7323（19:27:07，防御闸后）：proxy score=1.0 components={execution_success 1.0}；
+  actions=[reallocate grid decrease 0.1, alert_action possible_consecutive_losses,
+  alert_action execution_starvation]；无 param_adjust、无 Grid leverage hot-update；grid 0.48→0.388。
+- cycle 7332（19:47:03，最终 33581ca 首周期）：alloc_w grid 0.479823/ema 0.520177；
+  perception_gaps={correlation: unavailable: no_ready_strategy_correlation,
+  freeze_state: unavailable: no_freeze_state_data}；spot_overweight info 带
+  handoff=ops_spot_dust_cleanup；alerts 含 execution_starvation；actions=[grid decrease 0.1,
+  alert_action possible_consecutive_losses, alert_action execution_starvation]；
+  reconciliation kept=3/dropped=0，alert_throttle.suppressed_count=0（首周期）；
+  efficacy samples=64/raw_samples=88/unmeasurable=24/improved=29/pending=0/alert=false
+  （迁移前 raw_samples=300/unmeasurable=257）；reflection decision_quality=0.8/risk_appetite=0.55；
+  grid leverage 保持 1.0，无 param_adjust 部署。
+- 日志（19:41–19:58）：ERROR/CRITICAL 18 条均为已知噪音（#368 脏树 1、#486 1、#129 liveness 约 16），
+  Traceback=0。
+
+四、仍待实施
+- 重启后 `_dynamic_allocations` 回落 0.48 基线（AGI 目标权重/覆盖未跨重启持久化）；
+- range_bound 配置对齐（oscillation_harvest 仍 disabled、0 评估样本，进攻当前因趋势强度 0.433<0.6
+  未触发；代理冷启动已就绪但需 regime/强度/质量门通过才生效）。

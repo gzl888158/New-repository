@@ -61,7 +61,8 @@ HOT_RELOAD_CALL_SITES = {
 }
 #: 第 73 轮 #257：`_dynamic_allocations` 的写点面（首版只数到 10，漏把另外 10 条
 #: 命名排除项算进分母；普查结论是 20 条**全部落在活对象上**，且从未入调参账本）。
-DYNAMIC_ALLOC_LIVE_WRITES = 20
+#: r284 新增持久化恢复写点 `_load_dynamic_allocations_state`（仍为活对象旁路写点）。
+DYNAMIC_ALLOC_LIVE_WRITES = 21
 #: 每条字面量的出处（#289 第 7 项：日志字面量不能凭记忆编，必须能反查到源码）。
 #: 值 = 该字面量必须至少存在于其中一份生产文件；多份＝归属有歧义，必须另登记。
 FINGERPRINT_SOURCES = {

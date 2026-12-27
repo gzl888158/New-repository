@@ -497,9 +497,9 @@ class AdaptiveController(AdaptiveRiskBudgetMixin, AdaptiveOrphanPositionMixin, A
                 if restored:
                     self._agi_allocation_targets = restored
             logger.info(
-                "[AllocationPersist] restored dynamic allocations from %s: %s",
-                path,
-                {k: round(v, 4) for k, v in self._dynamic_allocations.items() if v > 0},
+                "[AllocationPersist] restored dynamic allocations from "
+                f"{path}: "
+                f"{ {k: round(v, 4) for k, v in self._dynamic_allocations.items() if v > 0} }"
             )
             return True
         except Exception as e:

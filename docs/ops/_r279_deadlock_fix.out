@@ -1,0 +1,69 @@
+r279 观察期发现：全启用策略同周期集体减仓死锁 → 按比例归一修复（提交 9391223）并第三次重启验证
+时间：2026-12-27 15:14–15:59；当前运行 boot commit=9391223、engine pid=7544。
+
+一、观察期发现（8ad982f，cycle 7277–7281）
+- 15:14:16 cycle 7277：risk_response 生成 `reallocate grid decrease target 0.1`
+  （possible_consecutive_losses：grid 累计亏损 -0.11/2 笔），portfolio_concentration_trend
+  生成 `reallocate ema_trend decrease target 0.2`（组合集中度连续上升，ema 85%→20%）。
+  两条 decrease 顺序执行：grid 0.2681→0.1389 释放权重倒给 ema（ema 0.7319→0.8611），
+  随后 ema 0.8611→0.8120 又把释放权重倒回 grid（grid 0.1389→0.1880）。
+- 结果：grid 在 0.14–0.19 间振荡（7277 0.1880 / 7278 0.1545 / 7279 0.1499 / 7281 0.1492），
+  永不到达 0.1；ema 升至 0.81–0.85，HHI 0.7387（live_allocations）触发 high_concentration
+  与 portfolio_concentration_rising 常驻告警；每周期 2 条 reallocate deployed 审计噪声。
+- 根因：启用策略权重和恒为 1；当所有启用策略（[grid, ema_trend]）同周期都被 decrease
+  且目标之和 0.3 < 1 时，任何一条 shift 都会把释放权重倒给对手，目标数学上不可同时满足。
+
+二、修复（提交 9391223）
+- `orchestration/quant_agi_orchestrator/_action_dispatch.py` 新增
+  `_renormalize_all_enabled_decreases(best_realloc)`，由 `_reconcile_actions` 第 5 步调用：
+  当所有启用策略均有 reallocate decrease 且目标之和 0 < sum < 1 时，按比例归一到和为 1
+  （grid 0.1 / ema 0.2 → grid 0.3333 / ema 0.6667），保留 `target_allocation_raw` 与
+  `reconciled_reason=all_enabled_decrease_renormalized`，写入
+  `_last_reconciliation["renormalized_decrease"]`；仅单策略减仓或非全启用集合不触发。
+  抽出独立方法避免 `_reconcile_actions` 超长（超长函数维持 107 个）。
+- 测试：`test_r279_agi_p2_hardening.py` 增 2 例（全启用集体减仓归一为 0.3333/0.6667 并记录
+  raw/reason/renormalized_decrease；单策略减仓保持 0.1 不变）共 17 例；定向 r279+
+  quant_agi_orchestrator+r230 638 passed。
+- 门禁：complexity 刷新基线 621 文件/284398 LOC（较 8ad982f 284344 +54，超长函数 107 不变）、
+  architecture PASS（21/1）、blocking_rest_guard PASS（9，敏感方法 41）、transitive 存量 9
+  未新增、dependency 0、init_residue 0；全量回归 9904 passed / 1 skipped / 0 failed / 482.14s
+  （`docs/ops/_r279_deadlock_fix_full_regression.txt`）。
+
+三、第三次重启（15:37:50，装载 9391223）
+- 停栈：stop.py 完成（6 进程退出、清理 app.lock/heartbeat.json/startup_status.json、
+  8080 释放），独立复核项目 python 进程 zero、8080 无 LISTENING；本次输出未截取到在途单行。
+- 启动：WMI Win32_Process.Create ReturnValue=0 ProcessId=24980；READY elapsed=10s；
+  boot_fingerprint commit=9391223 pid=7544 start 15:37:51 tree_clean=false dirty_count=1
+  （唯一未跟踪文件为当时尚未提交的 `_r279_deadlock_fix_full_regression.txt`，dirty_py=[]、
+  config_dirty=[]）；15:39:38 health HTTP 200 status=ok/trading_engine=healthy/
+  trading_ready=true/trading_paused=false/risk_state_fresh=true(age=1.33s)/
+  watchdog_phase=running/heartbeat_age=6s/kill_switch=false/restart_count=0；
+  15:59:15 health ok/fresh（risk_state age=8.32s、heartbeat_age=2s、pid=7544 uptime=1281.5s）。
+- 实盘验证（cycle 7282–7285）：
+  ①7282 15:43:40：grid 0.4712→0.3779；7283 15:48:43：grid 0.3779→0.2681；
+  ②7284 15:53:45：alerts 含 high_concentration/portfolio_concentration_rising；
+    actions=[reallocate grid decrease target_allocation=0.3333 raw=0.1
+    reconciled_reason=all_enabled_decrease_renormalized, reallocate ema_trend decrease
+    target_allocation=0.6667 raw=0.2 同 reason]；reconciliation.renormalized_decrease=
+    [{grid, raw 0.1→0.3333}, {ema_trend, raw 0.2→0.6667}]；日志
+    `[AGI-Act] all-enabled decrease deadlock renormalized: {'grid': 0.1, 'ema_trend': 0.2} ->
+    {'grid': 0.3333, 'ema_trend': 0.6667}`；部署 grid 0.2681→0.3129、ema 0.6871→0.6573，
+    最终 grid≈0.3427/ema≈0.6573；
+  ③7285 15:58:47：alloc_w grid 0.342745/ema 0.657255，concentration=0.5495
+    source=live_allocations（<60%），high_concentration 与 portfolio_concentration_rising
+    告警消失；plan grid 0.342745/ema 0.657255、max_gap=0.0、planned=[ema_trend, grid]、
+    unallocated=[]、coverage=1.0；proxy score=0.7612（exec 1.0/util 1.0/weight_tracking
+    0.9253/alert_resolution 0.0）；reflection score_source=proxy、decision_quality=0.8284、
+    risk_appetite=0.5261；efficacy samples=20/improved=13/pending=3/alert=false；
+    仅 grid decrease 0.1 一条（HHI 0.5495 未触发集中度趋势），15:58:49 执行
+    grid 0.3427→0.2268；DynamicAllocator synced 未回拉（old=new=0.226759）。
+- 日志（15:37–15:59）：ERROR/CRITICAL 21 条均为已知噪音（#368 脏树 1、#486 1、#129 liveness
+  约 13、网络/WebSocket 连接重试与超时 6），Traceback=0。
+
+四、残留观察（需策略口径决策）
+- 两策略池中 HHI≤0.6 要求 grid≥约 0.276（g²+(1-g)²≤0.6）；7285 将 grid 降到 0.2268 后
+  HHI≈0.65，下一周期 high_concentration/portfolio_concentration_rising 会再次触发 ema 减仓
+  0.2，归一后 0.333/0.667 又把 grid 拉回 0.33 附近 → 可能形成 0.23–0.34 的 2 周期振荡，
+  grid 仍达不到 risk_response 的 0.1 目标，且每周期仍有 1–2 条 reallocate deployed。
+- 这是「连续亏损风险收敛（grid→0.1）」与「组合集中度上限（HHI≤0.6）」在两策略池中的
+  政策冲突，需明确优先级或引入第三种承接（闲置现金/降低总部署）才能彻底收敛。

@@ -1,0 +1,106 @@
+r279 AGI 剩余 P2 深化：plan/实际权重双口径 + 低成交期代理反馈 + advisory/linkage 闭环
+依据：用户确认「实施剩余 P2 三项」（清单中 P0/P1 四项已在 r278 提交 ef48411）。时间
+2026-12-27 14:20–14:32；系统运行中（boot commit 732ca2a，engine heartbeat pid=23316），
+本轮未重启。
+
+一、问题依据（r278 分析 cycle 7262）
+1) plan 与实际部署权重双口径：`coordination: planned=[grid], unallocated=[ema_trend],
+   coverage=0.5`；`allocation_plan.strategy_allocations` 只有 grid（target 1.0），但实际
+   `_dynamic_allocations` grid≈0.49/ema≈0.51，ema 一直在部署池中；动作生成器看 plan 权重、
+   `_reallocate_deployer` 看 `_dynamic_allocations` 当前值；`enabled_strategy_unallocated` 常驻。
+2) 反思/学习/置信度低成交期失明：grid `total_trades=2 < min_health_sample=10` → health=N/A；
+   `efficacy samples=0/pending=0`（r277 去毒后诚实为空）；`reflection: health_score=0.0,
+   decision_quality=0.5, risk_appetite=0.4999`；`offense_quality_score={}`、`last_offensive_cycle={}`、
+   `projection_accuracy actual=0.0`、`correction_factor=0.5` 全默认值。
+3) 顶层联动/统筹 advisory 未闭环：`top_level_linkage: funding_rebalance_needed=true,
+   optimization_advised=true, health_grade=N/A`；只发 `top_level_funding_rebalance` 等
+   info/warning 告警，无动作映射或豁免规则，每周期重复；`coordination.advisories` 仅字符串列表。
+
+二、修复内容（r279）
+1) plan 与实际权重双口径统一：
+   - `_perception.py`：`_apply_live_concentration(contrib, perception)` 同步写入
+     `perception["allocation_weights"]={"available":true,"weights":{...},"timestamp":...}`；
+     初始化默认 `{"available": false, "weights": {}, "timestamp": None}`。
+   - `_coordination.py` 新增 `reconcile_plan_with_live_weights(plan, enabled_names, perception,
+     rationale)`：启用策略无 24h 贡献（冷启动/观测态）时纳入 plan——有实时部署权重则以其作为
+     观测权重（`cold_start=True, source=live_observation`），并按剩余份额等比缩放已覆盖策略
+     权重使总和≈1；无实时权重则以 0 权重观测纳入（`source=cold_start_observation`）不改既有
+     权重；输出 `plan_actual_reconciled`、`cold_start_strategies`、`plan_actual_max_gap`、
+     `plan_actual_weights={"plan":..., "actual":...}`。
+   - `_decision_core.py`：分配计划生成后调用 `reconcile_plan_with_live_weights(...)`。
+   - `apply_coordination_to_decision`：`coordination` 新增 `plan_actual_weights`（reconciled/
+     cold_start/max_gap/plan_weights/actual_weights）；max_gap 超过阈值（默认 0.15）时
+     `advisories` 增加 `plan_actual_weight_gap`；计划纳入冷启动策略后 `unallocated_strategies`
+     归零、`allocation_coverage` 升至 1.0。
+   - `diagnose_coordination_gaps`：`enabled_strategy_unallocated` 若策略存在实时权重，告警带
+     `observed_weights` 与「已按实时权重纳入分配计划」文案，`actionable=False`，冷却 3600s。
+2) 低成交期代理反馈（proxy feedback）：
+   - 新增 `orchestration/quant_agi_orchestrator/_proxy_feedback.py`：
+     `build_proxy_feedback(perception, report, *, last_execution_result, prev_alert_types,
+     cur_alert_types, prev_util_gap, prev_projection_accuracy, min_utilization_gap=0.05)`
+     计算 5 个不依赖健康度的分量并加权聚合（execution_success 0.3：可执行动作 deployed+0.5×queued，
+     排除 alert_action/allocation_recommendation；alert_resolution 0.2；utilization_gap 0.2：
+     gap≤min_gap 记 1.0，否则按相对上周期收敛度 0.5+0.5×improvement；weight_tracking 0.2：
+     1-0.5×Σ|plan-actual|；projection_accuracy 0.1：1-|median_bias-1|，仅样本充足非低置信）；
+     无可用分量时 `available=False, score=None`（不编造）。
+   - `_perception.py`：`_attach_proxy_feedback(perception)` 在感知末尾挂载 `proxy_feedback`
+     （使用上周期执行结果/告警类型/推算准确度/利用率 gap 与当前实时权重）。
+   - `_lifecycle_reflection.py` `_reflect`：输出 `reflection.proxy_feedback`；
+     `health_measurable = total_trades >= min_health_sample`；健康度不可测且代理可用时
+     `decision_quality`（与既有记忆质量混合或直接取 `0.5+(proxy-0.5)*0.6`，钳 [0.2,0.8]）与
+     `risk_appetite`（`0.5*base + 0.5*(0.5+(proxy-0.5)*0.2)`，proxy_appetite 钳 [0.4,0.6]）
+     由代理温和驱动，`reflection.score_source="proxy"`、`health_measurable` 落盘；同时记录
+     `_prev_alert_types`/`_last_alert_types`/`_last_utilization_gap`/`_last_projection_accuracy`
+     供下周期计算。
+   - `_action_efficacy.py`：新增 `metric="proxy_feedback"` 读取 `perception.proxy_feedback.score`；
+     登记动作时若健康度不可测（baseline=None）且代理可用，则以代理分数为基线登记，评估与
+     汇总沿用 r277 去毒逻辑。
+3) advisory / linkage 闭环：
+   - `_coordination.py` 新增 `ADVISORY_RULES` 与 `advisory_rule(name)`：
+     top_level_funding_rebalance → actionable=False, dispatch=observe_only,
+     waiver_reason=no_top_level_rebalance_executor, cooldown=3600s；
+     top_level_optimization_pause → actionable=False, dispatch=alert_throttled,
+     waiver_reason=ops_review_required, cooldown=3600s；
+     pending_actions_stale → actionable=True, action_type=pending_cleanup,
+     handler=restricted_channel.expire_stale_pending, cooldown=300s；
+     enabled_strategy_unallocated → actionable=False, waiver_reason=cold_start_observation_in_plan,
+     cooldown=3600s；plan_actual_weight_gap → actionable=False, waiver_reason=reconciled_in_plan。
+   - 新增 `_advisory_cooldown_ready(host, name)`：首次必发、冷却期内静默，状态存
+     `host._advisory_last_emitted`；`diagnose_coordination_gaps` 对各 advisory 应用冷却并在
+     告警上写 `actionable/waiver_reason/action_type/handler/dispatch` 元数据。
+   - `apply_coordination_to_decision` 新增 `coordination.advisory_plan`（每个 advisory 的
+     status=open/waived + 规则元数据），rationale 显式注明「仅观测：无顶层再平衡执行器，已显式
+     豁免动作」「已显式豁免动作，冷却 3600s」「已映射 expire_stale_pending 自动清理」；
+     `advisories` 保持字符串列表向后兼容。
+
+三、测试与门禁
+- 新增 `tests/unit/test_r279_agi_p2_hardening.py` 14 例：冷启动按实时权重纳入计划（grid 1.0→0.49、
+  ema 0.51、gap=0）、无实时权重按 0 观测纳入且不改既有、coordination 暴露 plan_actual_weights/
+  coverage=1.0、plan_actual_weight_gap 显式豁免、代理反馈五分量与加权分数 0.74、无信号
+  available=False/score=None、健康度不可测时 reflection 用 proxy（decision_quality 0.68、
+  risk_appetite 0.53、score_source=proxy、efficacy 以 proxy_feedback 登记基线 0.8）、健康度可测
+  保持 health 源、perceive 挂载 proxy_feedback/allocation_weights、ADVISORY_RULES 映射与豁免、
+  advisory 冷却期内不重复告警、pending stale 映射 expire_stale_pending、enabled_unallocated 带
+  observed_weights、advisory_plan 状态（funding/pause=waived、pending=open）。
+- 定向回归：r279 14 passed；r279+r278+r277+r263+quant_agi_orchestrator+action_efficacy+r276+
+  restricted_execution_channel+adaptive_strategy_updates+r273 10 文件 780 passed。
+- 门禁：complexity 显式 `--update` 刷新基线（621 文件/284329 LOC，较 r278 283854 净增 +475 LOC，
+  新增 1 文件 `_proxy_feedback.py`，超长函数 107 不变）；architecture PASS（包 21/环 1）；
+  blocking_rest_guard PASS（存量 9，敏感方法 41）；blocking_rest_transitive 存量 9 未新增；
+  dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
+- 全量回归：9899 passed / 1 skipped / 0 failed / 476.54s（运行中执行，`docs/ops/_r279_full_regression.txt`）。
+
+四、边界与观察
+- 本轮仅代码/测试/基线/文档改动，未重启（r278+r279 新代码均需用户确认后装载）；未改密钥/DB/
+  杠杆/仓位上限/风控阈值/白名单，未 push。
+- 重启后观察：
+  ① coordination：planned=[grid, ema_trend]、unallocated=[]、coverage=1.0，plan_actual_weights
+     显示 grid≈0.49/ema≈0.51、max_gap≈0；`enabled_strategy_unallocated` 带 observed_weights 且
+     每小时最多一次；
+  ② reflection：health_grade=N/A 时 `score_source=proxy`、proxy_feedback 五分量逐步可用
+     （execution_success 从 channel action_results、alert_resolution 次周期、weight_tracking
+     从 plan vs 实时权重、utilization_gap 从上周期 gap、projection_accuracy 待推算结算）；
+     decision_quality/risk_appetite 不再恒为 0.5/0.4999；efficacy 可登记 `proxy_feedback` 样本；
+  ③ advisories：top_level_funding_rebalance 等按 3600s 冷却最多每小时通知一次且显式
+     waived/waiver_reason；pending_actions_stale 若再出现带 pending_cleanup 映射；
+     advisory_plan 每个 advisory 标注 open/waived。

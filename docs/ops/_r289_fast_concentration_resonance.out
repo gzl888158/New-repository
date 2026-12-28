@@ -50,3 +50,34 @@ r289 P0-5 集中度/组合风险共振在 fast 尺度生成降最高权重动作
 六、后续
 - 待用户确认重启装载；观察期验证 fast 周期 high_concentration / portfolio_risk_resonance
   critical 会生成并部署 ema_trend 降权，HHI 65% 逐步收敛；r288 清理路径在豁免 grid 时触发。
+
+七、重启装载与观察期验证（2026-12-28 12:08–12:15，用户确认「执行重启验证」）
+- 停栈：stop.py 12:08:57，停栈前在途单 0 笔（干净），6 进程退出、残留文件清理、
+  8080 释放；独立复核 CONFIRMED: zero。
+- 启动：WMI ReturnValue=0 pid=28152；startup_status READY elapsed=10s；
+  boot_fingerprint commit=9a0352b role=engine pid=30896 tree_clean=true dirty_count=0；
+  heartbeat pid=30896 start 2026-12-28T12:09:16.701171；8080 LISTENING。
+- 健康：12:11:26 起 status=ok / trading_engine=healthy / trading_ready=true /
+  risk_state_fresh=true(age 18.12s) / kill_switch_enabled=false / restart_count=0；
+  12:15:44 复核 status=ok / risk_state_age 6.13s / heartbeat_age 7s。启动初期
+  pre_boot_snapshot 属 r236 正常预热。
+- 日志：重启后 1762 行，Traceback=0；ERROR/CRITICAL 36 条含停栈前 pid 26588 在
+  12:08 网络瞬断（HTTPSConnectionPool Max retries）及新 boot pid 30896 启动期
+  12:09–12:10 网络/WS 瞬断、#486 首 tick、#129 liveness 14、override_liveness 1；
+  12:11 后 health ok/fresh，无新增故障。
+- r288 清理路径实盘确认（旧 boot 96ae6f5 周期 7513）：11:49:09.952 与 12:04:17.409
+  两次 `[AGI-Act] cleared stale AGI target for grid: target=0.1
+  reason=renormalization_priority_exempted`，grid 陈旧目标被弹出并持久化，P0-4 生效。
+- r289 首周期（cycle 7514，12:15:15，status ok，scale=fast）：
+  * 调仓前 weights grid=0.471176 / ema_trend=0.528824（HHI≈50% < 60%），alerts 12 条
+    含 high_strategy_fee(grid)、portfolio_concentration_rising、profit_concentration、
+    high_trading_cost 等，但无 high_concentration 与 portfolio_risk_resonance；
+  * 因此 r289 新增的 fast 集中度/共振动作本周期未触发（无对应告警）；
+  * actions 仅 grid decrease 0.1（strategy_fee_ratio_guard）；dropped=[grid decrease 0.1
+    reallocate_dedup x2]；部署 grid target 0.1（shift -0.3712，applied -0.0933：
+    0.4712→0.3779）；持久化 weights grid=0.37785411/ema_trend=0.62214589，
+    agi_targets.ema_trend=0.2（12:04:17 设置，expires 12:34:17）、
+    agi_targets.grid=0.1（12:15:16 设置，expires 12:45:16）；
+  * 无 decrease target > current、无 reallocate no effect。
+- 观察待触发：r289 在 fast 周期的 high_concentration / portfolio_risk_resonance 动作
+  需待 HHI>60% 或组合风险共振 critical 重现时实盘验证；代码与单测已验证。

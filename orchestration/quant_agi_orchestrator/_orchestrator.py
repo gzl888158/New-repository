@@ -83,9 +83,6 @@ def _health_grade_for(score: float) -> str:
     return "F"
 
 
-
-
-
 # 动作优先级（越大越优先保留/执行）：风险收敛方向 > 进攻方向 > 通知型。
 # 供 _apply_decision_quality 稳定排序，并与 _reconcile_actions 的冲突消解衔接。
 _ACTION_PRIORITY = {
@@ -211,6 +208,7 @@ class QuantAGIOrchestrator(
         self._pending_actions_provider = None
         self._capital_utilization_provider = None
         self._allocation_weights_provider = None
+        self._allocation_target_clearer = None
 
         self._init_runtime_state()
 
@@ -284,7 +282,8 @@ class QuantAGIOrchestrator(
         """Inject a read-only live allocation weights provider (r278, live HHI)."""
         self._allocation_weights_provider = provider
 
-
+    def set_allocation_target_clearer(self, clearer) -> None:
+        self._allocation_target_clearer = clearer
 
     async def run_cycle(self) -> Dict[str, Any]:
         """执行一个自治闭环 tick，返回结构化的 decision_report。"""

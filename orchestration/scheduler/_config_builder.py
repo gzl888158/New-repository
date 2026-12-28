@@ -172,7 +172,6 @@ from app.services.adaptive_learning import (
 
 from ._boot_equity import apply_boot_equity, resolve_boot_account_info
 
-
 def build_order_persistence_config(root_config):
     """装配巡检/启动同步的 config —— 必须带上 `execution` 段（#450）。
 
@@ -183,7 +182,6 @@ def build_order_persistence_config(root_config):
     cfg = dict(root.get("order_persistence") or {})
     cfg["execution"] = dict(root.get("execution") or {})
     return cfg
-
 
 class ConfigBuilderMixin:
     """配置装配 mixin：按依赖顺序分段构建 TradingScheduler 的全部组件。"""
@@ -1531,6 +1529,8 @@ class ConfigBuilderMixin:
                 self.agi_orchestrator.set_allocation_weights_provider(
                     self._agi_allocation_weights_snapshot
                 )
+                from orchestration.quant_agi_orchestrator._r288_stale_target_cleanup import clear_agi_target
+                self.agi_orchestrator.set_allocation_target_clearer(lambda s, r="": clear_agi_target(getattr(self, "adaptive_controller", None), s, r))
                 self.restricted_execution_channel = RestrictedExecutionChannel(
                     event_store=getattr(self, "event_store", None),
                     alert_manager=getattr(self, "alert_manager", None),

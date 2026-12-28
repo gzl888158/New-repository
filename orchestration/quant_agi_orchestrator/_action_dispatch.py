@@ -85,9 +85,6 @@ def _health_grade_for(score: float) -> str:
     return "F"
 
 
-
-
-
 # 动作优先级（越大越优先保留/执行）：风险收敛方向 > 进攻方向 > 通知型。
 # 供 _apply_decision_quality 稳定排序，并与 _reconcile_actions 的冲突消解衔接。
 _ACTION_PRIORITY = {
@@ -640,6 +637,9 @@ class ActionDispatchMixin:
         #    任何 decrease 变成高于当前权重的反向加仓；冲突时按风险优先级显式豁免。
         renormalized = self._renormalize_all_enabled_decreases(best_realloc, decision, dropped)
 
+        from ._r288_stale_target_cleanup import clear_stale_agi_targets
+        cleared_targets = clear_stale_agi_targets(self, dropped)
+
         # 合并去重后的 reallocate 动作
         kept.extend(best_realloc.values())
         # 合并去重后的 param_adjust 动作
@@ -651,6 +651,7 @@ class ActionDispatchMixin:
             "dropped": dropped,
             "renormalized_decrease": renormalized,
             "risk_response_priority_strategies": risk_priority,
+            "cleared_stale_targets": cleared_targets,
         }
         logger.info(
             f"[AGI-Act] reconciliation: kept={len(kept)}, dropped={len(dropped)}"
@@ -712,7 +713,6 @@ class ActionDispatchMixin:
         """r279/r287: 全启用集体减仓归一；归一目标不得高于当前权重，否则按风险优先级豁免。"""
         from ._r287_risk_guards import renormalize_all_enabled_decreases
         return renormalize_all_enabled_decreases(self, best_realloc, decision, dropped)
-
 
     def _apply_cost_guard(self, actions: List[Dict[str, Any]],
                           decision: Dict[str, Any]) -> List[Dict[str, Any]]:

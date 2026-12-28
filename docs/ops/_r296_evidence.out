@@ -1,0 +1,19 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 56 items
+
+tests\unit\test_r296_cancel_guard.py .........                           [ 16%]
+tests\unit\test_fill_gate_no_ghost.py .......                            [ 28%]
+tests\unit\test_post_only_requote.py ................                    [ 57%]
+tests\unit\test_r187_inflight_concurrency.py ......................      [ 96%]
+tests\unit\test_fill_quantity_correction.py ..                           [100%]
+
+============================= 56 passed in 4.62s ==============================
+evidence_exit=0

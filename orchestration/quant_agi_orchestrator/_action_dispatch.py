@@ -5,23 +5,15 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
-from utils.helpers import safe_div, safe_finite, safe_float, safe_int
-
-from decision.rl_agent import StateEncoding
-from risk.dynamic_allocator import MarketRegime
-
-
-import copy
-from typing import Any, Dict, List, Optional
-
-from loguru import logger
-
 from decision.rl_agent import StateEncoding
 from risk.dynamic_allocator import MarketRegime
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
 from ._range_strategy import _enabled_strategy_names
-
+# r285: 外部同步/手工占位标签不属于资金池策略，不得生成或参与 AGI 权重调仓仲裁
+_PLACEHOLDER_STRATEGIES = frozenset({"sync", "unknown", "manual_override"})
+def _is_placeholder_strategy(strategy: Any) -> bool:
+    return str(strategy or "").strip().lower() in _PLACEHOLDER_STRATEGIES
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
     "trend_bullish": MarketRegime.TRENDING_UP,
@@ -560,7 +552,7 @@ class ActionDispatchMixin:
         risk_reduced: set = set()
         for a in actions:
             strat = a.get("strategy")
-            if strat and _is_risk_reduce(a):
+            if strat and _is_risk_reduce(a) and not _is_placeholder_strategy(strat):
                 risk_reduced.add(str(strat))
 
         # 清除被降风险策略的进攻归因基线：防守性减仓（或进攻加仓被仲裁丢弃）意味着该策略
@@ -583,6 +575,11 @@ class ActionDispatchMixin:
         for a in actions:
             atype = a.get("type")
             strat = a.get("strategy")
+
+            # r285: 占位标签（sync/manual_override）不在资金池内，不生成可部署权重动作
+            if atype in ("reallocate", "param_adjust") and _is_placeholder_strategy(strat):
+                dropped.append({**a, "dropped_reason": "placeholder_strategy_not_in_pool"})
+                continue
 
             # 2. 抑制进攻动作：目标策略已被降风险
             if strat and _is_offensive(a) and str(strat) in risk_reduced:
@@ -668,10 +665,13 @@ class ActionDispatchMixin:
         倒回对手策略或触发 r279 归一稀释目标，导致风险收敛目标（如 grid→0.1）
         永远达不到；以 risk_response 为最高优先级，被抑制动作记 dropped_reason 供审计。
         """
+        enabled = _enabled_strategy_names(self)
         risk_strategies = sorted({
             str(a.get("strategy"))
             for a in best_realloc.values()
             if a.get("strategy")
+            and not _is_placeholder_strategy(a.get("strategy"))
+            and (not enabled or str(a.get("strategy")) in enabled)
             and a.get("action") == "decrease"
             and str(a.get("reason") or "").startswith("risk_response:")
         })

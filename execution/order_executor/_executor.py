@@ -42,6 +42,7 @@ from ._close_qty_guard import CloseQtyGuardMixin
 from ._execution_quality_loop import ExecutionQualityLoopMixin
 from ._execution_stats import ExecutionStatsMixin
 from ._fill_gate import FillGateMixin
+from ._r296_cancel_guard import handle_canceled_unfilled
 from ._ghost_bill_backfill import GhostBillBackfillMixin
 from ._ghost_cleanup import GhostCleanupMixin
 from ._idempotency import (
@@ -63,7 +64,6 @@ from ._stoploss_reconcile import StopLossReconcileMixin
 from ._tp_sl_management import TpSlManagementMixin
 from kernel.manual_override_scope import is_unowned_risk_order, manual_override_whitelist_path
 from ._critical_io import CriticalIoMixin, critical_to_thread
-
 
 class OrderExecutor(
     CriticalIoMixin,
@@ -98,13 +98,10 @@ class OrderExecutor(
         self.sqlite_storage = sqlite_storage
         self._account_manager = account_manager
         self._trade_journal = trade_journal
-
         self._rate_limit = config["execution"]["rate_limit"]["rest_requests_per_second"]
         self._retry_attempts = config["execution"]["retry_attempts"]
         self._slippage_tolerance = config["execution"]["slippage_tolerance"]
-
         self._token_bucket = TokenBucket(self._rate_limit, capacity=20)
-
         self._last_request_time = 0
         self._active_orders: Dict[str, Dict[str, Any]] = {}
 
@@ -1411,6 +1408,9 @@ class OrderExecutor(
         is_limit_unfilled = await self._backfill_fill_from_positions(
             order_data, symbol, pos_side, order_type, fill_sz, fill_px, is_close_signal
         )
+        if handle_canceled_unfilled(order_state, fill_sz, fill_px, is_close_signal,
+                                    symbol, exchange_order_id):
+            return
 
         defer_conditional = is_limit_unfilled
         if defer_conditional and str(order_state).lower() not in ("canceled", "cancelled"):

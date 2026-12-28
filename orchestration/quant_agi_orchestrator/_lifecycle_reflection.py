@@ -20,6 +20,7 @@ from utils.atomic_writer import atomic_write_json
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
 from ._proxy_feedback import build_proxy_feedback
+from ._r292_action_start_closure import annotate_pending_execution, summarize_cycle_closure
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -91,10 +92,6 @@ def _health_grade_for(score: float) -> str:
         return "D"
     return "F"
 
-
-
-
-
 # 动作优先级（越大越优先保留/执行）：风险收敛方向 > 进攻方向 > 通知型。
 # 供 _apply_decision_quality 稳定排序，并与 _reconcile_actions 的冲突消解衔接。
 _ACTION_PRIORITY = {
@@ -139,9 +136,6 @@ _PORTFOLIO_RISK_DIMENSIONS = {
     "profit_concentration": frozenset({"profit_concentration", "profit_concentration_rising"}),
     "tail_risk": frozenset({"high_tail_risk", "tail_risk_rising"}),
 }
-
-
-
 
 class LifecycleReflectionMixin:
     """Auto-decomposed mixin."""
@@ -534,11 +528,17 @@ class LifecycleReflectionMixin:
             "skipped": safe_int(result.get("skipped"), 0),
             "action_results": action_results,
         }
+        pending, _ = self._efficacy_state()
+        annotate_pending_execution(pending, result.get("decision_id"), action_results)
+        self._last_execution_result["closure"] = summarize_cycle_closure(
+            (self._last_report or {}).get("actions"), self._last_execution_result
+        )
         memory_item = {
             "cycle": safe_int(result.get("cycle"), 0),
             "decision_id": str(result.get("decision_id") or ""),
             "timestamp": datetime.now().isoformat(),
             "result": copy.deepcopy(self._last_execution_result),
+            "closure": copy.deepcopy(self._last_execution_result["closure"]),
         }
         self._execution_memory.append(memory_item)
         if self._last_report is not None:

@@ -1,22 +1,18 @@
 """动作效果闭环（action efficacy / credit assignment）
 =====================================================
 补齐「派发成功 ≠ 动作起效」的缺口：
-
   1. 每个周期动作生成后登记基线：动作类型、目标策略、评估指标与基线值；
   2. 经过 eval_window_cycles 个周期，用同一指标对比，判定
      improved / unchanged / deteriorated；
   3. 汇总各动作类型的起效率，写入 decision_report["efficacy"]，
      并由诊断消费（action_inefficacy 告警）。
-
 指标优先级：策略级动作 → strategy_health；组合级动作 → portfolio_health。
 状态保存在内存并随 report 落盘（v1 不跨重启恢复 pending 队列）。
-
 r277 去毒：
 - 纯通知动作（alert_action / allocation_recommendation）不登记样本——它们不改变系统状态；
 - 健康度样本不足（health_grade=N/A 或成交数 < min_health_sample）视为「不可测」，
   不再把 0→0 记成 unchanged 污染起效率；
 - 汇总仅统计可测样本；历史落盘里的通知类样本与健康度 0→0 零信号样本不计入分母。
-
 配置（agi_orchestrator.action_efficacy）：
   enabled: true
   eval_window_cycles: 3
@@ -31,13 +27,14 @@ from loguru import logger
 
 from utils.helpers import safe_float
 
+from ._r292_action_start_closure import is_not_started_item, not_started_record, summarize_action_start
+
 _DEFAULT_WINDOW = 3
 _DEFAULT_TOLERANCE = 0.05
 _DEFAULT_MIN_SAMPLES = 4
 _DEFAULT_LOW_EFFICACY = 0.3
 _STRATEGY_ACTIONS = {"reallocate", "strategy_pause", "param_adjust"}
 _NOTIFICATION_ACTIONS = frozenset({"alert_action", "allocation_recommendation"})
-
 
 class ActionEfficacyMixin:
     # ── 配置与状态 ──────────────────────────────────────────
@@ -50,7 +47,6 @@ class ActionEfficacyMixin:
 
     def _efficacy_enabled(self) -> bool:
         return bool(self._efficacy_cfg().get("enabled", True))
-
     def _efficacy_state(self) -> Tuple[deque, deque]:
         if not hasattr(self, "_efficacy_pending"):
             self._efficacy_pending = deque(maxlen=300)
@@ -58,13 +54,11 @@ class ActionEfficacyMixin:
         return self._efficacy_pending, self._efficacy_history
 
     # ── 指标抽取与判定 ──────────────────────────────────────
-
     def _efficacy_min_health_trades(self) -> int:
         try:
             return max(0, int(getattr(self, "min_health_sample", 5) or 0))
         except (TypeError, ValueError):
             return 5
-
     def _efficacy_metric_value(
         self, perception: Dict[str, Any], metric: str, strategy: Optional[str] = None
     ) -> Optional[float]:
@@ -185,9 +179,14 @@ class ActionEfficacyMixin:
         remaining: deque = deque(maxlen=pending.maxlen or 300)
         evaluated = 0
         unmeasurable = 0
+        not_started = 0
         for item in pending:
             if int(cycle) < int(item["due_cycle"]):
                 remaining.append(item)
+                continue
+            if is_not_started_item(item):
+                history.append(not_started_record(item, cycle))
+                not_started += 1
                 continue
             current = self._efficacy_metric_value(
                 perception, item["metric"], item.get("strategy")
@@ -217,8 +216,8 @@ class ActionEfficacyMixin:
             evaluated += 1
         self._efficacy_pending = remaining
         summary = self._efficacy_summary()
-        summary["evaluated_this_cycle"] = evaluated
-        summary["unmeasurable_this_cycle"] = unmeasurable
+        summary.update(evaluated_this_cycle=evaluated, unmeasurable_this_cycle=unmeasurable,
+                       not_started_this_cycle=not_started)
         return summary
 
     @staticmethod
@@ -226,7 +225,7 @@ class ActionEfficacyMixin:
         """样本是否具备因果可测性（r277）：排除通知类、不可测与零信号健康度样本。"""
         if not isinstance(item, dict):
             return False
-        if item.get("verdict") == "unmeasurable" or item.get("measurable") is False:
+        if item.get("verdict") == "unmeasurable" or item.get("measurable") is False or is_not_started_item(item):
             return False
         if str(item.get("action_type") or "") in _NOTIFICATION_ACTIONS:
             return False
@@ -273,6 +272,7 @@ class ActionEfficacyMixin:
             "improvement_rate": round(improved / total, 4) if total else 0.0,
             "pending": len(pending),
             "by_action_type": by_type,
+            "execution_closure": summarize_action_start(raw_items),
             "alert": False,
         }
         min_samples = int(cfg.get("min_samples", _DEFAULT_MIN_SAMPLES))

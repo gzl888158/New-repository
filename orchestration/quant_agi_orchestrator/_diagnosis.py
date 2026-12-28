@@ -20,6 +20,7 @@ from loguru import logger
 from risk.dynamic_allocator import MarketRegime
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
+from ._r292_action_start_closure import closure_alerts
 from ._diagnostic_plugins import (
     diagnose_profit_concentration,
     diagnose_strategy_cost_guards,
@@ -164,8 +165,6 @@ _PORTFOLIO_RISK_DIMENSIONS = {
 }
 
 
-
-
 class DiagnosisMixin:
     """Auto-decomposed mixin."""
 
@@ -239,6 +238,7 @@ class DiagnosisMixin:
                 "improvement_rate": safe_float(efficacy.get("improvement_rate"), 0.0),
                 "message": str(efficacy.get("message") or "动作起效率偏低"),
             })
+        alerts.extend(closure_alerts(efficacy))
 
         # 统筹缺口/跨闭环联动诊断（r263：只读告警，不改变动作生成）
         try:

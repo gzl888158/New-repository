@@ -8,21 +8,19 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
+from kernel.external_trade_flow import NON_ENGINE_STRATEGIES
+from risk.dynamic_allocator import MarketRegime
 from utils.atomic_writer import atomic_write_json
 from utils.helpers import safe_div, safe_finite, safe_float, safe_int
-
-
-import copy
-import json
-import os
-from collections import deque
-from typing import Any, Dict, List, Optional
-
-from loguru import logger
-
-from risk.dynamic_allocator import MarketRegime
-from utils.helpers import safe_div, safe_finite, safe_float, safe_int
 from ._serialization import _coerce_dict, build_strategy_metrics, snapshot_to_dict
+
+
+def _sanitize_learning_state(ls: Dict[str, Any]) -> int:
+    """r286: 丢弃占位策略键并返回状态口径版本。"""
+    for k, v in list(ls.items()):
+        if isinstance(v, dict):
+            ls[k] = {kk: vv for kk, vv in v.items() if str(kk).strip().lower() not in NON_ENGINE_STRATEGIES}
+    return safe_int(ls.get("strategy_scope_version"), 0)
 
 # regime_engine 输出值 → DynamicAllocator 的 MarketRegime（仅编排映射，不重算）
 _REGIME_TO_ALLOCATOR: Dict[str, MarketRegime] = {
@@ -95,9 +93,6 @@ def _health_grade_for(score: float) -> str:
     return "F"
 
 
-
-
-
 # 动作优先级（越大越优先保留/执行）：风险收敛方向 > 进攻方向 > 通知型。
 # 供 _apply_decision_quality 稳定排序，并与 _reconcile_actions 的冲突消解衔接。
 _ACTION_PRIORITY = {
@@ -144,8 +139,6 @@ _PORTFOLIO_RISK_DIMENSIONS = {
 }
 
 
-
-
 class LearningStateMixin:
     """Auto-decomposed mixin."""
 
@@ -161,10 +154,8 @@ class LearningStateMixin:
             ls = state.get("learning_state")
             if not isinstance(ls, dict):
                 return
-            self._cycle_count = max(
-                self._cycle_count,
-                safe_int(ls.get("cycle_count", state.get("cycle")), 0),
-            )
+            scope_version = _sanitize_learning_state(ls)
+            self._cycle_count = max(self._cycle_count, safe_int(ls.get("cycle_count", state.get("cycle")), 0))
             self._offensive_attribution = {
                 str(k): safe_float(v, 0.0)
                 for k, v in (ls.get("offensive_attribution") or {}).items()
@@ -263,7 +254,7 @@ class LearningStateMixin:
                 for k, v in (ls.get("offense_quality_score") or {}).items()
             }
             # 恢复决策质量单周期增量基线（无则保持 None，首周期 cycle_pnl=0）
-            _ldtp = ls.get("last_decision_total_pnl")
+            _ldtp = ls.get("last_decision_total_pnl") if scope_version >= 2 else None
             if _ldtp is not None:
                 _val = safe_float(_ldtp, None)
                 # safe_finite 仅接受有限数值，NaN/Inf 回退 None
@@ -562,11 +553,10 @@ class LearningStateMixin:
         except Exception as e:
             logger.debug(f"[AGI] load learning state failed: {e}")
 
-
     def _serialize_learning_state(self) -> Dict[str, Any]:
         """把学习型状态序列化为 JSON 安全的 dict（deque → list，数值 safe_finite）。"""
         return {
-            # 动作效果闭环：pending/history 随学习状态持久化（重启不清空评估窗口）
+            "strategy_scope_version": 2,
             "efficacy_pending": [dict(item) for item in self._efficacy_state()[0]],
             "efficacy_history": [dict(item) for item in self._efficacy_state()[1]],
             "offensive_attribution": {
@@ -794,6 +784,10 @@ class LearningStateMixin:
                 return
             with open(self.state_path, "r", encoding="utf-8") as f:
                 state = json.load(f)
+            scope_version = safe_int((state.get("learning_state") or {}).get("strategy_scope_version"), 0)
+            if scope_version < 2:
+                logger.info("[AGI] legacy decision memory skipped: non-engine scope v2")
+                return
             mem = state.get("decision_memory")
             if isinstance(mem, list):
                 self._decision_memory = deque(

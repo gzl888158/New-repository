@@ -29,7 +29,7 @@ from collections import defaultdict
 from loguru import logger
 
 from utils.helpers import safe_finite
-
+from kernel.external_trade_flow import NON_ENGINE_STRATEGIES
 
 def _safe_float(value, default=0.0):
     """安全转换为有限浮点数；None/NaN/Inf/不可解析值回退为 default。"""
@@ -439,7 +439,7 @@ class ContributionAnalyzer:
         except Exception as e:
             self._trade_query_error = f"Trade retrieval error: {e}"
             logger.debug(self._trade_query_error)
-        return self._dedup_trades(trades)
+        return [tr for tr in self._dedup_trades(trades) if str(tr.get("strategy_name") or tr.get("strategy") or "unknown").strip().lower() not in NON_ENGINE_STRATEGIES]
 
     @staticmethod
     def _parse_close_time(value) -> Optional[datetime]:
@@ -984,7 +984,7 @@ class ContributionAnalyzer:
         except Exception as e:
             logger.debug(f"Unrealized PnL query error: {e}")
 
-        return result
+        return {k: v for k, v in result.items() if str(k or "").strip().lower() not in NON_ENGINE_STRATEGIES}
 
     def _resolve_strategy_for_position(self, inst_id: str) -> str:
         """通过 trade_records 反查持仓对应的策略"""

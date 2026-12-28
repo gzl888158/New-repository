@@ -1,0 +1,61 @@
+r285 占位策略不参与 AGI 权重调仓与 risk_response 优先仲裁
+时间：2026-12-28 08:00–；系统运行中实施，未重启（待用户确认装载）。
+
+一、实盘证据（2026-12-28 07:54:24 cycle 7466，boot 480a2f1 pid 24540）
+1. AGI 每周期日志：
+   `[AGI-Act] risk_response priority: suppressed counterpart decrease for ['grid'] (risk_response=['sync'])`
+   （07:44:22 / 07:49:24 / 07:54:24 连续复现）。
+2. cycle 7466 动作与仲裁：
+   - sync（外部同步/手工占位标签，不在资金池 _dynamic_allocations 内）触发
+     `possible_consecutive_losses`（1 笔 -2.48）→ risk_response reallocate decrease 0.1，
+     以及 proxy_feedback_low param_adjust leverage 1.0。
+   - grid 触发 `pnl_give_back` / `pnl_give_back_severe`（峰值 0.02→0.01，回吐超 50%），
+     生成 give_back_guard_severe reallocate decrease 0.02；同时 high_strategy_fee 生成
+     strategy_fee_ratio_guard decrease 0.1（被同策略 reallocate_dedup 保留更小目标 0.02 丢弃）。
+   - r283 的 risk_response 优先规则把 grid 的 give_back_guard_severe decrease 以
+     `risk_response_priority_decrease` 丢弃，导致利润严重回吐策略未减仓。
+3. 权重漂移：grid 的 AGI 目标（r278/r284，TTL 1800s）因减仓动作被抑制无法部署/续期，
+   过期后 DynamicAllocator 同步把 grid/ema_trend 从 0.51936/0.48064 逐步拉回
+   0.50159/0.49841（07:57:44 持久化文件 weights 同步更新，agi_targets={}）。
+
+二、改动（orchestration/quant_agi_orchestrator/_action_dispatch.py）
+1. 新增占位标签集合 `_PLACEHOLDER_STRATEGIES = {"sync", "unknown", "manual_override"}` 与
+   `_is_placeholder_strategy()`；`sync/manual_override` 等不在资金池内，不得生成可部署
+   权重动作，也不得参与风险减仓集合/risk_response 优先仲裁。
+2. `_reconcile_actions`：
+   - risk_reduced 扫描跳过占位策略；
+   - reallocate / param_adjust 动作若策略为占位标签，直接丢弃并记
+     `dropped_reason=placeholder_strategy_not_in_pool`（告警类 alert_action 保留留痕）。
+3. `_suppress_concentration_under_risk_response`：risk_response 策略集合额外要求
+   （a）非占位标签；（b）若启用策略集合可用，必须属于启用策略池。
+   这样池外标签的 risk_response 不再劫持对池内策略（如 grid give_back）的仲裁。
+4. 文件净行数不变（1332 行）：删除文件顶部重复 import 块腾挪，complexity_freeze PASS。
+
+三、测试
+- 新增 `tests/unit/test_r285_placeholder_reconcile.py` 3 例：
+  1) 复现实盘 cycle 7466 组合：sync risk_response/param_adjust 被丢弃，grid
+     give_back_guard_severe decrease 0.02 保留，risk_response_priority_strategies=[]，
+     不触发 r279 归一；grid increase 仍按 risk_reduce_priority 丢弃、fee guard 仍按
+     reallocate_dedup 丢弃。
+  2) manual_override param_adjust 丢弃但 sync 的 alert_action 通知保留。
+  3) 池外普通标签的 risk_response 不劫持风险优先仲裁，grid 减仓不被抑制。
+- 定向：test_r285 + test_r279_agi_p2_hardening + test_quant_agi_orchestrator
+  641 passed / 1 warning / 12.62s。
+
+四、门禁
+- complexity_freeze PASS（621 文件 / 284967 LOC，与基线一致，未刷新基线）。
+- architecture_metrics PASS（包 21 / 环 1，与基线一致）。
+- blocking_rest_guard PASS（存量 9 = 基线 9，敏感方法 41）；blocking_rest_transitive
+  报告存量 9 处（只报告，基线由主守卫持有，无新增）；dependency_guard PASS（反向边 0）；
+  init_residue_guard PASS（违规 0）。
+- ledger_row_gate：结构行全规范；取证面全部存在且已入库（新增本证据文件与回归记录）。
+
+五、全量回归
+- 命令：`.\.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/integration/test_capital_integration.py`
+- 结果：**9929 passed / 1 skipped / 0 failed / 487.86s**（`pytest_exit=0`，见
+  `docs/ops/_r285_full_regression.txt`）。首轮 6 failed 均为新增证据文件尚未 git add 导致
+  ledger evidence 门禁判红（test_r49 6 例），staged 后复跑全绿；无新增可归因失败。
+
+六、后续
+- 需用户确认后重启装载 r285；观察期验证 grid give_back 减仓是否落地并刷新 AGI 目标，
+  权重是否止跌回升、不再被 DynamicAllocator 拉回 0.5。

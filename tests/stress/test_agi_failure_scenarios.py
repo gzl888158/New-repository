@@ -89,18 +89,18 @@ class TestNonPositiveEquity:
         alerts = orch._diagnose(_perception(equity=-123.45))
         assert any(a["type"] == "non_positive_equity" for a in alerts)
 
-    def test_zero_equity_run_cycle_fail_closed_no_actions(self):
+    def test_zero_equity_run_cycle_fail_closed_no_actions(self, tmp_path):
         orch = QuantAGIOrchestrator(
-            config={"agi_orchestrator": {}},
+            config={"agi_orchestrator": {"state_path": str(tmp_path / "agi_state.json")}},
             capital_allocator=_FakeCapitalAllocator(0.0),
         )
         report = asyncio.run(orch.run_cycle())
         assert report["status"] == "fail_closed"
         assert report["actions"] == []
 
-    def test_negative_equity_run_cycle_fail_closed_no_actions(self):
+    def test_negative_equity_run_cycle_fail_closed_no_actions(self, tmp_path):
         orch = QuantAGIOrchestrator(
-            config={"agi_orchestrator": {}},
+            config={"agi_orchestrator": {"state_path": str(tmp_path / "agi_state.json")}},
             capital_allocator=_FakeCapitalAllocator(-50.0),
         )
         report = asyncio.run(orch.run_cycle())
@@ -112,16 +112,18 @@ class TestNonPositiveEquity:
 # 2. 权益数据不可用（账户接口故障）
 # ─────────────────────────────────────────────────────────────
 class TestEquityUnavailable:
-    def test_no_capital_allocator_fail_closed(self):
+    def test_no_capital_allocator_fail_closed(self, tmp_path):
         # 不注入 capital_allocator → _perceive 权益为 None → fail-closed
-        orch = QuantAGIOrchestrator(config={"agi_orchestrator": {}})
+        orch = QuantAGIOrchestrator(
+            config={"agi_orchestrator": {"state_path": str(tmp_path / "agi_state.json")}}
+        )
         report = asyncio.run(orch.run_cycle())
         assert report["status"] == "fail_closed"
         assert report["actions"] == []
 
-    def test_equity_none_fail_closed(self):
+    def test_equity_none_fail_closed(self, tmp_path):
         orch = QuantAGIOrchestrator(
-            config={"agi_orchestrator": {}},
+            config={"agi_orchestrator": {"state_path": str(tmp_path / "agi_state.json")}},
             capital_allocator=_FakeCapitalAllocator(None),
         )
         report = asyncio.run(orch.run_cycle())
@@ -159,9 +161,9 @@ class TestNaNInfPollution:
         assert clean["c"][1]["d"] == 0.0
         assert clean["e"] == "ok"
 
-    def test_nan_equity_run_cycle_fail_closed(self):
+    def test_nan_equity_run_cycle_fail_closed(self, tmp_path):
         orch = QuantAGIOrchestrator(
-            config={"agi_orchestrator": {}},
+            config={"agi_orchestrator": {"state_path": str(tmp_path / "agi_state.json")}},
             capital_allocator=_FakeCapitalAllocator(float("nan")),
         )
         report = asyncio.run(orch.run_cycle())  # safe_finite(NaN)→0.0 → fail_closed
@@ -315,7 +317,7 @@ class TestDependencyException:
         assert perception["market_regime"] is None
         assert perception["contribution"] is None
 
-    def test_run_cycle_with_raising_deps_no_crash(self):
+    def test_run_cycle_with_raising_deps_no_crash(self, tmp_path):
         class BoomRegime:
             def get_regime(self):
                 raise RuntimeError("regime engine down")
@@ -325,7 +327,7 @@ class TestDependencyException:
                 raise RuntimeError("contribution analyzer down")
 
         orch = QuantAGIOrchestrator(
-            config={"agi_orchestrator": {}},
+            config={"agi_orchestrator": {"state_path": str(tmp_path / "agi_state.json")}},
             regime_engine=BoomRegime(),
             contribution_analyzer=BoomAnalyzer(),
             capital_allocator=_FakeCapitalAllocator(1000.0),

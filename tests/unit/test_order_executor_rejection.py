@@ -113,8 +113,9 @@ async def test_rejected_order_marks_queue_lifecycle_and_persistence_terminal(tmp
 
 
 @pytest.mark.asyncio
-async def test_prelude_close_qty_zero_terminalizes_persisted_order(tmp_path):
+async def test_prelude_close_qty_zero_terminalizes_persisted_order(tmp_path, monkeypatch):
     """平仓被裁到 0 时若只改内存状态，orders.db 会永久停在 INIT → dirty_orders 关闸（实盘 2026-11-14 12:07）。"""
+    monkeypatch.chdir(tmp_path)  # close_reject_events.jsonl 相对 data/ 落 tmp，不写实盘 data/
     store = OrderStore(str(tmp_path / "orders.db"))
     executor = _prelude_host(store, cap_qty=0.0)
     try:

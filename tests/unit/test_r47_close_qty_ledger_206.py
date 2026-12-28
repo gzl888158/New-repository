@@ -177,8 +177,9 @@ async def test_b1_cap_notice_is_warning(tmp_path, logs):
 
 
 @pytest.mark.asyncio
-async def test_b2_zero_cut_records_reject_reason(tmp_path):
+async def test_b2_zero_cut_records_reject_reason(tmp_path, monkeypatch):
     """改前红：裁到 0 被丢弃的平仓只留 REJECTED、不留原因——#142 口径漏了这条出口。"""
+    monkeypatch.chdir(tmp_path)  # close_reject_events.jsonl 相对 data/ 落 tmp，不写实盘 data/
     store = OrderStore(str(tmp_path / "orders.db"))
     executor = _prelude_host(store, cap_qty=0.0)
     try:

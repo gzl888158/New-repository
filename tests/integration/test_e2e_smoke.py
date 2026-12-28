@@ -172,6 +172,12 @@ class TestLocalClientSmoke:
 class TestStrategyDiscoverySmoke:
     """验证策略发现机制。"""
 
+    @pytest.fixture(autouse=True)
+    def _tmp_discovery_cache(self, tmp_path, monkeypatch):
+        """发现缓存落 tmp，不写实盘 data/strategy_loader/discovery_cache.json。"""
+        from core.strategy_loader import DiscoveryDiskCache
+        monkeypatch.setattr(DiscoveryDiskCache, "CACHE_DIR", str(tmp_path / "strategy_loader"))
+
     def test_loader_discovers_strategies(self):
         from configs.settings import load_config
         from core.strategy_loader import StrategyLoader

@@ -11,10 +11,20 @@ import asyncio
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, AsyncMock
 
+import pytest
+
 from services.strategy_coordinator import CircuitBreakerLinker
 from core.risk_gate import EmergencyCircuitBreaker
 from risk.black_swan_protection import BlackSwanProtection, SwanEvent
 from risk.global_risk import GlobalRiskControl
+
+
+@pytest.fixture(autouse=True)
+def _tmp_risk_journals(tmp_path, monkeypatch):
+    """暂停/手动台账落 tmp，不写实盘 data/pause_journal.jsonl。"""
+    import risk.global_risk as _gr_mod
+    monkeypatch.setattr(_gr_mod, "PAUSE_JOURNAL_PATH", str(tmp_path / "pause_journal.jsonl"))
+    monkeypatch.setattr(_gr_mod, "RISK_CONTROL_JOURNAL_PATH", str(tmp_path / "risk_control_journal.jsonl"))
 
 
 def _grc_config():

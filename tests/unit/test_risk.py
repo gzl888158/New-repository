@@ -6,6 +6,14 @@ from risk.global_risk import GlobalRiskControl
 from risk.strategy_risk import StrategyRiskControl
 
 
+@pytest.fixture(autouse=True)
+def _tmp_risk_journals(tmp_path, monkeypatch):
+    """暂停台账落 tmp，不写实盘 data/pause_journal.jsonl。"""
+    import risk.global_risk as _gr_mod
+    monkeypatch.setattr(_gr_mod, "PAUSE_JOURNAL_PATH", str(tmp_path / "pause_journal.jsonl"))
+    monkeypatch.setattr(_gr_mod, "RISK_CONTROL_JOURNAL_PATH", str(tmp_path / "risk_control_journal.jsonl"))
+
+
 class TestGlobalRiskControl:
     def test_max_drawdown_exceeded(self, basic_config):
         mock_redis = MagicMock()

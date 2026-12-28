@@ -27,6 +27,29 @@ from core.strategy_engine import (
     SignalType, TradingSignal, SignalContext,
 )
 
+_ORIG_TREND_CACHE_FILE = None
+_TMP_TREND_CACHE_DIR = None
+
+
+def setUpModule():
+    """趋势阶段缓存落 tmp，避免本模块测试写实盘 data/trend_phase_cache.json。"""
+    global _ORIG_TREND_CACHE_FILE, _TMP_TREND_CACHE_DIR
+    import tempfile
+    import analysis.trend_context_provider as _tcp
+    _ORIG_TREND_CACHE_FILE = _tcp._CACHE_FILE
+    _TMP_TREND_CACHE_DIR = tempfile.mkdtemp(prefix="okq_trend_phase_")
+    _tcp._CACHE_FILE = os.path.join(_TMP_TREND_CACHE_DIR, "trend_phase_cache.json")
+
+
+def tearDownModule():
+    global _ORIG_TREND_CACHE_FILE, _TMP_TREND_CACHE_DIR
+    import shutil
+    import analysis.trend_context_provider as _tcp
+    if _ORIG_TREND_CACHE_FILE is not None:
+        _tcp._CACHE_FILE = _ORIG_TREND_CACHE_FILE
+    if _TMP_TREND_CACHE_DIR:
+        shutil.rmtree(_TMP_TREND_CACHE_DIR, ignore_errors=True)
+
 
 # ═══════════════════════════════════════════════════════════════
 # 测试辅助

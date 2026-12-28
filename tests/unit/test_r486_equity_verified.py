@@ -22,6 +22,14 @@ import pytest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
+@pytest.fixture(autouse=True)
+def _tmp_risk_journals(tmp_path, monkeypatch):
+    """暂停台账落 tmp，不写实盘 data/pause_journal.jsonl。"""
+    import risk.global_risk as _gr_mod
+    monkeypatch.setattr(_gr_mod, "PAUSE_JOURNAL_PATH", str(tmp_path / "pause_journal.jsonl"))
+    monkeypatch.setattr(_gr_mod, "RISK_CONTROL_JOURNAL_PATH", str(tmp_path / "risk_control_journal.jsonl"))
+
+
 def _read(*parts):
     with io.open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
         return fh.read()

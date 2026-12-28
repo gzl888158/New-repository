@@ -1,6 +1,8 @@
 import pytest
 import asyncio
+import builtins
 import glob
+import io
 import json
 import loguru
 import os
@@ -17,6 +19,158 @@ from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+_LIVE_WRITE_BLOCKED = []
+_LIVE_WRITE_BARRIER_DEPTH = 0
+
+
+class LiveDataWriteBlocked(RuntimeError):
+    """实盘运行时测试进程试图写仓库 data/ 被写屏障拦截（不能用 PermissionError：tempfile 在
+    Windows 上会把 PermissionError 当重名重试，TMP_MAX 次空转成 60s 超时）。"""
+
+
+def _under_live_data(path, data_dir=_DATA_DIR):
+    try:
+        if isinstance(path, int):
+            return False
+        p = os.path.abspath(os.fspath(path))
+    except Exception:
+        return False
+    root = os.path.abspath(data_dir)
+    return p == root or p.startswith(root + os.sep)
+
+
+def _record_live_write(op, path):
+    test = os.environ.get("PYTEST_CURRENT_TEST", "?").split(" ")[0]
+    key = (test, op, os.fspath(path))
+    if key in _LIVE_WRITE_BLOCKED:
+        return
+    _LIVE_WRITE_BLOCKED.append(key)
+    warnings.warn(
+        "[live-write-guard] pytest 进程禁止写实盘 data: test=%s op=%s path=%s"
+        % (test, op, path),
+        RuntimeWarning, stacklevel=3,
+    )
+
+
+def _install_live_data_write_barrier(data_dir=_DATA_DIR):
+    """实盘运行时在测试进程内安装写保护：任何写/删/改名 data/ 的尝试都抛 LiveDataWriteBlocked。
+
+    只拦本进程；实盘引擎是另一进程不受影响。测试用 tmp_path 或重定向目录不受影响。
+    """
+    global _LIVE_WRITE_BARRIER_DEPTH
+    originals = {
+        "builtins.open": builtins.open, "io.open": io.open, "os.open": os.open,
+        "os.replace": os.replace, "os.rename": os.rename,
+        "os.remove": os.remove, "os.unlink": os.unlink,
+        "os.mkdir": os.mkdir, "os.rmdir": os.rmdir,
+        "os.makedirs": os.makedirs, "shutil.rmtree": shutil.rmtree,
+    }
+
+    def _guard_path(path, op):
+        if _under_live_data(path, data_dir):
+            _record_live_write(op, path)
+            raise LiveDataWriteBlocked(
+                f"[live-write-guard] {op} 写实盘 data 被测试隔离拦截: {path}"
+            )
+
+    def _open(file, mode="r", *args, **kwargs):
+        if isinstance(mode, str) and any(c in mode for c in "wax+") and _under_live_data(file, data_dir):
+            _guard_path(file, "open")
+        return originals["builtins.open"](file, mode, *args, **kwargs)
+
+    def _io_open(file, mode="r", *args, **kwargs):
+        if isinstance(mode, str) and any(c in mode for c in "wax+") and _under_live_data(file, data_dir):
+            _guard_path(file, "io.open")
+        return originals["io.open"](file, mode, *args, **kwargs)
+
+    def _os_open(path, flags, *args, **kwargs):
+        if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+            if _under_live_data(path, data_dir):
+                _guard_path(path, "os.open")
+        return originals["os.open"](path, flags, *args, **kwargs)
+
+    def _replace(src, dst, *args, **kwargs):
+        _guard_path(dst, "os.replace")
+        _guard_path(src, "os.replace_src")
+        return originals["os.replace"](src, dst, *args, **kwargs)
+
+    def _rename(src, dst, *args, **kwargs):
+        _guard_path(dst, "os.rename")
+        _guard_path(src, "os.rename_src")
+        return originals["os.rename"](src, dst, *args, **kwargs)
+
+    def _remove(path, *args, **kwargs):
+        _guard_path(path, "os.remove")
+        return originals["os.remove"](path, *args, **kwargs)
+
+    def _unlink(path, *args, **kwargs):
+        _guard_path(path, "os.unlink")
+        return originals["os.unlink"](path, *args, **kwargs)
+
+    def _mkdir(path, *args, **kwargs):
+        if not os.path.isdir(path):
+            _guard_path(path, "os.mkdir")
+        return originals["os.mkdir"](path, *args, **kwargs)
+
+    def _rmdir(path, *args, **kwargs):
+        _guard_path(path, "os.rmdir")
+        return originals["os.rmdir"](path, *args, **kwargs)
+
+    def _makedirs(name, *args, **kwargs):
+        if _under_live_data(name, data_dir) and not os.path.isdir(name):
+            _guard_path(name, "os.makedirs")
+        return originals["os.makedirs"](name, *args, **kwargs)
+
+    def _rmtree(path, *args, **kwargs):
+        _guard_path(path, "shutil.rmtree")
+        return originals["shutil.rmtree"](path, *args, **kwargs)
+
+    builtins.open = _open
+    io.open = _io_open
+    os.open = _os_open
+    os.replace = _replace
+    os.rename = _rename
+    os.remove = _remove
+    os.unlink = _unlink
+    os.mkdir = _mkdir
+    os.rmdir = _rmdir
+    os.makedirs = _makedirs
+    shutil.rmtree = _rmtree
+    _LIVE_WRITE_BARRIER_DEPTH += 1
+    return originals
+
+
+def _uninstall_live_data_write_barrier(originals):
+    global _LIVE_WRITE_BARRIER_DEPTH
+    if not originals:
+        return
+    builtins.open = originals["builtins.open"]
+    io.open = originals["io.open"]
+    os.open = originals["os.open"]
+    os.replace = originals["os.replace"]
+    os.rename = originals["os.rename"]
+    os.remove = originals["os.remove"]
+    os.unlink = originals["os.unlink"]
+    os.mkdir = originals["os.mkdir"]
+    os.rmdir = originals["os.rmdir"]
+    os.makedirs = originals["os.makedirs"]
+    shutil.rmtree = originals["shutil.rmtree"]
+    _LIVE_WRITE_BARRIER_DEPTH = max(0, _LIVE_WRITE_BARRIER_DEPTH - 1)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionfinish(session, exitstatus):
+    """会话级门禁：本场只要有测试写实盘 data/ 被拦截，整场回归判失败并列出肇事用例。"""
+    if _LIVE_WRITE_BLOCKED and session.exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    if not _LIVE_WRITE_BLOCKED:
+        return
+    terminalreporter.section("live-write-guard 拦截明细")
+    for test, op, path in _LIVE_WRITE_BLOCKED:
+        terminalreporter.write_line(f"{test} :: {op} :: {path}")
 
 # #196: state-guard 只快照 data/*.json，管不住 loguru 的文件 sink。StructuredLogger 一被构造就
 # 往 CWD 相对的 data/logs/system_*.log 追加，而实盘引擎写的是同一个文件——测试行和引擎行混在
@@ -709,7 +863,17 @@ def _guard_production_state():
     "快照非空 + 批次 <= _MAX_TEST_DELETES"这道闸，依据不成立就整批取消清理、只告警留痕。
     """
     started = _guard_start()
+    barrier = _install_live_data_write_barrier(_DATA_DIR) if started.get("live_at_start") else None
     yield
+    if barrier is not None:
+        _uninstall_live_data_write_barrier(barrier)
+        if _LIVE_WRITE_BLOCKED:
+            warnings.warn(
+                "[live-write-guard] 本场测试共拦截 %d 次实盘 data 写入: %s"
+                % (len(_LIVE_WRITE_BLOCKED),
+                   ", ".join(f"{t}:{op}:{os.path.basename(p)}" for t, op, p in _LIVE_WRITE_BLOCKED[:12])),
+                RuntimeWarning, stacklevel=1,
+            )
     _guard_end(started)
 
 

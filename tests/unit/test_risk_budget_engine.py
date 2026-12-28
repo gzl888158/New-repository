@@ -11,6 +11,8 @@
 """
 
 import math
+import os
+import tempfile
 
 import numpy as np
 import pytest
@@ -59,7 +61,7 @@ def _make_engine(**risk_budget_overrides) -> RiskBudgetEngine:
             },
             "high_correlation_threshold": 0.70,
             "extreme_correlation_threshold": 0.85,
-            "data_dir": "./data",
+            "data_dir": os.path.join(tempfile.gettempdir(), f"okq_test_risk_budget_{os.getpid()}"),
         }
     }
     for key, value in risk_budget_overrides.items():

@@ -1,6 +1,7 @@
 """#26+#27 趋势阶段和MTF方向供给器单元测试。"""
 import pytest
 
+import analysis.trend_context_provider as _tcp
 from analysis.trend_context_provider import (
     compute_trend_phase,
     compute_mtf_trend,
@@ -11,8 +12,9 @@ from analysis.trend_context_provider import (
 
 
 @pytest.fixture(autouse=True)
-def clear_cache():
-    """每个测试前清空模块级缓存，避免串扰。"""
+def clear_cache(tmp_path, monkeypatch):
+    """每个测试前清空模块级缓存并隔离落盘路径，避免串扰/写实盘 data/。"""
+    monkeypatch.setattr(_tcp, "_CACHE_FILE", str(tmp_path / "trend_phase_cache.json"))
     _prev_cache.clear()
     yield
     _prev_cache.clear()

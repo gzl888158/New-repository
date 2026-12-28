@@ -450,4 +450,10 @@ ange_untested。
 - 越界测试修复（12 文件 25 处）：stress/test_agi_failure_scenarios 5 个 run_cycle 注入 tmp state_path；e2e_smoke 发现缓存 CACHE_DIR 改 tmp；trend_context_provider 与 strategy_engine 趋势缓存文件改 tmp；breaker_linker_wiring/daily_loss_pause_sticky/global_risk_231/r185/r486/test_risk 暂停与手动台账路径改 tmp；risk_budget_engine 测试 data_dir 改 tmp；order_executor_rejection 与 r47_close_qty_ledger_206 chdir(tmp_path) 隔离 close_reject_events。
 - 测试：新增 `tests/unit/test_r290_live_data_write_barrier.py` 3 例（写/删/replace/rmtree/mkdir 拦截与卸载恢复、tmp 路径不拦、session 门禁失败）；定向 r290+14 个修复文件 263 passed/14.69s（证据 `docs/ops/_r290_live_data_write_guard.out`）。
 - 门禁：complexity PASS（623/285090，未刷新基线）、architecture PASS（21/1）、blocking_rest PASS（9/41）、dependency 0、init_residue 0。全量回归：9950 passed / 1 skipped / 0 failed / 510.67s，0 次 live-write-guard 拦截（证据 `docs/ops/_r290_full_regression.txt`）。
-- 未改生产交易逻辑/密钥/DB/杠杆/仓位上限/风控阈值/白名单，未重启、未 push；待用户确认后重启验证。
+- 未改生产交易逻辑/密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push；待用户确认后重启验证。
+
+六十一、r290 重启装载验证（2026-12-28 13:41–13:50，用户确认「执行重启验证」，boot commit=00700ca，当前心跳 PID=8348）
+- 停栈：stop.py 13:41:03，停栈前在途单 0 笔（干净），6 进程退出、data/app.lock 与 heartbeat.json/startup_status.json 清理、8080 释放；独立复核 CONFIRMED: zero。
+- 启动：WMI Win32_Process Create ReturnValue=0 pid=12420；startup_status READY elapsed=10s（13:47:03，launcher_pid=28572/main_ready=true/dashboard_ready=true）；boot_fingerprint commit=00700ca role=engine pid=8348 tree_clean=true dirty_count=0；heartbeat pid=8348 start 13:46:56.181970；8080 LISTENING pid=7984；watchdog 16044、main 8348、dashboard 7984。
+- 健康：13:49:06 起 status=ok / trading_engine=healthy / trading_ready=true / risk_state_fresh=true(age 2.03s) / kill_switch_enabled=false / restart_count=0；13:50:29 复核 status=ok / risk_state_age 25.62s / heartbeat_age 3s / heartbeat uptime 210.3s。boot 初期因 risk_gate_status.json 尚未刷新短暂 degraded（pre_boot_snapshot），risk_gate_status 落盘后恢复 ok/fresh。
+- 日志：boot 后 13:46:51 起 1589 行，Traceback=0；ERROR/CRITICAL 20 条均启动期已知项（#129 manual_override_liveness 14、override_liveness 1、#486 首 tick 权益未可信 1、13:47:28 网络/WS 瞬断 4）；13:48:20 后新增 ERROR/CRITICAL 0 条。r290 仅改测试隔离与文档，生产逻辑无变更；观察期继续。未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。

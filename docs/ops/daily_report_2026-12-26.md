@@ -493,8 +493,9 @@ ange_untested。
 - 门禁：complexity 629/285452（新文件后 `--update` 刷新基线）、architecture 21/1、blocking_rest 9/41、dependency 0、init_residue 0。
 - 实盘验证：17:04 对运行中栈执行默认 `start.py`（非 TTY）返回 0，输出「系统已在运行中」及 `--restart/--stop/--status` 指引；心跳 PID 29916 前后不变，health 复核 `status=ok / risk_state_fresh=true / trading_ready=true / restart_count=0`。本次仅改启动器，无需重启交易引擎。未改密钥/DB/策略/仓位/风控阈值/白名单，未 push。
 
-六十八、r296 P2-5 撤单未成交入场单 ghost_close 源头修复（2026-12-28 17:14–17:27，提交 70687d0，待重启装载）
+六十八、r296 P2-5 撤单未成交入场单 ghost_close 源头修复（2026-12-28 17:14–17:38，提交 70687d0，已重启验证）
 - 实盘证据：17:10:34 XRP-USDT-SWAP post_only 7 张在 `_resolve_fill_info` 轮询期间被交易所撤单（零成交），旧流程仍进入 `_post_order_operations` 写入 open 交易记录（filled_price=0、fees=0.0026866），7 秒后被对账 `ghost_close` 并发 WARNING，产生幽灵记录与虚假手续费。
 - 修复：新增 `execution/order_executor/_r296_cancel_guard.py`，仅当非平仓单、终态 canceled/cancelled 且零成交时，在后置落库/延迟条件单前拦截并记 INFO，不再写 open 记录；已成交/状态未知/平仓单行为不变。
 - 验证：新增 `tests/unit/test_r296_cancel_guard.py` 9 例；关联 fill_gate/post_only/r187/quantity 共 56 passed / 4.62s（证据 `docs/ops/_r296_evidence.out`）；全量回归 9982 passed / 1 skipped / 0 failed / 508.56s（证据 `docs/ops/_r296_full_regression.txt`）。
-- 门禁：complexity 630/285479（新文件后 `--update` 刷新基线）、architecture 21/1、blocking_rest 9/41、dependency 0、init_residue 0。未改密钥/DB/策略/仓位/风控阈值/白名单，未 push；需用户确认后重启装载。
+- 门禁：complexity 630/285479（新文件后 `--update` 刷新基线）、architecture 21/1、blocking_rest 9/41、dependency 0、init_residue 0。未改密钥/DB/策略/仓位/风控阈值/白名单，未 push。
+- 重启验证：17:35:21 `stop.py` 优雅停止 6 个进程并复核 zero/8080 释放；17:35:36 通过 WMI 启动 `start.py`（boot commit 59597dd，dirty_tree clean），READY 10s；17:37:21 `/api/health` 复核 `status=ok / trading_engine=healthy / trading_ready=true / risk_state_fresh=true / kill_switch_enabled=false / restart_count=0`，心跳 PID=992；启动同步 `local=0 exchange=0 aligned=0 dirty=0 ok=True` 后下单闸门开放；boot 日志无 Traceback、无 ghost_close、无持续高频 ERROR/CRITICAL（仅启动期既有 #486 权益种子提示与 liveness 发布日志）。

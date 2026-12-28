@@ -440,7 +440,7 @@ class ActionDispatchMixin:
                 })
 
         # 动作冲突消解与优先级仲裁：风险收敛优先，抑制与降风险动作矛盾的进攻动作
-        actions = self._reconcile_actions(actions)
+        actions = self._reconcile_actions(actions, decision)
 
         # 成本意识调仓门控：过滤调仓幅度过小（< min_delta）的 reallocate 动作，避免频繁交易消耗资金
         actions = self._apply_cost_guard(actions, decision)
@@ -512,7 +512,8 @@ class ActionDispatchMixin:
         return kept
 
 
-    def _reconcile_actions(self, actions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _reconcile_actions(self, actions: List[Dict[str, Any]],
+                           decision: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """动作冲突消解与优先级仲裁（风险收敛优先）。
 
         多个动作生成器（进攻加仓 / 风控减仓 / 停开新仓 / 降杠杆）在同一周期可能对
@@ -635,13 +636,14 @@ class ActionDispatchMixin:
         # 4b. r280: risk_response 优先，抑制集中度驱动的对手策略减仓
         risk_priority = self._suppress_concentration_under_risk_response(best_realloc, dropped)
 
+        # 5. r279/r287: 全启用策略同周期集体减仓死锁 → 目标按比例归一，且不得把
+        #    任何 decrease 变成高于当前权重的反向加仓；冲突时按风险优先级显式豁免。
+        renormalized = self._renormalize_all_enabled_decreases(best_realloc, decision, dropped)
+
         # 合并去重后的 reallocate 动作
         kept.extend(best_realloc.values())
         # 合并去重后的 param_adjust 动作
         kept.extend(best_param.values())
-
-        # 5. r279: 全启用策略同周期集体减仓死锁 → 目标按比例归一到和为 1
-        renormalized = self._renormalize_all_enabled_decreases(best_realloc)
 
         self._last_reconciliation = {
             "kept_count": len(kept),
@@ -704,52 +706,12 @@ class ActionDispatchMixin:
 
 
     def _renormalize_all_enabled_decreases(
-            self, best_realloc: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """r279: 全启用策略同周期集体减仓死锁 → 目标按比例归一到和为 1。
-
-        权重和恒为 1 时，grid→0.1 与 ema_trend→0.2 会互相把释放权重倒给对手，
-        导致目标永不收敛、每周期重复部署。按比例归一保留相对减仓意图并消除振荡。
-        """
-        renormalized: List[Dict[str, Any]] = []
-        try:
-            enabled = _enabled_strategy_names(self)
-            if not enabled:
-                return renormalized
-            decreases = [
-                a for a in best_realloc.values()
-                if a.get("action") == "decrease"
-                and str(a.get("strategy") or "") in enabled
-            ]
-            if len(decreases) < 2 or len(decreases) != len(enabled):
-                return renormalized
-            raw_targets = {
-                str(a.get("strategy")): max(
-                    0.0, safe_float(a.get("target_allocation"), 0.0))
-                for a in decreases
-            }
-            total = sum(raw_targets.values())
-            if not (0.0 < total < 1.0 - 1e-9):
-                return renormalized
-            for a in decreases:
-                sname = str(a.get("strategy"))
-                raw_t = raw_targets[sname]
-                new_t = round(raw_t / total, 4)
-                a["target_allocation_raw"] = raw_t
-                a["target_allocation"] = new_t
-                a["reconciled_reason"] = "all_enabled_decrease_renormalized"
-                renormalized.append({
-                    "strategy": sname,
-                    "raw_target": raw_t,
-                    "target": new_t,
-                })
-            logger.info(
-                "[AGI-Act] all-enabled decrease deadlock renormalized: "
-                f"{raw_targets} -> "
-                f"{ {r['strategy']: r['target'] for r in renormalized} }"
-            )
-        except Exception as exc:
-            logger.debug(f"[AGI-Act] decrease renormalization skipped: {exc}")
-        return renormalized
+            self, best_realloc: Dict[str, Dict[str, Any]],
+            decision: Optional[Dict[str, Any]] = None,
+            dropped: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+        """r279/r287: 全启用集体减仓归一；归一目标不得高于当前权重，否则按风险优先级豁免。"""
+        from ._r287_risk_guards import renormalize_all_enabled_decreases
+        return renormalize_all_enabled_decreases(self, best_realloc, decision, dropped)
 
 
     def _apply_cost_guard(self, actions: List[Dict[str, Any]],

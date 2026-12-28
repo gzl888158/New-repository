@@ -7,7 +7,6 @@ from utils.helpers import safe_finite, safe_float, safe_int
 
 from ._serialization import _coerce_dict, build_strategy_metrics
 
-
 def diagnose_profit_concentration(host, contrib, alerts):
     """组合级盈利集中度（绝对值 + 趋势外推）。"""
     # 组合级盈利集中度：盈利来源是否过度依赖单一策略（单一支柱风险）。
@@ -79,7 +78,6 @@ def diagnose_profit_concentration(host, contrib, alerts):
                     f"（当前 {concentration:.0%}），单一盈利支柱风险加剧，收敛支柱敞口"
                 ),
             })
-
 
 def diagnose_tail_risk(host, contrib, alerts):
     """组合级尾部风险（CVaR 代理）：绝对水平 + 趋势外推。"""
@@ -207,7 +205,6 @@ def diagnose_tail_risk(host, contrib, alerts):
                     f"（当前最深回撤 {max_dd:.0%}），收敛敞口防尾部暴露"
                 ),
             })
-
 
 def diagnose_strategy_cost_guards(host, contrib, adaptive_funding_threshold,
                                   adaptive_exec_cost_threshold, alerts):
@@ -346,7 +343,6 @@ def diagnose_strategy_cost_guards(host, contrib, adaptive_funding_threshold,
                     ),
                 })
 
-
 def diagnose_strategy_momentum_guards(host, perception, equity, contrib, alerts):
     """策略级动量/单笔期望守卫：PnL 动量趋势与绝对阈值、单笔期望趋势。"""
     for name, c in _coerce_dict(contrib.get("strategies")).items():
@@ -444,7 +440,6 @@ def diagnose_strategy_momentum_guards(host, perception, equity, contrib, alerts)
                     ),
                 })
 
-
 def diagnose_strategy_direction_guards(host, perception, equity, contrib, alerts):
     """策略级方向/交易质量守卫：多空方向失衡、手续费率趋势（及区间内同源守卫）。"""
     for name, c in _coerce_dict(contrib.get("strategies")).items():
@@ -528,7 +523,6 @@ def diagnose_strategy_direction_guards(host, perception, equity, contrib, alerts
                             f"提前降杠杆收敛"
                         ),
                     })
-
 
 def diagnose_strategy_fee_trend_guards(host, perception, equity, contrib, alerts):
     """策略级手续费率趋势守卫（从 direction 插件拆出，保持行为不变）。"""
@@ -1162,7 +1156,11 @@ def diagnose_strategy_delta_pnl_guards(host, perception, equity, contrib, alerts
             peak = host._strategy_pnl_peak.get(str(name), 0.0)
             peak = max(peak, total_pnl)
             host._strategy_pnl_peak[str(name)] = peak
-            if peak > 0 and total_pnl <= peak * (1.0 - host._give_back_threshold):
+            from ._r287_risk_guards import give_back_guard_thresholds
+            peak_floor, min_gb, esc_trades = give_back_guard_thresholds(host)
+            give_back_amt = peak - total_pnl
+            if (peak > 0 and peak >= peak_floor and give_back_amt >= min_gb
+                    and total_pnl <= peak * (1.0 - host._give_back_threshold)):
                 alerts.append({
                     "level": "warning",
                     "type": "pnl_give_back",
@@ -1176,6 +1174,7 @@ def diagnose_strategy_delta_pnl_guards(host, perception, equity, contrib, alerts
                 })
                 # 严重回吐：回吐超 severe_threshold → 更激进减仓
                 if (host._give_back_severe_enabled
+                        and trades >= esc_trades
                         and total_pnl <= peak * (1.0 - host._give_back_severe_threshold)):
                     alerts.append({
                         "level": "high",
@@ -1191,6 +1190,7 @@ def diagnose_strategy_delta_pnl_guards(host, perception, equity, contrib, alerts
                     })
                 # 危急回吐：回吐超 critical_threshold → 暂停策略开新仓
                 if (host._give_back_critical_enabled
+                        and trades >= esc_trades
                         and total_pnl <= peak * (1.0 - host._give_back_critical_threshold)):
                     alerts.append({
                         "level": "critical",

@@ -2988,6 +2988,9 @@ agi_orchestrator:
     severe_reduce_target: 0.02
     critical_enabled: true
     critical_threshold: 0.8
+    min_peak_pnl_usdt: 0.5
+    min_give_back_pnl_usdt: 0.1
+    escalation_min_trades: 3
     peak_reset_on_resume: true
     peak_reset_on_critical: true
     peak_decay_cycles: 0

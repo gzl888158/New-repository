@@ -20,7 +20,6 @@ from pydantic import (
 )
 from pydantic_core import PydanticUseDefault
 
-
 def _lenient_float(v: Any) -> float:
     """safe_float 语义：None/NaN/Inf/非法值回退默认值。"""
     if v is None:
@@ -33,29 +32,23 @@ def _lenient_float(v: Any) -> float:
         raise PydanticUseDefault()
     return f
 
-
 def _lenient_int(v: Any) -> int:
     """int(safe_float(...)) 语义：先 lenient float 再截断取整。"""
     return int(_lenient_float(v))
-
 
 def _lenient_bool(v: Any) -> bool:
     """保留 Python 真值语义（与原 bool(cfg.get(...)) 一致）。"""
     return bool(v)
 
-
 def _falsy_dict(v: Any) -> Any:
     """复刻 `cfg.get(key) or {}`：falsy 组值按空 dict 处理。"""
     return v if v else {}
-
 
 LenientFloat = Annotated[float, BeforeValidator(_lenient_float)]
 LenientInt = Annotated[int, BeforeValidator(_lenient_int)]
 LenientBool = Annotated[bool, BeforeValidator(_lenient_bool)]
 LenientFloatOpt = Annotated[Optional[float], BeforeValidator(_lenient_float)]
 LenientIntOpt = Annotated[Optional[int], BeforeValidator(_lenient_int)]
-
-
 
 def _falsy_lineage_path(v: Any) -> Any:
     """复刻 `cfg.get("path") or os.path.join("data", "agi_decision_lineage.json")`。"""
@@ -1517,6 +1510,9 @@ class GiveBackGuardCfg(_GroupBase):
     give_back_severe_reduce_target: LenientFloat = Field(0.02, alias="severe_reduce_target")
     give_back_critical_enabled: LenientBool = Field(False, alias="critical_enabled")
     give_back_critical_threshold: LenientFloat = Field(0.8, alias="critical_threshold")
+    give_back_min_peak_pnl_usdt: LenientFloat = Field(0.5, alias="min_peak_pnl_usdt")
+    give_back_min_give_back_pnl_usdt: LenientFloat = Field(0.1, alias="min_give_back_pnl_usdt")
+    give_back_escalation_min_trades: LenientInt = Field(3, alias="escalation_min_trades")
     give_back_peak_reset_on_resume: LenientBool = Field(True, alias="peak_reset_on_resume")
     give_back_peak_reset_on_critical: LenientBool = Field(True, alias="peak_reset_on_critical")
 
@@ -1528,6 +1524,9 @@ class GiveBackGuardCfg(_GroupBase):
         self.give_back_severe_threshold = max(self.give_back_threshold, min(1.0, self.give_back_severe_threshold))
         self.give_back_severe_reduce_target = max(0.0, min(1.0, self.give_back_severe_reduce_target))
         self.give_back_critical_threshold = max(self.give_back_severe_threshold, min(1.0, self.give_back_critical_threshold))
+        self.give_back_min_peak_pnl_usdt = max(0.0, self.give_back_min_peak_pnl_usdt)
+        self.give_back_min_give_back_pnl_usdt = max(0.0, self.give_back_min_give_back_pnl_usdt)
+        self.give_back_escalation_min_trades = max(0, self.give_back_escalation_min_trades)
         return self
 
 

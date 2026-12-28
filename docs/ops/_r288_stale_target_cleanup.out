@@ -57,3 +57,31 @@ r288 P0-4 豁免/丢弃 decrease 时清除陈旧 AGI 目标权重
 六、后续
 - 待用户确认重启装载；观察期验证：豁免/丢弃 decrease 后对应策略 agi_targets 被清除并
   持久化（如 grid 0.0909 不再残留），DynamicAllocator 不再受陈旧目标约束。
+
+七、重启装载与观察期验证（2026-12-28 10:57–11:13，用户确认「执行重启验证」）
+- 停栈：stop.py 10:57:39，停栈前在途单 0 笔（干净），6 进程退出、残留文件清理、
+  8080 释放；独立复核 CONFIRMED: zero。
+- 启动：WMI ReturnValue=0 pid=19736；startup_status READY elapsed=10s；
+  boot_fingerprint commit=96ae6f5 role=engine pid=26588 tree_clean=true dirty_count=0；
+  heartbeat pid=26588 start 2026-12-28T10:57:59.570622；8080 LISTENING。
+- 健康：10:59:57 起 status=ok / trading_engine=healthy / trading_ready=true /
+  risk_state_fresh=true(age 28.13s) / kill_switch_enabled=false / restart_count=0；
+  11:08:46 复核 status=ok / risk_state_age 16.62s / heartbeat_age 5s。启动初期
+  pre_boot_snapshot 属 r236 正常预热。
+- 日志：重启后 2176 行，Traceback=0；ERROR/CRITICAL 18 条均已知噪音或业务告警
+  （#486 首 tick 1、#129 liveness 14、override_liveness 1、alert_manager 组合共振业务
+  CRITICAL 2（11:03:34/11:08:37 agi_alert_action profit_concentration+weight_concentration））。
+- 观察期 AGI 周期（均为 status ok）：
+  * cycle 7501（11:03:33）：contribution total_pnl=0.005 strategies=['grid']；alerts=12、
+    give_back 类型=[]；actions 仅 grid decrease 0.1（strategy_fee_ratio_guard），
+    reconciliation dropped=[grid reallocate_dedup]；部署 grid 0.15→0.1053（applied -0.0447），
+    持久化 weights grid 0.10526316/ema 0.89473684、agi_targets.grid=0.1（11:03:34 更新）；
+    无 decrease target>current、无 reallocate no effect。
+  * cycle 7502（11:08:36）/7503（11:13:39）：actions=[]；dropped 均为 grid
+    risk_reduce_priority（increase）与 grid reallocate_dedup；无 decrease target>current、
+    无 reallocate no effect。
+- P0-4 实盘触发状态：7501–7503 未出现被豁免/丢弃的 decrease（cleared_stale_targets=[]），
+  r288 清理路径尚未在实盘触发；单元测试与 scheduler 装配已验证。持久化 agi_targets
+  grid=0.1（expires 11:13:34）/ema_trend=0.1（expires 11:15:08）仍为旧记录，但
+  DynamicAllocator sync 保持 weights 0.10526316/0.89473684 无下拉；待下次豁免/丢弃
+  decrease 触发时验证 cleared_stale_targets 落地与目标清除。

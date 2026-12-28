@@ -71,3 +71,30 @@ r287 P0-2 give_back 微额噪声门槛 + P0-3 全启用减仓归一语义修正
 七、后续
 - 待用户确认重启装载；观察期验证：微额 peak 不再触发 severe 减仓；归一/仲裁不再
   产生 decrease 目标 > 当前权重与 `reallocate no effect`；P0-2/P0-3 生效后继续 P1 清单。
+
+八、重启装载与观察期验证（2026-12-28 10:28–10:35，用户确认「执行重启验证」）
+- 停栈：stop.py 10:28:49，停栈前在途单 0 笔（干净），6 进程退出、app.lock/heartbeat/
+  startup_status 清理、8080 释放；独立复核 CONFIRMED: zero。
+- 启动：WMI ReturnValue=0 pid=15772；startup_status READY elapsed=10s；
+  boot_fingerprint commit=b6f9b40 role=engine pid=31260 tree_clean=true dirty_count=0；
+  heartbeat pid=31260 start 2026-12-28T10:29:08.058160；8080 LISTENING。
+- 健康：10:31:04 起 status=ok / trading_engine=healthy / trading_ready=true /
+  risk_state_fresh=true(age 18.9s) / kill_switch_enabled=false / restart_count=0；
+  10:35:11 复核 status=ok / risk_state_age 1.18s / heartbeat_age 2s。启动初期
+  pre_boot_snapshot 属 r236 正常预热，首轮 risk_gate_export 后转 fresh。
+- 日志：重启后 1547 行，Traceback=0；ERROR/CRITICAL 16 条均已知噪音
+  （#486 首 tick 1、#129 manual_override_liveness 14、override_liveness 1）。
+- r287 实盘验证（首周期 cycle 7496，10:34:52，status ok）：
+  * contribution.total_pnl=0.005、strategies=['grid']；alerts=13，give_back 类型=[]；
+    微额 peak 未再触发 pnl_give_back/pnl_give_back_severe（P0-2 生效）；
+  * actions 仅 reallocate ema_trend decrease 0.2（portfolio_concentration_trend）；
+    reconciliation: grid raw 0.1 normalized 0.3333 > current 0.15 → 显式豁免
+    dropped_reason=renormalization_priority_exempted；ema_trend target 0.2 <= current 0.85
+    保留；无任何 decrease target > current，无 reallocate no effect（P0-3 生效）；
+  * 部署：Allocation shift applied grid 0.15→0.20 / ema_trend 0.85→0.80；
+    `[AGI] reallocate deploy: ema_trend -> target 0.2000 (shift -0.6500, applied -0.0500:
+    0.8500->0.8000)`；持久化 weights grid 0.2/ema 0.8，agi_targets.ema_trend=0.2；
+  * 10:35:23 DynamicAllocator synced 0.2/0.8 -> 0.2/0.8，无回拉。
+- 残留观察：持久化 agi_targets.grid=0.0909（set_ts 10:28:47，旧 boot 周期 7495 遗留，
+  expires 10:58:47）未被本次豁免清除；首轮 DynamicAllocator sync 保持 grid 0.2 无下拉，
+  但建议下轮在显式豁免/丢弃 decrease 时同步清除该策略陈旧 AGI 目标，避免与豁免语义冲突。

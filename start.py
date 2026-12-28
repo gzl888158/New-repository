@@ -295,40 +295,10 @@ def main(force_restart: bool = False):
         hard_stop()
         skip_cleanup = True
     elif running_pids:
-        print("  系统已在运行中!")
-        print(f"  进程 PID: {running_pids}")
-        if dash_accessible:
-            print("  Dashboard: http://localhost:8080 (可访问)")
-        else:
-            print("  Dashboard: http://localhost:8080 (等待中...)")
-        print()
-        print("  [1] 打开 Dashboard")
-        print("  [2] 重启系统")
-        print("  [3] 停止系统")
-        print("  [0] 退出")
-        print()
-        choice = safe_input("请选择 [1/2/3/0]: ", default="0").strip()
-        if choice == "1":
-            try: webbrowser.open("http://localhost:8080")
-            except Exception: pass
-            sys.exit(0)
-        elif choice == "2":
-            print()
-            hard_stop()
-            skip_cleanup = True
-            print()
-            print("  正在重新启动...")
-            print()
-            # 继续正常启动流程，但跳过 [1/5][2/5]
-        elif choice == "3":
-            print()
-            hard_stop()
-            print()
-            print("  系统已停止")
-            safe_input("按 Enter 退出...")
-            sys.exit(0)
-        else:
-            sys.exit(0)
+        from utils._r295_start_guard import print_running_stack
+        print_running_stack(running_pids, dash_accessible, log)
+        safe_input("按 Enter 关闭此窗口（系统继续在后台运行）...")
+        sys.exit(0)
     print()
 
     # ── [0/5] 环境预检 ──

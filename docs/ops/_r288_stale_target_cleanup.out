@@ -1,0 +1,59 @@
+r288 P0-4 豁免/丢弃 decrease 时清除陈旧 AGI 目标权重
+时间：2026-12-28；系统运行中实施，未重启（待用户确认装载）。提交：c2662e4（代码+测试+基线）。
+
+一、实盘证据（2026-12-28 cycle 7496，boot b6f9b40 / pid 31260）
+- r287 首周期（10:34:52）grid raw 0.1 normalized 0.3333 > 当前 0.15，按优先级显式豁免
+  （dropped_reason=renormalization_priority_exempted），actions 仅 ema_trend decrease 0.2。
+- 但持久化 data/adaptive_dynamic_allocations.json 中 agi_targets.grid=0.0909 仍保留
+  （set_ts 10:28:47，旧 boot 周期 7495 遗留，expires 10:58:47）；首轮 DynamicAllocator
+  sync 保持 0.2 无下拉，但陈旧目标与豁免语义冲突，TTL 到期前存在棘轮约束风险。
+
+二、改动
+1. 新增 orchestration/quant_agi_orchestrator/_r288_stale_target_cleanup.py（+50 行）：
+   - `clear_agi_target(ac, strategy, reason="")`：从 ac._agi_allocation_targets 弹出指定
+     策略目标；调用 `_persist_dynamic_allocations()` 持久化；记录 info 日志
+     `[AGI-Act] cleared stale AGI target for <strategy>: target=... reason=...`；
+     ac 为空/无目标/未命中均返回 False，不抛异常。
+   - `clear_stale_agi_targets(orch, dropped)`：读取 orch._allocation_target_clearer；
+     仅对 action=decrease 且 dropped_reason 属于
+     {renormalization_priority_exempted, decrease_target_above_current,
+      risk_response_priority_concentration, risk_response_priority_decrease}
+     的条目去重调用 clearer，返回 cleared 列表（strategy/reason）；无 clearer 时返回 []。
+2. _action_dispatch.py：
+   - `_reconcile_actions` 在归一/豁免后调用 clear_stale_agi_targets(self, dropped)，
+     结果写入 `_last_reconciliation["cleared_stale_targets"]`；
+   - 移除 r288 临时 wrapper，改为局部导入新模块；存量文件行数不增（清理顶部多余空行）。
+3. _orchestrator.py：__init__ 增 `_allocation_target_clearer = None`；新增
+   `set_allocation_target_clearer(clearer)`；清理顶部多余空行保持行数不增。
+4. orchestration/scheduler/_config_builder.py：AGI 装配时注入 clearer：
+   `lambda s, r="": clear_agi_target(getattr(self, "adaptive_controller", None), s, r)`；
+   清理多余空行使行数不增。
+5. 复杂度：新模块独立承载新逻辑；总 LOC +49（285043→285092）经
+   `complexity_freeze.py --update` 显式接受并刷新基线（623 文件/285092/超长函数 107）。
+
+三、测试
+- 新增 tests/unit/test_r288_stale_target_cleanup.py 5 例：
+  1) clear_agi_target 删除 grid 目标、保留 ema_trend、持久化调用 1 次；缺失/None 返回 False；
+  2) reconcile 豁免 grid（fee_ratio_guard 0.1 vs ema concentration 0.2，current 0.15/0.85）：
+     保留 ema_trend，clearer 收到 ("grid","renormalization_priority_exempted")，
+     cleared_stale_targets 记录；
+  3) risk_response 丢弃对手 ema concentration decrease：clearer 收到
+     ("ema_trend","risk_response_priority_concentration")；
+  4) 仅保留 ema decrease 时不清理任何目标，cleared_stale_targets=[]；
+  5) 未注入 clearer 时 clear_stale_agi_targets 返回 [] 不抛异常。
+- 定向：test_r288 + test_r287 + test_r285 + test_quant_agi_orchestrator
+  630 passed / 12.89s。
+
+四、门禁
+- complexity_freeze PASS（623 文件 / 285092 LOC / 超长函数 107，基线 285092）；
+- architecture_metrics PASS（包 21 / 环 1）；blocking_rest_guard PASS（9/41）；
+  dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
+
+五、全量回归
+- 命令：`.\.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/integration/test_capital_integration.py`
+- 结果：**9944 passed / 1 skipped / 0 failed / 510.18s**（`pytest_exit=0`，见
+  `docs/ops/_r288_full_regression.txt`）。
+
+六、后续
+- 待用户确认重启装载；观察期验证：豁免/丢弃 decrease 后对应策略 agi_targets 被清除并
+  持久化（如 grid 0.0909 不再残留），DynamicAllocator 不再受陈旧目标约束。

@@ -1,0 +1,20 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 85 items
+
+tests\unit\test_r294_p2_ops_resilience.py ....                           [  4%]
+tests\unit\test_alert_manager.py ..................................      [ 44%]
+tests\unit\test_r179_manual_whitelist_gaps.py ......................     [ 70%]
+tests\unit\test_r239_override_engine_owned_liveness.py .......           [ 78%]
+tests\unit\test_r38_override_liveness_129.py ................            [ 97%]
+tests\unit\test_framework_external_no_autoclose.py ..                    [100%]
+
+============================= 85 passed in 7.96s ==============================
+evidence_exit=0

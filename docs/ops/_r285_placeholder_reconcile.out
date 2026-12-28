@@ -59,3 +59,33 @@ r285 占位策略不参与 AGI 权重调仓与 risk_response 优先仲裁
 六、后续
 - 需用户确认后重启装载 r285；观察期验证 grid give_back 减仓是否落地并刷新 AGI 目标，
   权重是否止跌回升、不再被 DynamicAllocator 拉回 0.5。
+
+七、重启装载与观察期验证（2026-12-28 08:44，用户确认「执行重启验证」）
+- 停栈：stop.py 08:44:14，停栈前在途单 0 笔（干净），6 进程退出、app.lock/heartbeat/
+  startup_status 清理、8080 释放；独立复核 CONFIRMED: zero。
+- 启动：WMI Win32_Process Create ReturnValue=0 pid=21752；startup_status READY elapsed=10s；
+  boot_fingerprint commit=6ea789d role=engine pid=15892 tree_clean=true dirty_count=0；
+  heartbeat pid=15892 start 2026-12-28T08:44:36，8 进程成对正常、8080 LISTENING。
+- 健康：08:46:57 起 status=ok / trading_engine=healthy / trading_ready=true /
+  risk_state_fresh=true(age 15.92s) / kill_switch_enabled=false / restart_count=0；
+  08:56:19 复核仍 ok（age 8.1s、heartbeat_age 2s、pid=15892 uptime 700.8s）。
+  启动初期 pre_boot_snapshot 为 r236 正常预热（首轮 risk_gate_export 60s 后转 fresh）。
+- 日志：重启后 2484 行，Traceback=0；ERROR/CRITICAL 16 条均已知噪音
+  （#129 manual_override_liveness 14、#486 首 tick 1、override liveness 1）。
+- r285 实盘验证：
+  * cycle 7476（08:50:14，status ok）：risk_response_priority_strategies=[]；
+    dropped=[sync placeholder_strategy_not_in_pool, grid reallocate_dedup]；
+    actions 含 grid reallocate decrease 0.02（give_back_guard_severe）。
+    `[AGI] reallocate deploy: grid -> target 0.0200`，Allocation shift applied
+    grid 0.479823→0.388027 / ema 0.520177→0.611973；持久化文件 weights
+    grid 0.38802729/ema 0.61197271、agi_targets grid 0.02（expires 09:20:17）。
+  * 08:50:27 DynamicAllocator synced grid 0.388027→0.388027（棘轮生效，无回拉 0.5）。
+  * cycle 7477（08:55:17）：alloc grid 0.388027/ema 0.611973；grid give_back decrease 0.02
+    与 ema portfolio_concentration_trend decrease 0.2 触发 r279 全启用归一
+    grid 0.0909/ema 0.9091；grid deploy 0.3880→0.2800 后 ema 目标 0.9091 高于当前
+    被 deployer 判 no_effect（`reallocate no effect: ema_trend -> target 0.9091`），
+    净结果持久化 weights grid 0.318207/ema 0.681793、agi_targets grid 0.0909。
+  * 结论：r285 目标达成（sync 占位不再劫持仲裁、grid 回吐减仓真实落地、权重未回拉）；
+    残留观察：r279 全启用归一可能把对手策略 decrease 目标抬到当前权重之上（ema 0.9091
+    > 0.612），deployer 已判 no_effect 未反向加仓，但动作语义与集中度收敛目标仍冲突，
+    作为下一轮候选。

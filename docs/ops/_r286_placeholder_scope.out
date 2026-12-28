@@ -1,0 +1,66 @@
+r286 P0-1 占位策略全链路隔离（contribution / health / projection / decision_memory / proxy / efficacy）
+时间：2026-12-28；系统运行中实施，未重启（待用户确认装载）。提交：78f9387（代码+测试）。
+
+一、实盘证据（2026-12-28，boot 6ea789d / pid 15892）
+1. perception.contribution（cycle 7477）：
+   - strategies 同时包含 sync 与 grid；sync total_pnl=-2.4756、total_trades=1（1 笔亏损），
+     grid total_pnl=0.0049、total_trades=1；snapshot.total_pnl=-2.4707、total_trades=2。
+2. 污染传导：
+   - projection total.base_case_per_cycle=-0.9188、horizon=-4.594（被 sync -2.47 拉负）；
+   - decision_memory 10 条记录 total_pnl 尾部均为 -2.4707；
+     learning_state.last_decision_total_pnl=-2.4707；
+   - learning_state 仍保留 sync 键：param_adapt_last_cycle、strategy_pnl_peak、
+     strategy_health_history、strategy_unrealized_loss_history、
+     strategy_unrealized_profit_ratio_history、strategy_fee_ratio_history、
+     strategy_funding_cost_history、strategy_execution_cost_history；
+   - diagnosis 持续产生 sync 的 possible_consecutive_losses 等告警（r285 只丢弃动作，
+     未切断指标输入）。
+3. 若不迁移：修复后首周期 cur_total_pnl=0.0049 与污染基线 -2.4707 相减会产生
+   cycle_pnl=+2.4756 的虚假正跳升，错误抬高 decision_quality/reflection。
+
+二、改动
+1. analysis/contribution_analyzer.py（净行数不变，1774 行）
+   - 复用 kernel.external_trade_flow.NON_ENGINE_STRATEGIES = {"", "sync", "unknown", "manual_override"}；
+   - `_get_trades_since` 返回前过滤占位策略交易（覆盖 analyze 各窗口、趋势、相关性、
+     get_contribution_timeline、analyze_all_windows、get_strategy_ranking 等全部入口）；
+   - `_get_unrealized_pnl_by_strategy` 过滤占位策略未实现盈亏键。
+2. orchestration/quant_agi_orchestrator/_learning_state.py（总 LOC 净降 6 行）
+   - 新增 `_sanitize_learning_state(ls)`：过滤 learning_state 顶层 dict 值中的占位策略键
+     （sync/manual_override/unknown/空，覆盖全部策略键映射），并返回 strategy_scope_version；
+   - `_load_learning_state` 调用该 helper；`strategy_scope_version < 2` 时忽略
+     last_decision_total_pnl（置 None，避免虚假 +2.47 cycle_pnl）；
+   - `_serialize_learning_state` 写入 `"strategy_scope_version": 2`；
+   - `_load_learning_memory` 仅在 version>=2 时恢复 decision_memory，旧口径直接跳过并
+     记 info 日志（避免污染历史进入新周期）。
+3. 清理 _learning_state.py 顶部重复 import 块与多余空行，保持复杂度门禁通过。
+
+三、测试
+- 新增 tests/unit/test_r286_placeholder_contribution_isolation.py 4 例：
+  1) ContributionAnalyzer 排除 sync/manual_override/unknown/空交易：strategies 仅
+     grid/ema_trend，total_pnl=round(0.0049-0.1,4)、total_trades=2，timeline 无占位键；
+  2) 未实现盈亏过滤 sync/manual_override，仅保留 grid；
+  3) 旧口径 state（无 strategy_scope_version）加载：decision_memory 清空、
+     last_decision_total_pnl=None、sync 历史键全部清除、序列化 version=2；
+  4) version=2 状态 roundtrip 正常恢复 decision_memory 与 last_decision_total_pnl。
+- 定向：test_r286 + test_contribution_analyzer_fixes + test_r285 + test_r281
+  35 passed / 4.12s。
+- 扩展定向：test_r286 + r279/r278/r277/r276 + agi_action_efficacy + agi_self_learning
+  + pnl_projection + quant_agi_orchestrator + contribution_analysis_offload
+  + risk_adjusted_contribution_guard：829 passed / 21.47s。
+
+四、门禁
+- complexity_freeze PASS（文件 621 / LOC 284961，基线 284967，净降 6）。
+- architecture_metrics PASS（包 21 / 环 1）；blocking_rest_guard PASS（9/41）；
+  dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
+
+五、全量回归
+- 命令：`.\.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/integration/test_capital_integration.py`
+- 结果：**9933 passed / 1 skipped / 0 failed / 506.04s**（`pytest_exit=0`，见
+  `docs/ops/_r286_full_regression.txt`）。首轮 1 failed 为 `test_r74_census_predicate_gate_309`
+  要求 census LOC 与基线逐字节相等（284961 ≠ 284967，因本轮清理重复 import 净降 6 行）；
+  执行 `complexity_freeze.py --update` 刷新基线至 284961（文件 621、超长函数 107）后复跑全绿。
+
+六、后续
+- 待用户确认重启装载；观察首周期 contribution 不含 sync、total_pnl 恢复为策略口径、
+  decision_memory 重新累积、projection/reflection 不再被 -2.47 污染。
+- 本轮仅覆盖 P0-1；P0-2（give_back 微额噪声门槛）、P0-3（全启用减仓归一语义）留待下轮。

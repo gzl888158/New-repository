@@ -1,0 +1,52 @@
+r289 P0-5 集中度/组合风险共振在 fast 尺度生成降最高权重动作
+时间：2026-12-28；系统运行中实施，未重启（待用户确认装载）。提交：fa90e83（代码+测试+基线）。
+
+一、实盘证据（2026-12-28 cycle 7507，11:33:52，boot 96ae6f5 / pid 26588）
+- perception.allocation_weights: grid=0.223684 / ema_trend=0.776316（HHI≈65%）。
+- diagnosis alerts 含 high_concentration（warning，资金集中度过高 65%）与
+  portfolio_risk_resonance（critical，2 维：profit_concentration、weight_concentration）。
+- 本周期为 fast 尺度：actions 仅 grid decrease 0.1（strategy_fee_ratio_guard）+
+  alert_action；高权重 ema_trend 未生成任何减仓动作，critical 共振仅告警不动作。
+- 根因：_act 中 `_diversification_actions`（high_concentration）与
+  `_portfolio_resonance_actions`（portfolio_risk_resonance）仅在 `if slow:` 分支调用；
+  fast 周期完全跳过，导致组合级集中度/共振在非慢周期无响应。
+
+二、改动
+1. orchestration/quant_agi_orchestrator/_action_dispatch.py（LOC 净 -2）：
+   - 将 `_diversification_actions(decision, alerts)` 与
+     `_portfolio_resonance_actions(decision, alerts)` 从慢尺度分支移至快尺度
+     （portfolio_concentration_trend_actions 之后），每个周期都评估；
+   - 慢尺度分支移除两处旧调用（避免重复）；其余 slow-only 动作保持不变。
+2. 与既有仲裁协同：fast 同时生成 grid fee decrease 与 ema 共振 decrease 时，
+   r287 `_reconcile_actions` 按风险优先级（resonance rank1 > fee rank2）保留 ema 原始
+   decrease 0.1、显式豁免 grid（renormalization_priority_exempted），且无 decrease
+   target > current；r288 清理路径在注入 clearer 时同步清除 grid 陈旧 AGI 目标。
+3. 复杂度：complexity_freeze PASS（623 文件/285090 LOC，较基线 285092 净降 2；
+   已用 `--update` 刷新基线为 285090 以匹配 census 门禁）。
+
+三、测试
+- 新增 tests/unit/test_r289_fast_concentration_resonance_actions.py 3 例：
+  1) fast 周期（cycle_count=1, slow_interval=10）仅 high_concentration →
+     生成 ema_trend decrease 0.2（diversification）；
+  2) fast 周期仅 portfolio_risk_resonance critical → 生成 ema_trend decrease 0.1
+     （portfolio_resonance）；
+  3) 复现实盘 cycle 7507：high_strategy_fee(grid) + high_concentration +
+     portfolio_risk_resonance critical → actions 仅 ema_trend decrease 0.1，
+     grid fee decrease 被 renormalization_priority_exempted 丢弃，无 decrease target
+     > 当前权重。
+- 定向：test_r289 + test_r288 + test_r287 + test_quant_agi_orchestrator
+  630 passed / 10.70s。
+
+四、门禁
+- complexity_freeze PASS（623 文件 / 285090 LOC / 超长函数 107，基线 285090）；
+- architecture_metrics PASS（包 21 / 环 1）；blocking_rest_guard PASS（9/41）；
+  dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
+
+五、全量回归
+- 命令：`.\.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/integration/test_capital_integration.py`
+- 结果：**9947 passed / 1 skipped / 0 failed / 491.17s**（`pytest_exit=0`，见
+  `docs/ops/_r289_full_regression.txt`）。
+
+六、后续
+- 待用户确认重启装载；观察期验证 fast 周期 high_concentration / portfolio_risk_resonance
+  critical 会生成并部署 ema_trend 降权，HHI 65% 逐步收敛；r288 清理路径在豁免 grid 时触发。

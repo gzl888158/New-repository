@@ -34,6 +34,7 @@ from loguru import logger
 
 from kernel.contracts import contracts_to_coins, parse_face_value
 from utils.helpers import safe_float as _safe_float  # noqa: F401  唯一源（None/NaN/Inf/非法 → 0.0）
+from kernel._r293_io_resilience import maybe_log_slow_patrol_io, patrol_fetch_with_retry, startup_sync_timeout
 from execution.order_selfheal import (  # noqa: F401  INIT 残留与闸门自愈口径唯一源
     INIT_RESIDUE_GRACE_SECONDS,
     GATE_HARD_LOCK_REASONS,
@@ -744,8 +745,8 @@ class OrderStartupSynchronizer:
         # 2. 拉取交易所活跃挂单（失败重试，重试耗尽硬锁）
         try:
             exchange_orders = await asyncio.wait_for(
-                asyncio.to_thread(self._pull_with_retry),
-                timeout=self._exchange_api_timeout
+                asyncio.get_running_loop().run_in_executor(_ORDER_PATROL_NETWORK_EXECUTOR, self._pull_with_retry),
+                timeout=startup_sync_timeout(self._exchange_api_timeout, self._max_retries, self._retry_delay)
             )
         except Exception as e:
             await self._alert("order_api_hardlock", f"拉取挂单API失败，硬锁交易: {e}", "EMERGENCY")
@@ -829,7 +830,7 @@ class OrderStartupSynchronizer:
             else:
                 # 本地有、交易所无：尝试用 get_order 单点查询其真实终态
                 resolved = await asyncio.wait_for(
-                    asyncio.to_thread(self._resolve_missing_local, lo),
+                    asyncio.get_running_loop().run_in_executor(_ORDER_PATROL_NETWORK_EXECUTOR, self._resolve_missing_local, lo),
                     timeout=self._exchange_api_timeout
                 )
                 if resolved is not None:
@@ -1064,12 +1065,7 @@ class OrderPatrolService(OrderSelfHealMixin):
                 finished_at = time.monotonic()
                 queue_seconds = call_started_at - submitted_at
                 run_seconds = finished_at - call_started_at
-                if max(queue_seconds, run_seconds) >= 0.5:
-                    logger.warning(
-                        "[order_persistence] slow patrol I/O: "
-                        f"operation={operation} queue={queue_seconds:.3f}s "
-                        f"run={run_seconds:.3f}s"
-                    )
+                maybe_log_slow_patrol_io(operation, queue_seconds, run_seconds)
 
         future = loop.run_in_executor(executor, _timed_call)
         try:
@@ -1106,12 +1102,8 @@ class OrderPatrolService(OrderSelfHealMixin):
     async def _patrol_once(self):
         self._last_patrol_had_open_orders = None
         try:
-            exchange_orders = await self._run_patrol_io(
-                "fetch_open_orders",
-                fetch_open_orders,
-                self.okx_client,
-                executor=_ORDER_PATROL_NETWORK_EXECUTOR,
-                timeout=self._patrol_api_timeout,
+            exchange_orders = await patrol_fetch_with_retry(
+                self, fetch_open_orders, _ORDER_PATROL_NETWORK_EXECUTOR
             )
         except Exception as e:
             to = isinstance(e, asyncio.TimeoutError)

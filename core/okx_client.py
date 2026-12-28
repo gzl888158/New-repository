@@ -35,6 +35,7 @@ from core.account_equity import parse_equity_breakdown
 # 台账#362/#392：交易所时间戳与本机时钟的差由 utils.clock_skew 统一折算
 # （一把尺：年龄判据只在 clock_skew.ticker_freshness() 里写一次，不在此重写）
 from utils import clock_skew
+from kernel._r293_io_resilience import maybe_log_proxy_restore
 
 class APIKeyPool:
     """API密钥池 - 轮询多个密钥解决限流问题"""
@@ -81,7 +82,6 @@ class APIKeyPool:
         """重置所有限流状态"""
         with self._lock:
             self._rate_limited.clear()
-
 
 class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
     _POS_MODE_TTL_SEC = 600.0   # posMode 成功值的复用窗口，超时后重查以感知账户切换（#81）
@@ -469,7 +469,7 @@ class OKXClient(ip_recovery.IpRejectionRecoveryMixin):
             state["fail_count"] = 0
             state["disable_cycle"] = 0
             state["disabled_until"] = 0.0
-            logger.info(f"Proxy {proxy_url} health restored (fail_count reset)")
+            maybe_log_proxy_restore(proxy_url)
 
     def _on_network_failure(self):
         """网络断连告警：统一失败计数，连续 N 次失败时写入醒目告警。

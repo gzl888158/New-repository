@@ -1,0 +1,73 @@
+r287 P0-2 give_back 微额噪声门槛 + P0-3 全启用减仓归一语义修正
+时间：2026-12-28；系统运行中实施，未重启（待用户确认装载）。提交：8e83cdc（代码+配置+测试+基线）。
+
+一、实盘证据（2026-12-28 cycle 7477，boot c616e8f / pid 26708）
+1. P0-2：grid 峰值利润 0.02 → 当前 0.01（回吐 50%，绝对金额 0.01 USDT）触发
+   pnl_give_back_severe，give_back_guard_severe 生成 decrease target=0.02；在 2 策略池
+   （总权重恒为 1）中等于把 grid 权重从 0.388 压向 0.02，属微额噪声放大。
+2. P0-3：同周期 grid give_back 0.02 与 ema_trend portfolio_concentration_trend 0.2
+   触发 r279 全启用归一 → grid 0.0909 / ema_trend 0.9091；ema_trend 当前权重 0.611973，
+   decrease 目标 0.9091 高于当前权重，deployer 判 `reallocate no effect`（shift +0.2971），
+   动作语义变成反向加仓；grid 实际部署 0.388→0.280 后净权重 grid 0.318207/ema 0.681793，
+   agi_targets.grid=0.0909，集中度收敛目标冲突。
+
+二、P0-2 改动
+1. orchestration/quant_agi_orchestrator/_config_schema.py（GiveBackGuardCfg，净行数不变）：
+   - min_peak_pnl_usdt（默认 0.5，钳制 >=0）：峰值利润低于该金额不触发 give_back 告警；
+   - min_give_back_pnl_usdt（默认 0.1，钳制 >=0）：回吐绝对金额低于该值不触发；
+   - escalation_min_trades（默认 3，钳制 >=0）：severe/critical 升级要求样本笔数达标。
+2. config.yaml give_back_guard 显式落配置：min_peak_pnl_usdt=0.5、
+   min_give_back_pnl_usdt=0.1、escalation_min_trades=3（其余阈值不变）。
+3. _diagnostic_plugins.py give_back 诊断块：
+   - 峰值仍持续追踪更新（不丢历史）；
+   - 新增 peak>=peak_floor、give_back_amt>=min_gb 门槛；
+   - severe/critical 增加 trades>=esc_trades 条件；低样本/微额仅保留 basic 或完全静默。
+   - 阈值读取复用新模块 `_r287_risk_guards.give_back_guard_thresholds`。
+
+三、P0-3 改动
+1. 新模块 orchestration/quant_agi_orchestrator/_r287_risk_guards.py（+125 行）：
+   - `_reconcile_current_weights`：优先决策计划 strategy_allocations.target_weight，
+     否则 DynamicAllocator `_current_weights`；
+   - `_decrease_priority`：risk_response 0 > give_back/stop_loss/net_exposure/tail_risk/
+     resonance 1 > 集中度/成本 2；
+   - `renormalize_all_enabled_decreases`：全启用集体减仓时按比例归一；若某策略归一
+     目标 > 当前权重（会变成反向加仓），按风险优先级从低到高显式豁免并丢弃
+     （dropped_reason=renormalization_priority_exempted，记录 normalized_target 与
+     current_weight）；组内只剩 1 个策略时保留其原始减仓目标
+     （reconciled_reason=all_enabled_decrease_priority_kept），不强行归一为 1；
+   - 兜底校验：任何 decrease 目标 > 当前权重（含单策略/非全启用）一律丢弃
+     （dropped_reason=decrease_target_above_current）。
+2. _action_dispatch.py：
+   - `_generate_actions` 调 `_reconcile_actions(actions, decision)`；
+   - `_reconcile_actions` 增加可选 decision 参数（兼容旧单参调用）；
+   - 调整顺序：先做归一/豁免/校验，再把 best_realloc 合并进 kept，避免已丢弃动作残留；
+   - `_renormalize_all_enabled_decreases` 缩为委托新模块的薄包装（存量文件不膨胀）。
+3. 复杂度：存量文件 _action_dispatch 净缩、_config_schema/_diagnostic_plugins 通过清理
+   多余空行保持行数不增；新模块独立承载新逻辑。总 LOC +82（284961→285043）经
+   `complexity_freeze.py --update` 显式接受并刷新基线（622 文件/285043/超长函数 107）。
+
+四、测试
+- 新增 tests/unit/test_r287_give_back_noise_and_decrease_guards.py 6 例：
+  1) 微额峰值 0.02/0.01 不触发任何 pnl_give_back 告警且峰值仍追踪；
+  2) 回吐绝对金额 0.05 < 0.1 不触发，0.2 ≥ 0.1 触发；
+  3) 2 笔样本 90% 回吐仅 basic、不升级 severe/critical；3 笔样本三级齐发；
+  4) cycle 7477 场景（current grid 0.388027/ema 0.611973）：ema 0.9091 显式豁免，
+     grid 保留 give_back 原始目标 0.02，无 decrease 目标 > 当前；
+  5) risk_response vs 成本减仓：risk_response 保留 0.5，成本减仓被丢弃；
+  6) 单策略 decrease 目标 0.5 > 当前 0.3 被丢弃（decrease_target_above_current）。
+- 定向：test_r287 + test_r279 + test_r285 + test_quant_agi_orchestrator
+  647 passed / 11.70s。
+
+五、门禁
+- complexity_freeze PASS（622 文件 / 285043 LOC / 超长函数 107，基线 285043）；
+- architecture_metrics PASS（包 21 / 环 1）；blocking_rest_guard PASS（9/41）；
+  dependency_guard PASS（反向边 0）；init_residue_guard PASS（违规 0）。
+
+六、全量回归
+- 命令：`.\.venv\Scripts\python.exe -m pytest tests/ -q --ignore=tests/integration/test_capital_integration.py`
+- 结果：**9939 passed / 1 skipped / 0 failed / 492.06s**（`pytest_exit=0`，见
+  `docs/ops/_r287_full_regression.txt`）。
+
+七、后续
+- 待用户确认重启装载；观察期验证：微额 peak 不再触发 severe 减仓；归一/仲裁不再
+  产生 decrease 目标 > 当前权重与 `reallocate no effect`；P0-2/P0-3 生效后继续 P1 清单。

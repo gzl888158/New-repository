@@ -376,6 +376,10 @@ class ActionDispatchMixin:
         # 组合级集中度趋势外推：集中度连续上升 → 收敛最高权重策略（组合级事前风控）
         actions.extend(self._portfolio_concentration_trend_actions(decision, alerts))
 
+        # r289 (P0-5): fast 尺度也响应集中度/组合共振，避免 critical 只告警不降最高权重
+        actions.extend(self._diversification_actions(decision, alerts))
+        actions.extend(self._portfolio_resonance_actions(decision, alerts))
+
         # 组合级相关性趋势外推：相关性连续上升 → 收敛最高权重策略（组合级事前风控）
         actions.extend(self._portfolio_correlation_trend_actions(decision, alerts))
 
@@ -399,9 +403,6 @@ class ActionDispatchMixin:
             # 目标导向规划：收益达标 → 减仓落袋；接近回撤约束 → 降仓防守
             actions.extend(self._goal_planning_actions(decision, alerts))
 
-            # 组合级分散化响应：集中度过高 → 降低最高权重策略（分散化）
-            actions.extend(self._diversification_actions(decision, alerts))
-
             # 组合级相关性响应：高相关/有效N侵蚀 → 降低最高权重策略（相关性风险）
             actions.extend(self._correlation_response_actions(decision, alerts))
 
@@ -413,9 +414,6 @@ class ActionDispatchMixin:
 
             # 组合级尾部风险响应：组合最深回撤超阈值 → 降尾部暴露最高策略（尾部风险）
             actions.extend(self._tail_risk_actions(decision, alerts))
-
-            # 组合级风险共振响应：多维度组合风险同时恶化 → 更保守全局收敛（组合级共振）
-            actions.extend(self._portfolio_resonance_actions(decision, alerts))
 
             # 自主进攻性资金分配：趋势确认+账户健康 → 进攻加仓 A/B 策略
             actions.extend(self._offensive_allocation_actions(decision, alerts, projection))

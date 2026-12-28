@@ -26,12 +26,12 @@ from typing import Any, Callable, Dict, Optional
 from loguru import logger
 
 from core.roundtrip_cost import ALL_STRATEGIES, RoundtripCostModel, get_roundtrip_cost_model
+from core._r291_signal_gates import grid_ev_reject_override
 from decision.churn_budget import is_close_signal
 from decision.decision_validator import ValidationError
 from kernel.contracts import PSEUDO_SOURCES
 
 __all__ = ["make_ev_gate_validator"]
-
 
 def make_ev_gate_validator(
     config: Optional[Dict[str, Any]] = None,
@@ -55,7 +55,7 @@ def make_ev_gate_validator(
             if strategy in PSEUDO_SOURCES:
                 return []
             verdict = gate.ev_verdict(symbol, strategy or ALL_STRATEGIES)
-            if verdict.action != "reject":
+            if verdict.action != "reject" or grid_ev_reject_override(verdict, strategy):
                 return []
             key = f"{strategy or '?'}|{symbol}"
             now = time.time()

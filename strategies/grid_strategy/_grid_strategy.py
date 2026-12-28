@@ -11,6 +11,7 @@ from typing import Dict, Any, Optional, List
 from loguru import logger
 
 from core.models import TickData
+from core._r291_signal_gates import quality_gate_passes
 from configs.settings import get_symbol_config
 from strategies.state_persistence import PersistentStrategy
 from risk.dynamic_allocator import AdaptiveKelly
@@ -25,7 +26,6 @@ from ._performance import PerformanceMixin
 from ._coin_health import CoinHealthMixin
 from ._rebalance import RebalanceMixin
 from ._decision_core_adapter import DecisionCoreAdapterMixin
-
 
 def compute_grid_trend_direction(closes: List[float], atr: float = 0.0) -> tuple:
     """P32 网格趋势判定（纯计算，回测/实盘同构）。
@@ -1138,7 +1138,7 @@ class GridStrategy(
                         # P0-4/P32/R4/O5: 买侧阈值统一收敛到 _effective_buy_threshold
                         # （基础+高风险叠加+方向偏置对称化+资本层放松量+下限保护）
                         _buy_threshold = self._effective_buy_threshold(symbol)
-                        if effective_quality < _buy_threshold:
+                        if not quality_gate_passes(effective_quality, _buy_threshold):
                             logger.debug(f"Grid {symbol} buy signal rejected: quality={quality:.2f} penalty={_entry_penalty:.2f} effective={effective_quality:.2f} < {_buy_threshold:.2f}")
                             continue
                         # 信号验证
@@ -1166,7 +1166,7 @@ class GridStrategy(
                         # R4/P2/P32/O5: 卖侧阈值统一收敛到 _effective_sell_threshold
                         # （做空溢价方向自适应+高风险叠加+资本层放松量+上下限保护）
                         _sell_threshold = self._effective_sell_threshold(symbol)
-                        if effective_quality < _sell_threshold:
+                        if not quality_gate_passes(effective_quality, _sell_threshold):
                             logger.debug(f"Grid {symbol} sell signal rejected: quality={quality:.2f} penalty={_entry_penalty:.2f} effective={effective_quality:.2f} < {_sell_threshold:.2f}")
                             continue
                         # 信号验证

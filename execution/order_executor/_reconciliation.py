@@ -10,11 +10,11 @@ from loguru import logger
 
 from ._enums import RetryableError
 from ._fill_gate import PENDING_FILL
+from ._r294_orphan_policy import is_manual_protected_orphan, record_protected_orphan
 from kernel.manual_override_scope import (
     guard_skip_receipt, is_protected_symbol, set_protected_symbols)
 from kernel.manual_override_visibility import audit_load, report_findings
 from kernel.position_scope import normalize_side, position_key
-
 
 class ReconciliationMixin:
     """Retry logic, reconciliation loops, manual override, orphan handling, stop loss recovery."""
@@ -52,7 +52,6 @@ class ReconciliationMixin:
             )
             if order_id:
                 await self._order_queue.update_order_status(order_id, "failed")
-
     async def _reconciliation_loop(self):
             while True:
                 try:
@@ -74,7 +73,6 @@ class ReconciliationMixin:
                         except Exception as e:
                             logger.error(f"Reconciliation loop critical alert failed: {e}")
                     await asyncio.sleep(5)
-
     async def _reconcile_positions(self):
             try:
                 positions = await asyncio.to_thread(self._get_positions_checked)
@@ -84,7 +82,6 @@ class ReconciliationMixin:
                         "no local records will be changed"
                     )
                     return
-
                 # 构建 OKX 实际持仓键集合，用于检测数据库中的幽灵持仓
                 okx_pos_keys = set()
                 okx_pos_map = {}
@@ -316,6 +313,9 @@ class ReconciliationMixin:
 
                 # 已登记的手动开单跳过，避免每个对账周期重复告警
                 if key in self._manual_override_positions:
+                    continue
+                if is_manual_protected_orphan(symbol):
+                    record_protected_orphan(self, symbol, side, qty)
                     continue
 
                 msg = (

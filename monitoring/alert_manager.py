@@ -26,6 +26,7 @@ from .alert_delivery import (  # noqa: F401
     install_critical_log_bridge,
     uninstall_critical_log_bridge,
 )
+from ._r294_webhook_retry import post_webhook_with_retry
 
 
 class AlertManager:
@@ -338,12 +339,7 @@ class AlertManager:
 
         try:
             start_time = time.monotonic()
-            response = await asyncio.to_thread(lambda: requests.post(
-                self._webhook_url,
-                json=alert_data,
-                headers={"Content-Type": "application/json"},
-                timeout=5
-            ))
+            response = await post_webhook_with_retry(self._webhook_url, alert_data, timeout=5)
             latency_ms = (time.monotonic() - start_time) * 1000
             self._metrics.record("provider_latency_ms", latency_ms, labels={"provider": "webhook"})
 

@@ -189,7 +189,7 @@ class OverrideLiveness:
                 would_release.add(symbol)
                 if self.enabled:
                     if symbol not in self._released:
-                        logger.critical(
+                        logger.info(
                             f"#129 正解A: 豁免 {symbol} 连续 {hits} 次经交易所确认无持仓 "
                             f"⇒ 已放开自动风险处置保护（登记仍留在文件里，未删除；"
                             f"该 symbol 若重新出现持仓会立即恢复保护）"

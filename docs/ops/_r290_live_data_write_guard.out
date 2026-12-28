@@ -1,0 +1,59 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 263 items
+
+tests\unit\test_r290_live_data_write_barrier.py ...                      [  1%]
+tests\integration\test_e2e_smoke.py .................................... [ 14%]
+..................................................                       [ 33%]
+tests\stress\test_agi_failure_scenarios.py .....................         [ 41%]
+tests\test_trend_context_provider.py ..............                      [ 47%]
+tests\unit\test_strategy_engine.py .......................               [ 55%]
+tests\unit\test_breaker_linker_wiring.py .................               [ 62%]
+tests\unit\test_daily_loss_pause_sticky.py ........                      [ 65%]
+tests\unit\test_global_risk_231_foreign_upl_isolation.py .............   [ 70%]
+tests\unit\test_r185_fix_batch.py .........................              [ 79%]
+tests\unit\test_r486_equity_verified.py .........                        [ 83%]
+tests\unit\test_risk.py ..........                                       [ 87%]
+tests\unit\test_risk_budget_engine.py ......................             [ 95%]
+tests\unit\test_order_executor_rejection.py ....                         [ 96%]
+tests\unit\test_r47_close_qty_ledger_206.py ........                     [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:764: RuntimeWarning: [state-guard] 实盘在运行，2 份未收口的会话镜像未回写（宁可留脏也不倒退实盘状态，请人工确认）: journal_pid2096_t1798420080167.json, journal_pid5556_t1798431906459.json
+    warnings.warn(
+
+tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:78: RuntimeWarning: [live-write-guard] pytest 进程禁止写实盘 data: test=tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes op=open path=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-5148\test_live_data_write_barrier_b0\data\risk_status.json
+    _guard_path(file, "open")
+
+tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:103: RuntimeWarning: [live-write-guard] pytest 进程禁止写实盘 data: test=tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes op=os.remove path=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-5148\test_live_data_write_barrier_b0\data\risk_status.json
+    _guard_path(path, "os.remove")
+
+tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:93: RuntimeWarning: [live-write-guard] pytest 进程禁止写实盘 data: test=tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes op=os.replace path=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-5148\test_live_data_write_barrier_b0\data\risk_status.json
+    _guard_path(dst, "os.replace")
+
+tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:125: RuntimeWarning: [live-write-guard] pytest 进程禁止写实盘 data: test=tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes op=shutil.rmtree path=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-5148\test_live_data_write_barrier_b0\data
+    _guard_path(path, "shutil.rmtree")
+
+tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:112: RuntimeWarning: [live-write-guard] pytest 进程禁止写实盘 data: test=tests/unit/test_r290_live_data_write_barrier.py::test_live_data_write_barrier_blocks_writes_and_removes op=os.mkdir path=C:\Users\A\AppData\Local\Temp\pytest-of-A\pytest-5148\test_live_data_write_barrier_b0\data\newdir
+    _guard_path(path, "os.mkdir")
+
+tests/unit/test_r47_close_qty_ledger_206.py::test_b4_query_failure_fail_open_quiet
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:824: RuntimeWarning: [state-guard] 实盘在运行，7 个 data/*.json 与快照不一致但未回写/未清理（宁可留脏也不倒退实盘状态，请人工确认）: adaptive_dynamic_allocations.json<-polluted_not_restored, agi_decision_lineage.json<-polluted_not_restored, agi_orchestrator_state.json<-polluted_not_restored, agi_pending_actions.json.history.json<-polluted_not_restored, equity_ledger.json<-polluted_not_restored, risk_status.json<-polluted_not_restored, trend_scan_snapshot.json<-polluted_not_restored
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+====================== 263 passed, 7 warnings in 14.69s =======================
+evidence_exit=0

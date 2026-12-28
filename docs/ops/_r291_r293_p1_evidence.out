@@ -1,0 +1,28 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\新建文件夹\okx_quant_trading
+configfile: pyproject.toml
+plugins: asyncio-1.4.0, timeout-2.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 60.0s
+timeout method: thread
+timeout func_only: False
+collected 74 items
+
+tests\unit\test_r291_p1_4_signal_starvation.py ....                      [  5%]
+tests\unit\test_r292_action_start_closure.py .....                       [ 12%]
+tests\unit\test_r293_io_resilience.py ......                             [ 20%]
+tests\unit\test_agi_action_efficacy.py .........                         [ 32%]
+tests\unit\test_r144_b3p4_ev_gate.py .........................           [ 66%]
+tests\unit\test_grid_anti_harvest_gate.py .......                        [ 75%]
+tests\unit\test_patrol_timeout_scope.py ...                              [ 79%]
+tests\unit\test_order_patrol_recovery.py ...............                 [100%]
+
+============================== warnings summary ===============================
+tests/unit/test_r291_p1_4_signal_starvation.py::test_quality_gate_absorbs_float_subtraction_tail
+  E:\新建文件夹\okx_quant_trading\tests\conftest.py:758: RuntimeWarning: [state-guard] 上一场测试会话未正常收口，已从其快照镜像恢复 58 个 data/*.json：adaptive_dynamic_allocations.json, adaptive_dynamic_allocations.json, adaptive_tuning_ledger.json, adaptive_tuning_ledger.json, agi_decision_lineage.json, agi_decision_lineage.json, agi_orchestrator_state.json, agi_orchestrator_state.json, agi_pending_actions.json.history.json, agi_pending_actions.json.history.json, boot_fingerprint.json, boot_fingerprint.json
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 74 passed, 1 warning in 6.83s ========================
+evidence_exit=0

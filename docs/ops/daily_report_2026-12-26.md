@@ -457,3 +457,18 @@ ange_untested。
 - 启动：WMI Win32_Process Create ReturnValue=0 pid=12420；startup_status READY elapsed=10s（13:47:03，launcher_pid=28572/main_ready=true/dashboard_ready=true）；boot_fingerprint commit=00700ca role=engine pid=8348 tree_clean=true dirty_count=0；heartbeat pid=8348 start 13:46:56.181970；8080 LISTENING pid=7984；watchdog 16044、main 8348、dashboard 7984。
 - 健康：13:49:06 起 status=ok / trading_engine=healthy / trading_ready=true / risk_state_fresh=true(age 2.03s) / kill_switch_enabled=false / restart_count=0；13:50:29 复核 status=ok / risk_state_age 25.62s / heartbeat_age 3s / heartbeat uptime 210.3s。boot 初期因 risk_gate_status.json 尚未刷新短暂 degraded（pre_boot_snapshot），risk_gate_status 落盘后恢复 ok/fresh。
 - 日志：boot 后 13:46:51 起 1589 行，Traceback=0；ERROR/CRITICAL 20 条均启动期已知项（#129 manual_override_liveness 14、override_liveness 1、#486 首 tick 权益未可信 1、13:47:28 网络/WS 瞬断 4）；13:48:20 后新增 ERROR/CRITICAL 0 条。r290 仅改测试隔离与文档，生产逻辑无变更；观察期继续。未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+
+六十二、r291 P1-4 信号饥饿/0% 利用率（2026-12-28 15:00–15:55，提交 23eb013，未重启待用户确认）
+- 根因（实盘 13:47–14:47 证据）：资金利用率 0%、0 成交；唯一正期望组合 grid XRP 14d 净期望 +8.8bp、p90 成本 18.4bp → 决策 EV 门 ratio 0.4796 < reject_mult 0.5 被拒；而 grid 自身 `entry_verdict` 已用 spacing 成本门 + 14d 净期望放行，形成双重门禁冲突；另 grid 质量门槛 `0.50-0.05=0.44999999999999996 < 0.45` 浮点边界累计误拒 1592 次。
+- 修复：新增 `core/_r291_signal_gates.py`（`quality_gate_passes` 1e-9 容差、`grid_ev_reject_override` 仅对 grid 已实现净期望>0 的 ev_below_cost 临界拒绝放行并写 INFO 日志）；`decision/ev_gate.py` 接入 override，`strategies/grid_strategy/_grid_strategy.py` 买卖质量门槛接入容差；其他策略/负期望/非 realized 仍按原逻辑拒绝。
+- 验证：新增 `tests/unit/test_r291_p1_4_signal_starvation.py` 4 例；定向 r291+EV+grid 门禁 20 passed；全量回归 9954 passed / 1 skipped / 0 failed / 816.72s（证据 `docs/ops/_r291_full_regression.txt`）。门禁 complexity 624/285131（`--update` 接受新模块 +41 行）、architecture 21/1、blocking_rest 9/41、dependency 0、init_residue 0。未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+
+六十三、r292 P1-6 动作起效率闭环（2026-12-28 15:20–15:55，提交 ceb8cf1，未重启待用户确认）
+- 根因：efficacy 在动作生成后即登记基线，但执行层 rejected/skipped 的动作从未真正起效仍计入 improvement_rate，缺少「生成→执行→起效」闭环。
+- 修复：新增 `_r292_action_start_closure.py`：`annotate_pending_execution` 按 decision_id+类型顺序回写执行状态；`summarize_cycle_closure`/`summarize_action_start` 计算起效率 deployed/(deployed+queued+rejected+skipped) 与告警；`_action_efficacy.py` 将未起效动作记 not_started 并从效果分母剔除，summary 增加 execution_closure；`_lifecycle_reflection.py` 在 report_execution_result 回写 pending 并记录 closure；`_diagnosis.py` 接入 action_start_inefficiency 告警。
+- 验证：新增 `test_r292_action_start_closure.py` 5 例；定向 29 passed。r292 单独全量回归因并行新增未跟踪 r293 文件导致 LOC/census 基线 3 例失败（无功能失败），r293 完成后统一 `--update` 并最终全量全绿；证据 `docs/ops/_r291_r293_p1_evidence.out` 与 `docs/ops/_r293_full_regression.txt`。未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push。
+
+六十四、r293 P1-7 网络/慢 I/O 韧性（2026-12-28 15:30–15:55，提交 b9799aa，未重启待用户确认）
+- 根因（实盘 13:47–15:10）：fetch_open_orders 0.5–1.5s 慢日志每巡检都打（1h 数百条）；启动同步 `_pull_with_retry` 走默认线程池且 10s 总超时截断重试（重试退避需 12s）；巡检单次异常即关闸；代理恢复日志 1h 56 条。
+- 修复：新增 `kernel/_r293_io_resilience.py`（放在 kernel 避免 execution→core 反向依赖环）：`maybe_log_slow_patrol_io` 阈值 2.0s 且同 operation 60s 限流一条（附 suppressed）；`startup_sync_timeout` 覆盖重试预算（默认 3×10s + 线性退避 12s = 42s，可配置覆盖）；`patrol_fetch_with_retry` 仅对非超时异常快速重试 1 次，超时仍立即 fail-closed；`maybe_log_proxy_restore` 同 URL 60s 限流；`order_persistence.py` 启动同步拉单与 resolve_missing 改走 `_ORDER_PATROL_NETWORK_EXECUTOR`，慢日志与巡检拉单接入新 helper；`core/okx_client.py` 接入代理恢复限流。
+- 验证：新增 `test_r293_io_resilience.py` 6 例；定向 r293+巡检 49 passed；最终合并全量回归 9965 passed / 1 skipped / 0 failed / 806.39s，0 次 live-write-guard 拦截（证据 `docs/ops/_r293_full_regression.txt`）。门禁 complexity 626/285391（`--update` 接受新模块，总 LOC +260）、architecture 21/1、blocking_rest 9/41、dependency 0、init_residue 0。未改密钥/DB/杠杆/仓位上限/风控阈值/白名单，未 push；待用户确认后重启验证。
